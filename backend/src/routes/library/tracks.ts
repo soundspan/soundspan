@@ -69,12 +69,7 @@ import {
     resolvePlaybackAudioInfoPath,
     TRACK_AUDIO_INFO_SELECT,
 } from "./trackAudioInfo";
-import {
-    PersistedTrackDeletionPath,
-    resolvePersistedTrackDeletionPath,
-    isSafeRecursiveDeletionTarget,
-    libraryDeletionLogger,
-} from "../../utils/libraryDeletion";
+import { deleteTrackFiles } from "../../utils/libraryDeletion";
 import { deleteTrackAndRecomputeAlbum } from "../../services/trackDeletion";
 import { recordStreamPlay } from "../../services/playRecorder";
 import {
@@ -1570,30 +1565,8 @@ export async function handleDeleteTrack(
         return sendRouteError(res, 404, "Track not found");
     }
 
-    // Delete file from filesystem if path is available
-    if (track.filePath) {
-        const deletionPath = resolvePersistedTrackDeletionPath(track.filePath);
-        if (!deletionPath) {
-            libraryDeletionLogger.warn("Skipped unsafe persisted track path", {
-                trackId: track.id,
-            });
-        } else {
-            try {
-                if (fs.existsSync(deletionPath.absolutePath)) {
-                    fs.unlinkSync(deletionPath.absolutePath);
-                    libraryDeletionLogger.debug("Deleted track file", {
-                        trackId: track.id,
-                    });
-                }
-            } catch (err) {
-                libraryDeletionLogger.warn("Could not delete track file", {
-                    trackId: track.id,
-                    error: err,
-                });
-                // Continue with database deletion even if file deletion fails
-            }
-        }
-    }
+    // The database delete continues even when the file cannot be deleted.
+    deleteTrackFiles([track]);
 
     // Delete from database (cascade will handle related records)
     await deleteTrackAndRecomputeAlbum(track.id, track.albumId);

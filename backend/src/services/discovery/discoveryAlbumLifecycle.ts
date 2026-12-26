@@ -20,7 +20,8 @@ import {
     retryDiscoveryLinkDrift,
 } from "../discoveryCatalogAlbum";
 import { deleteDiscoveryAlbumCatalogEntry } from "../discoveryAlbumCatalogCleanup";
-import { LidarrHttpClient, LidarrHttpError } from "../lidarr/lidarrHttpClient";
+import { LidarrHttpClient } from "../lidarr/lidarrHttpClient";
+import { findDiscoveryFiles, removeDiscoveryFiles } from "./discoveryFiles";
 
 export interface DiscoveryAlbumInfo {
     id: string;
@@ -35,6 +36,15 @@ export interface LidarrSettings {
     lidarrEnabled?: boolean;
     lidarrUrl?: string;
     lidarrApiKey?: string;
+}
+
+function createLidarrClient({
+    lidarrEnabled,
+    lidarrUrl,
+    lidarrApiKey,
+}: LidarrSettings): LidarrHttpClient | null {
+    if (!lidarrEnabled || !lidarrUrl || !lidarrApiKey) return null;
+    return new LidarrHttpClient({ baseUrl: lidarrUrl, apiKey: lidarrApiKey });
 }
 
 /**
@@ -89,50 +99,39 @@ export class DiscoveryAlbumLifecycle {
     }
 
     /**
-     * Deletes a rejected/active discovery album.
-     * Removes from Lidarr (if enabled), deletes tracks and album from DB,
-     * deletes discovery tracks, marks as DELETED.
+     * Deletes a rejected/active discovery album from the database, with the
+     * files that Discover Weekly downloaded for it. The album stays when another
+     * listener has it, or when a file can belong to somebody else. Returns
+     * whether the album is gone.
      */
     async deleteRejectedAlbum(
         album: DiscoveryAlbumInfo,
         settings: LidarrSettings,
     ): Promise<boolean> {
-        const catalogResult = await deleteDiscoveryAlbumCatalogEntry(album);
-        if (catalogResult === "retained") {
+        const lidarrAlbumId = album.lidarrAlbumId;
+        const client = createLidarrClient(settings);
+        // Without Lidarr nothing proves whose files these are. A Lidarr failure
+        // throws here, so the next generation tries again.
+        const fileIds =
+            client && lidarrAlbumId
+                ? await findDiscoveryFiles(client, { ...album, lidarrAlbumId })
+                : null;
+        const catalogResult = await deleteDiscoveryAlbumCatalogEntry(
+            album,
+            new Date(),
+            { keepAlbum: fileIds === null },
+        );
+        if (catalogResult === "retained" || catalogResult === "released") {
             logger.debug(
-                `[DiscoveryLifecycle] Preserved retained album: ${album.artistName} - ${album.albumTitle}`,
+                `[DiscoveryLifecycle] Preserved ${catalogResult} album: ${album.artistName} - ${album.albumTitle}`,
             );
             return false;
         }
 
-        // Catalog deletion commits first. Remote files are best-effort so a
-        // retry can still converge discovery links and status after failure.
-        if (
-            settings.lidarrEnabled &&
-            settings.lidarrUrl &&
-            settings.lidarrApiKey &&
-            album.lidarrAlbumId
-        ) {
-            const client = new LidarrHttpClient({
-                baseUrl: settings.lidarrUrl,
-                apiKey: settings.lidarrApiKey,
-            });
-            try {
-                await client.delete(`/api/v1/album/${album.lidarrAlbumId}`, {
-                    deleteFiles: true,
-                });
-            } catch (error: unknown) {
-                if (
-                    error instanceof LidarrHttpError
-                        ? error.status !== 404
-                        : true
-                ) {
-                    logger.warn(
-                        `[DiscoveryLifecycle] Lidarr delete failed for discoveryAlbum=${album.id}, rgMbid=${album.rgMbid}, lidarrAlbumId=${album.lidarrAlbumId}: ${toErrorMessage(error)}`,
-                    );
-                }
-            }
-        }
+        // Catalog deletion commits first, so a like that wins the race keeps the
+        // files.
+        if (client && lidarrAlbumId && fileIds)
+            await removeDiscoveryFiles(client, lidarrAlbumId, fileIds);
 
         await prisma.discoveryTrack.deleteMany({
             where: { discoveryAlbumId: album.id },
@@ -238,4 +237,3 @@ export class DiscoveryAlbumLifecycle {
 }
 
 export const discoveryAlbumLifecycle = new DiscoveryAlbumLifecycle();
-import { toErrorMessage } from "../../utils/errors";

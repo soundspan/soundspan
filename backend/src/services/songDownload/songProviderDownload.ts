@@ -37,8 +37,8 @@ const OUTDATED_FAILURES = {
 /** Rules for one song download. */
 export interface SongDownloadOptions {
     /**
-     * An automatic download never changes an existing file. Only a TIDAL
-     * download that an admin started may refresh one.
+     * An automatic download is refused on filesystems without a safe way to
+     * publish. No download changes an existing file.
      */
     automatic: boolean;
     /** Refuse a TIDAL stream below lossless quality. */

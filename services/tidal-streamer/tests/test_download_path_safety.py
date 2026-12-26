@@ -82,31 +82,6 @@ def test_download_rejects_symlink_escape(tmp_path: Path, monkeypatch: pytest.Mon
     assert not (outside / "track.m4a").exists()
 
 
-def test_download_rejects_temporary_file_symlink_escape(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import tidal_downloads
-
-    destination = tmp_path / "music"
-    target_parent = destination / "Artist" / "Album"
-    outside_file = tmp_path / "outside.m4a.tmp"
-    target_parent.mkdir(parents=True)
-    outside_file.write_bytes(b"unchanged")
-    fixed_uuid = "0123456789abcdef0123456789abcdef"
-    (target_parent / f"01. Track.{fixed_uuid}.tmp").symlink_to(outside_file)
-    _configure_download(monkeypatch, tidal_downloads, "Artist/Album/01. Track", b"replacement")
-    monkeypatch.setattr(
-        tidal_downloads,
-        "uuid4",
-        lambda: types.SimpleNamespace(hex=fixed_uuid),
-    )
-
-    with pytest.raises(ValueError, match="outside MUSIC_PATH"):
-        tidal_downloads._download_track_sync(_FakeDownloadApi(), 1, "HIGH", "ignored", destination)
-
-    assert outside_file.read_bytes() == b"unchanged"
-
-
 def test_download_writes_valid_rendered_template_beneath_destination(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

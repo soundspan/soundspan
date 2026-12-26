@@ -10,9 +10,8 @@ const mockFsExistsSync = jest.fn();
 const mockFsStatSync = jest.fn();
 const mockFsUnlinkSync = jest.fn();
 const mockMkdir = jest.fn();
-const mockRename = jest.fn();
+const mockPublish = jest.fn();
 const mockRm = jest.fn();
-const mockStat = jest.fn();
 const mockLogInfo = jest.fn();
 const mockLogDebug = jest.fn();
 const mockLogWarn = jest.fn();
@@ -63,11 +62,13 @@ jest.mock("fs", () => ({
     unlinkSync: (...args: unknown[]) => mockFsUnlinkSync(...args),
 }));
 
+jest.mock("../soulseek/publishDownload", () => ({
+    publishDownload: (...args: unknown[]) => mockPublish(...args),
+}));
+
 jest.mock("fs/promises", () => ({
     mkdir: (...args: unknown[]) => mockMkdir(...args),
-    rename: (...args: unknown[]) => mockRename(...args),
     rm: (...args: unknown[]) => mockRm(...args),
-    stat: (...args: unknown[]) => mockStat(...args),
 }));
 
 const setIntervalSpy = jest
@@ -78,6 +79,16 @@ const { soulseekService } =
     require("../soulseek") as typeof import("../soulseek");
 
 const ONE_MB = 1024 * 1024;
+
+const PRIVATE_PART = expect.stringMatching(
+    /^\/music\/\.soundspan-[a-f0-9-]+\.part$/,
+);
+
+/** A transfer that got the library name it asked for. */
+const published = async (_match: unknown, filePath: string) => ({
+    success: true,
+    filePath,
+});
 
 function makeSearchResult(overrides: Partial<SearchResult> = {}): SearchResult {
     return {
@@ -149,9 +160,9 @@ function expectedDownloadDestination(
     artist: string,
     album: string,
     filename: string,
-): { finalPath: string; tempPath: string } {
+): { finalPath: string } {
     const finalPath = path.join(musicPath, "Singles", artist, album, filename);
-    return { finalPath, tempPath: `${finalPath}.part` };
+    return { finalPath };
 }
 
 function resetServiceState(): void {
@@ -192,7 +203,7 @@ describe("soulseek service", () => {
             soulseekPassword: "test-pass",
         });
         mockMkdir.mockResolvedValue(undefined);
-        mockRename.mockResolvedValue(undefined);
+        mockPublish.mockImplementation(async (_staged, target) => target);
         mockFsExistsSync.mockReturnValue(true);
         mockFsStatSync.mockReturnValue({ size: 2048 });
         mockFsUnlinkSync.mockImplementation(() => undefined);
@@ -1130,7 +1141,6 @@ describe("soulseek service", () => {
             started();
             return pending;
         });
-        mockStat.mockResolvedValueOnce({ size: 400 });
         const old = soulseekService.downloadTrack(
             makeTrackMatch(),
             "/music/test.mp3",
@@ -1182,7 +1192,6 @@ describe("soulseek service", () => {
             release = resolve;
         });
         client.download.mockReturnValueOnce(waiting);
-        mockStat.mockResolvedValueOnce({ size: 1000 });
         const transfer = soulseekService.downloadTrack(
             makeTrackMatch(),
             "/music/test.mp3",
@@ -1194,7 +1203,7 @@ describe("soulseek service", () => {
         } finally {
             release();
         }
-        await expect(transfer).resolves.toEqual({ success: true });
+        await expect(transfer).resolves.toMatchObject({ success: true });
         expect(client.destroy).not.toHaveBeenCalled();
         expect(search).toHaveBeenCalledTimes(3);
     });
@@ -1326,7 +1335,7 @@ describe("soulseek service", () => {
         const downloadTrackSpy = jest
             .spyOn(soulseekService, "downloadTrack")
             .mockResolvedValueOnce({ success: false, error: "timeout" })
-            .mockResolvedValueOnce({ success: true });
+            .mockImplementationOnce(published);
 
         const result = await soulseekService.downloadBestMatch(
             "Artist/One",
@@ -1354,14 +1363,12 @@ describe("soulseek service", () => {
             first,
             firstDestination.finalPath,
             0,
-            firstDestination.tempPath,
         );
         expect(downloadTrackSpy).toHaveBeenNthCalledWith(
             2,
             second,
             secondDestination.finalPath,
             0,
-            secondDestination.tempPath,
         );
         expect(result).toEqual({
             success: true,
@@ -1451,9 +1458,9 @@ describe("soulseek service", () => {
                 bestMatch: match,
                 allMatches: [match],
             });
-        jest.spyOn(soulseekService, "downloadTrack").mockResolvedValue({
-            success: true,
-        });
+        jest.spyOn(soulseekService, "downloadTrack").mockImplementation(
+            published,
+        );
         const tracks = ["A", "A Live"].map((title) => ({
             artist: "Artist",
             title,
@@ -1537,7 +1544,7 @@ describe("soulseek service", () => {
         const downloadTrackSpy = jest
             .spyOn(soulseekService, "downloadTrack")
             .mockResolvedValueOnce({ success: false, error: "timeout" })
-            .mockResolvedValueOnce({ success: true });
+            .mockImplementationOnce(published);
 
         const result = await soulseekService.searchAndDownloadBatch(
             [
@@ -1566,7 +1573,6 @@ describe("soulseek service", () => {
             first,
             firstDestination.finalPath,
             0,
-            firstDestination.tempPath,
             { signal: expect.any(AbortSignal) },
         );
         expect(downloadTrackSpy).toHaveBeenNthCalledWith(
@@ -1574,7 +1580,6 @@ describe("soulseek service", () => {
             second,
             secondDestination.finalPath,
             1,
-            secondDestination.tempPath,
             { signal: expect.any(AbortSignal) },
         );
         expect(result).toEqual({
@@ -1627,13 +1632,13 @@ describe("soulseek service", () => {
         );
         const downloadTrackSpy = jest
             .spyOn(soulseekService, "downloadTrack")
-            .mockImplementation(async (match) =>
+            .mockImplementation(async (match, filePath) =>
                 match === openingFolderMatch
                     ? {
                           success: false,
                           error: "folder file failed verification",
                       }
-                    : { success: true },
+                    : { success: true, filePath },
             );
 
         const result = await soulseekService.searchAndDownloadBatch(
@@ -1650,7 +1655,6 @@ describe("soulseek service", () => {
             nextPeer,
             expect.stringContaining("01 - Opening.flac"),
             1,
-            expect.stringContaining("01 - Opening.flac.part"),
             { signal: expect.any(AbortSignal) },
         );
         expect(mockRecordSoulseekAlbumFolderDecision).toHaveBeenCalledWith(
@@ -1905,7 +1909,7 @@ describe("soulseek service", () => {
         const downloadTrackSpy = jest
             .spyOn(soulseekService, "downloadTrack")
             .mockResolvedValueOnce({ success: false, error: "timeout" })
-            .mockResolvedValueOnce({ success: true });
+            .mockImplementationOnce(published);
 
         const result = await soulseekService.searchAndDownload(
             "Artist/One",
@@ -1932,14 +1936,12 @@ describe("soulseek service", () => {
             first,
             firstDestination.finalPath,
             0,
-            firstDestination.tempPath,
         );
         expect(downloadTrackSpy).toHaveBeenNthCalledWith(
             2,
             second,
             secondDestination.finalPath,
             0,
-            secondDestination.tempPath,
         );
         expect(result).toEqual({
             success: true,
@@ -2050,7 +2052,7 @@ describe("soulseek service", () => {
                 success: false,
                 error: "Download timed out",
             });
-            expect(mockRm).toHaveBeenCalledWith("/music/timeout.flac.part", {
+            expect(mockRm).toHaveBeenCalledWith(PRIVATE_PART, {
                 force: true,
             });
             expect(
@@ -2170,17 +2172,10 @@ describe("soulseek service", () => {
                 soulseekService as any,
                 "ensureConnected",
             ).mockResolvedValueOnce(undefined);
-            // The post-download check is `await stat(tempPath)`, which REJECTS
-            // when the file is missing — that is the real "not written" path.
-            // (Previously this test only set existsSync=false and left mockStat
-            // returning undefined, so it passed for the wrong reason: reading
-            // `.size` on undefined threw a TypeError that was swallowed into the
-            // same "File not written" result. Reject mockStat so the genuine
-            // not-found branch is exercised.)
             const enoent = Object.assign(new Error("ENOENT: no such file"), {
                 code: "ENOENT",
             });
-            mockStat.mockRejectedValueOnce(enoent);
+            mockPublish.mockRejectedValueOnce(enoent);
             (soulseekService as any).client = {
                 search: jest.fn(),
                 download: jest.fn().mockResolvedValue({
@@ -2195,9 +2190,6 @@ describe("soulseek service", () => {
                 "/music/missing.flac",
             );
 
-            // The error comes from stat() rejecting on the missing file, not
-            // from an incidental TypeError — assert the verification ran.
-            expect(mockStat).toHaveBeenCalledWith("/music/missing.flac.part");
             expect(result).toEqual({
                 success: false,
                 error: "File not written",
@@ -2218,27 +2210,29 @@ describe("soulseek service", () => {
                 search: jest.fn(),
                 download,
             };
-            mockStat.mockResolvedValue({ size: 4096 });
 
             const result = await soulseekService.downloadTrack(
                 makeTrackMatch(),
                 "/music/success.flac",
             );
 
-            expect(result).toEqual({ success: true });
+            expect(result).toEqual({
+                success: true,
+                filePath: "/music/success.flac",
+            });
             expect(download).toHaveBeenCalledWith(
                 expect.objectContaining({
                     user: "user-1",
                     file: "/remote/Track.mp3",
                     size: 6 * ONE_MB,
-                    path: "/music/success.flac.part",
+                    path: PRIVATE_PART,
                     signal: expect.any(AbortSignal),
                 }),
             );
-            expect(mockStat).toHaveBeenCalledWith("/music/success.flac.part");
-            expect(mockRename).toHaveBeenCalledWith(
-                "/music/success.flac.part",
+            expect(mockPublish).toHaveBeenCalledWith(
+                PRIVATE_PART,
                 "/music/success.flac",
+                undefined,
             );
         });
 
@@ -2255,8 +2249,7 @@ describe("soulseek service", () => {
                     receivedBytes: 2,
                 }),
             };
-            mockStat.mockResolvedValue({ size: 4096 });
-            mockRename.mockRejectedValueOnce(new Error("EACCES"));
+            mockPublish.mockRejectedValueOnce(new Error("EACCES"));
             mockRm.mockResolvedValue(undefined);
 
             await expect(
@@ -2268,7 +2261,7 @@ describe("soulseek service", () => {
                 success: false,
                 error: "File not written",
             });
-            expect(mockRm).toHaveBeenCalledWith("/music/finalize.flac.part", {
+            expect(mockRm).toHaveBeenCalledWith(PRIVATE_PART, {
                 force: true,
             });
             expect(JSON.stringify(mockSessionLog.mock.calls)).not.toContain(

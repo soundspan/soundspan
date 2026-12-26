@@ -1,9 +1,12 @@
 import { Prisma, type DiscoverStatus } from "@prisma/client";
 import { config } from "../config";
 import { prisma } from "../utils/db";
+import { updateArtistCounts } from "./artistCountsService";
+import { promoteAlbumOwnership } from "./albumOwnershipPromotion";
 import {
     DiscoveryCatalogResolutionError,
     type DiscoveryCatalogIdentity,
+    type LockedDiscoveryCatalogRow,
     resolveDiscoveryCatalogAlbum,
     retryDiscoveryLinkDrift,
 } from "./discoveryCatalogAlbum";
@@ -13,9 +16,12 @@ import {
     providerTrackRetentionCutoff,
 } from "./providerTrackRetention";
 
-/** Outcome of a guarded discovery catalog deletion attempt. */
+/**
+ * Outcome of a guarded discovery catalog deletion attempt. "released" means
+ * that only the listener's own claim is gone and the album stays.
+ */
 export type DiscoveryAlbumCatalogDeleteResult =
-    "deleted" | "retained" | "absent";
+    "deleted" | "retained" | "absent" | "released";
 
 const CLEANUP_ELIGIBLE_STATUSES: readonly DiscoverStatus[] = [
     "ACTIVE",
@@ -56,58 +62,129 @@ async function claimDiscoveryRows(
 }
 
 /**
- * Claims every linked eligible discovery row and deletes the catalog album.
- * A retry may reclaim DELETED; any linked LIKED or MOVED row retains content.
+ * Whether another listener still plays the album. Rows with another or no
+ * catalog link count through their release group and their Lidarr album.
+ */
+async function hasOtherListener(
+    transaction: Prisma.TransactionClient,
+    { rgMbid, lidarrAlbumId }: DiscoveryCatalogIdentity,
+    rows: readonly LockedDiscoveryCatalogRow[],
+    userId: string,
+): Promise<boolean> {
+    if (rows.some((row) => row.userId !== userId && row.status === "ACTIVE"))
+        return true;
+    const other = await transaction.discoveryAlbum.findFirst({
+        where: {
+            userId: { not: userId },
+            status: "ACTIVE",
+            OR: [{ rgMbid }, ...(lidarrAlbumId ? [{ lidarrAlbumId }] : [])],
+        },
+        select: { id: true },
+    });
+    return other !== null;
+}
+
+async function deleteDiscoveryTracks(
+    transaction: Prisma.TransactionClient,
+    discoveryAlbumIds: readonly string[],
+): Promise<void> {
+    await transaction.discoveryTrack.deleteMany({
+        where: { discoveryAlbumId: { in: [...discoveryAlbumIds] } },
+    });
+}
+
+/**
+ * Claims the linked eligible discovery rows and deletes the catalog album. A
+ * retry may reclaim DELETED; any linked LIKED or MOVED row retains content.
+ * While another listener has the album, only the rows of this listener are
+ * claimed. `keepAlbum` does the same and makes the album a library album,
+ * because its files belong to somebody.
  */
 export async function deleteDiscoveryAlbumCatalogEntry(
     discoveryIdentity: DiscoveryCatalogIdentity,
     now: Date = new Date(),
+    { keepAlbum = false }: { keepAlbum?: boolean } = {},
 ): Promise<DiscoveryAlbumCatalogDeleteResult> {
     const cutoff = providerTrackRetentionCutoff(
         now,
         config.workers.providerTrackRetentionDays,
     );
+    let promotedArtistId: string | undefined;
     try {
-        return await retryDiscoveryLinkDrift(() =>
-            prisma.$transaction(async (transaction) => {
-                const resolution = await resolveDiscoveryCatalogAlbum(
-                    transaction,
-                    discoveryIdentity,
-                    {
-                        expectedStatuses: CLEANUP_ELIGIBLE_STATUSES,
-                        lockAllLinkedRows: true,
-                    },
-                );
-                if (!resolution) throw new DiscoveryCatalogRetainedError();
-
-                requireEligibleStatuses(resolution.discoveryRows);
-                const linkedIds = resolution.discoveryRows.map((row) => row.id);
-                await claimDiscoveryRows(transaction, linkedIds);
-                if (!resolution.catalogAlbum) return "absent";
-
-                const unlinkedLikedRgMbids =
-                    await findUnlinkedLikedDiscoveryRgMbids(transaction);
-                const retentionWhere = discoveryAlbumOrphanRetentionGuardWhere(
-                    cutoff,
-                    unlinkedLikedRgMbids,
-                );
-                const deleted = await transaction.album.deleteMany({
-                    where: {
-                        id: resolution.catalogAlbum.id,
-                        ...retentionWhere,
-                    },
-                });
-                if (deleted.count !== 1) {
-                    throw new DiscoveryCatalogRetainedError(
-                        "The catalog album is retained",
+        const result = await retryDiscoveryLinkDrift(() =>
+            prisma.$transaction<DiscoveryAlbumCatalogDeleteResult>(
+                async (transaction) => {
+                    const resolution = await resolveDiscoveryCatalogAlbum(
+                        transaction,
+                        discoveryIdentity,
+                        {
+                            expectedStatuses: CLEANUP_ELIGIBLE_STATUSES,
+                            lockAllLinkedRows: true,
+                        },
                     );
-                }
-                await transaction.discoveryTrack.deleteMany({
-                    where: { discoveryAlbumId: { in: linkedIds } },
-                });
-                return "deleted";
-            }),
+                    if (!resolution) throw new DiscoveryCatalogRetainedError();
+
+                    const rows = resolution.discoveryRows;
+                    requireEligibleStatuses(rows);
+                    const { userId } = rows.find(
+                        (row) => row.id === discoveryIdentity.id,
+                    )!;
+                    if (
+                        keepAlbum ||
+                        (await hasOtherListener(
+                            transaction,
+                            discoveryIdentity,
+                            rows,
+                            userId,
+                        ))
+                    ) {
+                        const ownIds = rows
+                            .filter((row) => row.userId === userId)
+                            .map((row) => row.id);
+                        await claimDiscoveryRows(transaction, ownIds);
+                        await deleteDiscoveryTracks(transaction, ownIds);
+                        if (
+                            keepAlbum &&
+                            resolution.catalogAlbum?.location === "DISCOVER"
+                        ) {
+                            await promoteAlbumOwnership(
+                                transaction,
+                                resolution.catalogAlbum,
+                                "native_scan",
+                            );
+                            promotedArtistId = resolution.catalogAlbum.artistId;
+                        }
+                        return "released";
+                    }
+                    const linkedIds = rows.map((row) => row.id);
+                    await claimDiscoveryRows(transaction, linkedIds);
+                    if (!resolution.catalogAlbum) return "absent";
+
+                    const unlinkedLikedRgMbids =
+                        await findUnlinkedLikedDiscoveryRgMbids(transaction);
+                    const retentionWhere =
+                        discoveryAlbumOrphanRetentionGuardWhere(
+                            cutoff,
+                            unlinkedLikedRgMbids,
+                        );
+                    const deleted = await transaction.album.deleteMany({
+                        where: {
+                            id: resolution.catalogAlbum.id,
+                            ...retentionWhere,
+                        },
+                    });
+                    if (deleted.count !== 1) {
+                        throw new DiscoveryCatalogRetainedError(
+                            "The catalog album is retained",
+                        );
+                    }
+                    await deleteDiscoveryTracks(transaction, linkedIds);
+                    return "deleted";
+                },
+            ),
         );
+        if (promotedArtistId) await updateArtistCounts(promotedArtistId);
+        return result;
     } catch (error: unknown) {
         if (
             error instanceof DiscoveryCatalogRetainedError ||

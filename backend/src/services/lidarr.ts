@@ -878,12 +878,18 @@ class LidarrService {
                 albumTitle,
                 artistName,
             );
-            return await this.grabCatalogAlbum(
+            const withFiles = isDiscovery
+                ? await this.findAlbumsWithFiles(presence.artist.id)
+                : null;
+            const grabbed = await this.grabCatalogAlbum(
                 presence.artist,
                 catalog.album,
                 catalog.artistAlbums,
                 albumTitle,
             );
+            return withFiles
+                ? { ...grabbed, wasEmpty: !withFiles.has(grabbed.id) }
+                : grabbed;
         } catch (error: unknown) {
             if (
                 error instanceof Error &&
@@ -893,6 +899,25 @@ class LidarrService {
             }
             logger.error(
                 "Lidarr add album error:",
+                lidarrErrorLogFields(error),
+            );
+            return null;
+        }
+    }
+
+    /** Albums of an artist that hold files. A failed lookup returns null. */
+    private async findAlbumsWithFiles(
+        artistId: number,
+    ): Promise<Set<number> | null> {
+        try {
+            const { data } = await this.client!.get<{ albumId: number }[]>(
+                "/api/v1/trackFile",
+                { params: { artistId } },
+            );
+            return new Set(data.map((file) => file.albumId));
+        } catch (error) {
+            logger.warn(
+                "Lidarr track file lookup failed; discovery keeps the files of this album",
                 lidarrErrorLogFields(error),
             );
             return null;
@@ -1000,12 +1025,11 @@ class LidarrService {
     }
 
     /**
-     * Delete an artist from Lidarr by MusicBrainz ID
-     * This removes the artist and optionally deletes files
+     * Delete an artist from Lidarr by MusicBrainz ID. The files always stay:
+     * the folder can hold music that soundspan does not know.
      */
     async deleteArtist(
         mbid: string,
-        deleteFiles: boolean = true,
     ): Promise<{ success: boolean; message: string }> {
         await this.ensureInitialized();
 
@@ -1045,7 +1069,7 @@ class LidarrService {
             // Delete the artist from Lidarr (with timeout to prevent hanging)
             await this.client.delete(`/api/v1/artist/${lidarrArtist.id}`, {
                 params: {
-                    deleteFiles: deleteFiles,
+                    deleteFiles: false,
                     addImportListExclusion: false,
                 },
             });
@@ -1065,87 +1089,6 @@ class LidarrService {
             return {
                 success: false,
                 message: error?.message || "Failed to delete from Lidarr",
-            };
-        }
-    }
-
-    /**
-     * Delete an album from Lidarr by Lidarr album ID
-     * This unmonitors the album and optionally deletes files
-     */
-    async deleteAlbum(
-        lidarrAlbumId: number,
-        deleteFiles: boolean = true,
-    ): Promise<{ success: boolean; message: string }> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client) {
-            return {
-                success: false,
-                message: "Lidarr not enabled or configured",
-            };
-        }
-
-        try {
-            logger.debug(`[LIDARR] Deleting album ID: ${lidarrAlbumId}`);
-
-            // First get the album to check for track files
-            const albumResponse = await this.client.get(
-                `/api/v1/album/${lidarrAlbumId}`,
-            );
-            const album = albumResponse.data;
-            const artistId = album.artistId;
-            const albumTitle = album.title || "Unknown";
-
-            if (deleteFiles) {
-                // Get track files for this album
-                const trackFilesResponse = await this.client.get(
-                    "/api/v1/trackFile",
-                    {
-                        params: { albumId: lidarrAlbumId },
-                    },
-                );
-
-                const trackFiles = trackFilesResponse.data;
-
-                if (trackFiles && trackFiles.length > 0) {
-                    // Delete each track file
-                    for (const trackFile of trackFiles) {
-                        try {
-                            await this.client.delete(
-                                `/api/v1/trackFile/${trackFile.id}`,
-                            );
-                        } catch (e) {
-                            // Ignore individual file deletion errors
-                        }
-                    }
-                    logger.debug(
-                        `[LIDARR] Deleted ${trackFiles.length} track files for album: ${albumTitle}`,
-                    );
-                }
-            }
-
-            // Unmonitor the album (don't delete the album record, just unmonitor)
-            await this.client.put(`/api/v1/album/${lidarrAlbumId}`, {
-                ...album,
-                monitored: false,
-            });
-
-            logger.debug(
-                `[LIDARR] Successfully unmonitored album: ${albumTitle}`,
-            );
-            return {
-                success: true,
-                message: `Deleted files and unmonitored ${albumTitle}`,
-            };
-        } catch (error: any) {
-            logger.error(
-                "[LIDARR] Delete album error:",
-                error?.message || error,
-            );
-            return {
-                success: false,
-                message: error?.message || "Failed to delete album from Lidarr",
             };
         }
     }
@@ -1259,9 +1202,9 @@ class LidarrService {
         return this.tagService.removeDiscoveryTagByMbid(artistMbid);
     }
 
+    /** Delete an artist from Lidarr by its Lidarr ID. The files always stay. */
     async deleteArtistById(
         lidarrId: number,
-        deleteFiles: boolean = true,
     ): Promise<{ success: boolean; message: string }> {
         await this.ensureInitialized();
 
@@ -1272,7 +1215,7 @@ class LidarrService {
         try {
             await this.client.delete(`/api/v1/artist/${lidarrId}`, {
                 params: {
-                    deleteFiles,
+                    deleteFiles: false,
                     addImportListExclusion: false,
                 },
             });

@@ -6,16 +6,13 @@ import {
 } from "../../middleware/auth";
 import { asyncHandler } from "../../middleware/asyncHandler";
 import { prisma, Prisma } from "../../utils/db";
+import { toErrorMessage } from "../../utils/errors";
 import { logger } from "../../utils/logger";
-import path from "path";
-import fs from "fs";
-import { config } from "../../config";
 import { dataCacheService } from "../../services/dataCache";
 import {
     getMergedGenres,
     getArtistDisplaySummary,
 } from "../../utils/metadataOverrides";
-import { safeResolvePath } from "../../utils/safeResolvePath";
 import {
     sendInternalRouteError,
     sendRouteError,
@@ -40,9 +37,7 @@ import {
     trackBrowseWhere,
 } from "../../utils/librarySorting";
 import {
-    PersistedTrackDeletionPath,
-    resolvePersistedTrackDeletionPath,
-    isSafeRecursiveDeletionTarget,
+    deleteTrackFiles,
     libraryDeletionLogger,
 } from "../../utils/libraryDeletion";
 import {
@@ -619,6 +614,29 @@ artistsDetailRouter.get("/artists/:id", asyncHandler(handleGetArtist));
  *       401:
  *         description: Not authenticated
  */
+/** Stop Lidarr from managing a deleted artist. Its files stay. */
+async function removeArtistFromLidarr(
+    mbid: string,
+): Promise<{ lidarrDeleted: boolean; lidarrError: string | null }> {
+    if (!isRealArtistMbid(mbid))
+        return { lidarrDeleted: false, lidarrError: null };
+    try {
+        const { lidarrService } = await import("../../services/lidarr");
+        const { success, message } = await lidarrService.deleteArtist(mbid);
+        if (success) return { lidarrDeleted: true, lidarrError: null };
+        libraryDeletionLogger.warn("Lidarr kept a deleted artist", { message });
+        return { lidarrDeleted: false, lidarrError: message };
+    } catch (error) {
+        libraryDeletionLogger.warn("Could not delete an artist from Lidarr", {
+            error,
+        });
+        return {
+            lidarrDeleted: false,
+            lidarrError: toErrorMessage(error) || "Unknown error",
+        };
+    }
+}
+
 // DELETE /library/artists/:id
 /**
  * Handles DELETE /api/library/artists/:id.
@@ -650,182 +668,12 @@ export async function handleDeleteArtist(
             return sendRouteError(res, 404, "Artist not found");
         }
 
-        // Delete all track files and collect actual artist folders from file paths
-        let deletedFiles = 0;
-        const artistFoldersToDelete = new Set<string>();
-
-        for (const album of artist.albums) {
-            for (const track of album.tracks) {
-                if (track.filePath) {
-                    const deletionPath = resolvePersistedTrackDeletionPath(
-                        track.filePath,
-                    );
-                    if (!deletionPath) {
-                        libraryDeletionLogger.warn(
-                            "Skipped unsafe persisted artist track path",
-                        );
-                    } else {
-                        try {
-                            if (fs.existsSync(deletionPath.absolutePath)) {
-                                fs.unlinkSync(deletionPath.absolutePath);
-                                deletedFiles++;
-
-                                // Path format: Soulseek/Artist/Album/Track.mp3 OR Artist/Album/Track.mp3
-                                const artistPathParts =
-                                    deletionPath.pathParts[0].toLowerCase() ===
-                                    "soulseek"
-                                        ? deletionPath.pathParts.slice(0, 2)
-                                        : deletionPath.pathParts.slice(0, 1);
-                                const artistFolder = safeResolvePath(
-                                    config.music.musicPath,
-                                    artistPathParts.join("/"),
-                                );
-                                if (artistFolder) {
-                                    artistFoldersToDelete.add(artistFolder);
-                                }
-                            }
-                        } catch (err) {
-                            libraryDeletionLogger.warn(
-                                "Could not delete artist track file",
-                                { error: err },
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        // Delete artist folders based on actual file paths, not database name
-        for (const artistFolder of artistFoldersToDelete) {
-            if (!isSafeRecursiveDeletionTarget(artistFolder)) {
-                libraryDeletionLogger.warn(
-                    "Skipped unsafe recursive artist folder target",
-                );
-                continue;
-            }
-            try {
-                if (fs.existsSync(artistFolder)) {
-                    logger.debug(
-                        `[DELETE] Attempting to delete folder: ${artistFolder}`,
-                    );
-
-                    // Always try recursive delete with force
-                    fs.rmSync(artistFolder, {
-                        recursive: true,
-                        force: true,
-                    });
-                    logger.debug(
-                        `[DELETE] Successfully deleted artist folder: ${artistFolder}`,
-                    );
-                }
-            } catch (err: any) {
-                logger.error(
-                    `[DELETE] Failed to delete artist folder ${artistFolder}:`,
-                    err?.message || err,
-                );
-
-                // Try alternative: delete contents first, then folder
-                try {
-                    const files = fs.readdirSync(artistFolder);
-                    for (const file of files) {
-                        const filePath = safeResolvePath(artistFolder, file);
-                        if (!filePath) {
-                            continue;
-                        }
-                        try {
-                            const stat = fs.statSync(filePath);
-                            if (stat.isDirectory()) {
-                                fs.rmSync(filePath, {
-                                    recursive: true,
-                                    force: true,
-                                });
-                            } else {
-                                fs.unlinkSync(filePath);
-                            }
-                            logger.debug(`[DELETE] Deleted: ${filePath}`);
-                        } catch (fileErr: any) {
-                            logger.error(
-                                `[DELETE] Could not delete ${filePath}:`,
-                                fileErr?.message,
-                            );
-                        }
-                    }
-                    // Try deleting the now-empty folder
-                    fs.rmdirSync(artistFolder);
-                    logger.debug(
-                        `[DELETE] Deleted artist folder after manual cleanup: ${artistFolder}`,
-                    );
-                } catch (cleanupErr: any) {
-                    logger.error(
-                        `[DELETE] Cleanup also failed for ${artistFolder}:`,
-                        cleanupErr?.message,
-                    );
-                }
-            }
-        }
-
-        // Also try deleting from common music folder paths (in case tracks weren't indexed)
-        const commonPaths = [
-            safeResolvePath(config.music.musicPath, artist.name),
-            safeResolvePath(
-                config.music.musicPath,
-                path.join("Soulseek", artist.name),
-            ),
-            safeResolvePath(
-                config.music.musicPath,
-                path.join("discovery", artist.name),
-            ),
-        ].filter((candidatePath): candidatePath is string =>
-            Boolean(candidatePath),
+        const deletedFiles = deleteTrackFiles(
+            artist.albums.flatMap((album) => album.tracks),
         );
-
-        for (const commonPath of commonPaths) {
-            if (
-                isSafeRecursiveDeletionTarget(commonPath) &&
-                fs.existsSync(commonPath) &&
-                !artistFoldersToDelete.has(commonPath)
-            ) {
-                try {
-                    fs.rmSync(commonPath, { recursive: true, force: true });
-                    logger.debug(
-                        `[DELETE] Deleted additional artist folder: ${commonPath}`,
-                    );
-                } catch (err: any) {
-                    logger.error(
-                        `[DELETE] Could not delete ${commonPath}:`,
-                        err?.message,
-                    );
-                }
-            }
-        }
-
-        // Delete from Lidarr if connected and artist has MBID
-        let lidarrDeleted = false;
-        let lidarrError: string | null = null;
-        if (isRealArtistMbid(artist.mbid)) {
-            try {
-                const { lidarrService } = await import("../../services/lidarr");
-                const lidarrResult = await lidarrService.deleteArtist(
-                    artist.mbid,
-                    true,
-                );
-                if (lidarrResult.success) {
-                    logger.debug(`[DELETE] Lidarr: ${lidarrResult.message}`);
-                    lidarrDeleted = true;
-                } else {
-                    logger.warn(
-                        `[DELETE] Lidarr deletion note: ${lidarrResult.message}`,
-                    );
-                    lidarrError = lidarrResult.message;
-                }
-            } catch (err: any) {
-                logger.warn(
-                    "[DELETE] Could not delete from Lidarr:",
-                    err?.message || err,
-                );
-                lidarrError = err?.message || "Unknown error";
-            }
-        }
+        const { lidarrDeleted, lidarrError } = await removeArtistFromLidarr(
+            artist.mbid,
+        );
 
         // Explicitly delete OwnedAlbum records first (should cascade, but being safe)
         try {

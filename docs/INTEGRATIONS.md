@@ -33,6 +33,11 @@ Connect soundspan to Lidarr to request/download new music and trigger imports.
 4. Set Lidarr API key (Lidarr → Settings → General)
 5. Test and save
 
+### Your files and downloads in Lidarr
+
+- soundspan never asks Lidarr to delete an artist's files. When you delete an artist in soundspan, Lidarr stops managing it, and only the files of its scanned tracks are deleted.
+- The automatic queue cleanup removes failed downloads that soundspan requested, and lets Lidarr search again. Downloads that you start in Lidarr stay in its queue.
+
 ### Networking note
 
 Lidarr must reach the soundspan callback URL.
@@ -105,7 +110,8 @@ soundspan can connect directly to Soulseek for discovery/download flows.
 - Each backend process runs up to 64 batch searches at a time and queues up to 2,000 more. Interactive searches have a separate queue. A full queue returns a failure for the affected track. A queued search can wait up to 64 minutes. After admission, the two-minute deadline includes both login and retry time.
 - Disconnecting Soulseek or shutting down the process stops batch intake, removes waiting searches and cancels batch transfers. The client collects active search replies until its timer ends. These searches keep their slots until they finish. Soundspan ignores late results.
 - If a batch gets no files and a search reaches its queue limit or deadline, Activity asks you to retry. A Spotify import retry does not start a fallback download in this case.
-- Each batch attempt uses a separate partial file. Soundspan cancels timed-out transfers and removes partial files after cancellation or failure, including writes that finish late. Completed files stay in the library.
+- A download never replaces a file. If the name is taken by a file of another size, the download gets a numbered name such as `Song (2).flac`.
+- Each download attempt uses a separate partial file. Soundspan cancels timed-out transfers and removes partial files after cancellation or failure, including writes that finish late. Completed files stay in the library.
 - Discovery results include filename, size, bitrate, and parsed metadata
 - Download progress appears in Activity Panel
 - Quality/availability depends on peer uptime and speed
@@ -325,6 +331,10 @@ Use TIDAL as a download source for tracks/albums.
 5. Save
 
 The download account is separate from personal streaming accounts. An admin can [share it for streaming](#share-one-tidal-account). Use the direct sidecar URL. The backend rejects redirects and accepts device links on TIDAL domains over HTTPS. A session check, catalog search or download can retry once when the sidecar returns HTTP 401 and the same account gets a refreshed token. HTTP 400 does not trigger a retry. A pending refresh cannot replace a newer sign-in or undo a country change.
+
+### Existing files
+
+A download never replaces or deletes a file. If the song is already in the planned place, as FLAC or as M4A, soundspan keeps that file and counts the song as present. To get a song in another quality, delete it in soundspan first.
 
 ### Albums, EPs and singles
 

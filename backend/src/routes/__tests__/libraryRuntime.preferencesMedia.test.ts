@@ -1486,7 +1486,19 @@ describe("library catalog list runtime coverage", () => {
         artistFsSpy.mockRestore();
     });
 
+    const SCANNED = {
+        fileSize: 5n,
+        fileModified: new Date("2026-01-01T00:00:00.000Z"),
+        removedAt: null,
+    };
+    const unchangedStats = () =>
+        jest.spyOn(fs, "statSync").mockReturnValue({
+            size: 5,
+            mtime: SCANNED.fileModified,
+        } as fs.Stats);
+
     it("deletes track file when it exists on disk before database delete", async () => {
+        const statSpy = unchangedStats();
         mockGetSystemSettings.mockResolvedValueOnce({
             libraryDeletionEnabled: true,
         });
@@ -1494,6 +1506,7 @@ describe("library catalog list runtime coverage", () => {
             id: "track-delete-1",
             title: "Delete Me",
             filePath: "Artist-One/Track.flac",
+            ...SCANNED,
             albumId: "album-observed",
         });
         mockTrackDelete.mockResolvedValueOnce({
@@ -1531,6 +1544,7 @@ describe("library catalog list runtime coverage", () => {
 
         existsSpy.mockRestore();
         unlinkSpy.mockRestore();
+        statSpy.mockRestore();
     });
 
     it("skips absolute and dot-segment track paths while deleting their database rows", async () => {
@@ -1591,6 +1605,7 @@ describe("library catalog list runtime coverage", () => {
     });
 
     it("continues track deletion when file removal fails", async () => {
+        const statSpy = unchangedStats();
         mockGetSystemSettings.mockResolvedValueOnce({
             libraryDeletionEnabled: true,
         });
@@ -1598,6 +1613,7 @@ describe("library catalog list runtime coverage", () => {
             id: "track-delete-2",
             title: "Delete Me with Locked File",
             filePath: "Locked/Track.flac",
+            ...SCANNED,
         });
         const existsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(true);
         const unlinkSpy = jest
@@ -1622,6 +1638,7 @@ describe("library catalog list runtime coverage", () => {
 
         existsSpy.mockRestore();
         unlinkSpy.mockRestore();
+        statSpy.mockRestore();
     });
 
     it("returns 500 when track deletion fails after permission checks", async () => {
@@ -1643,72 +1660,6 @@ describe("library catalog list runtime coverage", () => {
         );
 
         expect(res.statusCode).toBe(500);
-    });
-
-    it("collects artist deletion folders from multiple file path formats", async () => {
-        mockGetSystemSettings.mockResolvedValueOnce({
-            libraryDeletionEnabled: true,
-        });
-        mockArtistFindUnique.mockResolvedValueOnce({
-            id: "artist-delete",
-            name: "Delete Artist",
-            mbid: null,
-            albums: [
-                {
-                    tracks: [
-                        { filePath: "Artist Folder/Album 1/track-one.flac" },
-                        { filePath: "single-track.flac" },
-                    ],
-                },
-            ],
-        });
-
-        const existingPaths = new Set([
-            "/music/Artist Folder/Album 1/track-one.flac",
-            "/music/Artist Folder",
-            "/music/single-track.flac",
-        ]);
-        const existsSpy = jest
-            .spyOn(fs, "existsSync")
-            .mockImplementation((targetPath: fs.PathLike) => {
-                return existingPaths.has(targetPath.toString());
-            });
-        const unlinkSpy = jest
-            .spyOn(fs, "unlinkSync")
-            .mockImplementation(() => undefined);
-        const rmSpy = jest
-            .spyOn(fs, "rmSync")
-            .mockImplementation(() => undefined);
-
-        const res = createRes();
-        await deleteArtistHandler(
-            { params: { id: "artist-delete" } } as any,
-            res,
-        );
-
-        expect(unlinkSpy).toHaveBeenCalledWith(
-            "/music/Artist Folder/Album 1/track-one.flac",
-        );
-        expect(unlinkSpy).toHaveBeenCalledWith("/music/single-track.flac");
-        expect(rmSpy).toHaveBeenCalledWith("/music/Artist Folder", {
-            recursive: true,
-            force: true,
-        });
-        expect(rmSpy).toHaveBeenCalledWith("/music/single-track.flac", {
-            recursive: true,
-            force: true,
-        });
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            message: "Artist deleted successfully",
-            deletedFiles: 2,
-            lidarrDeleted: false,
-            lidarrError: null,
-        });
-
-        existsSpy.mockRestore();
-        unlinkSpy.mockRestore();
-        rmSpy.mockRestore();
     });
 
     it("locks an artist's albums in id order before deleting the artist", async () => {
@@ -1760,187 +1711,64 @@ describe("library catalog list runtime coverage", () => {
         existsSpy.mockRestore();
     });
 
-    it("contains artist file and recursive folder deletion for malicious persisted paths", async () => {
+    it("deletes only the files of the artist's own tracks", async () => {
+        const statSpy = unchangedStats();
         mockGetSystemSettings.mockResolvedValueOnce({
             libraryDeletionEnabled: true,
         });
         mockArtistFindUnique.mockResolvedValueOnce({
-            id: "artist-containment",
-            name: "Safe Artist",
-            mbid: null,
+            id: "artist-files",
+            name: "Singles",
+            mbid: "mbid-files",
             albums: [
                 {
                     tracks: [
-                        { filePath: "../outside/track.flac" },
-                        { filePath: "/absolute/track.flac" },
-                        { filePath: "Artist/../Other/track.flac" },
                         {
-                            filePath: "Safe Artist/Safe Album/safe-track.flac",
+                            filePath: "Singles/Artist/Album/one.flac",
+                            ...SCANNED,
                         },
                     ],
                 },
-            ],
-        });
-        const existsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(true);
-        const unlinkSpy = jest
-            .spyOn(fs, "unlinkSync")
-            .mockImplementation(() => undefined);
-        const rmSpy = jest
-            .spyOn(fs, "rmSync")
-            .mockImplementation(() => undefined);
-
-        const res = createRes();
-        await deleteArtistHandler(
-            { params: { id: "artist-containment" } } as any,
-            res,
-        );
-
-        expect(unlinkSpy).toHaveBeenCalledTimes(1);
-        expect(unlinkSpy).toHaveBeenCalledWith(
-            "/music/Safe Artist/Safe Album/safe-track.flac",
-        );
-        expect(rmSpy).toHaveBeenCalled();
-        for (const [targetPath] of rmSpy.mock.calls) {
-            expect(targetPath).not.toBe("/music");
-            expect(targetPath).not.toBe("/");
-            expect(targetPath.toString().startsWith("/music/")).toBe(true);
-        }
-        expect(res.body.deletedFiles).toBe(1);
-        expect(mockArtistDelete).toHaveBeenCalledWith({
-            where: { id: "artist-containment" },
-        });
-
-        existsSpy.mockRestore();
-        unlinkSpy.mockRestore();
-        rmSpy.mockRestore();
-    });
-
-    it("falls back to manual artist-folder cleanup when recursive delete fails", async () => {
-        mockGetSystemSettings.mockResolvedValueOnce({
-            libraryDeletionEnabled: true,
-        });
-        mockArtistFindUnique.mockResolvedValueOnce({
-            id: "artist-fallback",
-            name: "Fallback Artist",
-            mbid: null,
-            albums: [
                 {
                     tracks: [
-                        { filePath: "Fallback Artist/Album/track-1.flac" },
-                        { filePath: "Fallback Artist/Album/track-2.flac" },
+                        { filePath: "two.flac", ...SCANNED },
+                        { filePath: null },
                     ],
                 },
             ],
         });
-
+        mockLidarrDeleteArtist.mockResolvedValueOnce({
+            success: true,
+            message: "deleted",
+        });
         const existsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(true);
         const unlinkSpy = jest
             .spyOn(fs, "unlinkSync")
-            .mockImplementation((targetPath: fs.PathLike) => {
-                if (targetPath.toString().endsWith("track-1.flac")) {
-                    throw new Error("locked");
-                }
-            });
-        const rmSyncSpy = jest
-            .spyOn(fs, "rmSync")
-            .mockImplementation((targetPath: fs.PathLike) => {
-                if (targetPath.toString() === "/music/Fallback Artist") {
-                    throw new Error("rm failed");
-                }
-            });
+            .mockImplementation(() => undefined);
         const readdirSpy = jest
             .spyOn(fs, "readdirSync")
-            .mockReturnValue(["child-dir", "child.flac"] as any);
-        const statSpy = jest.spyOn(fs, "statSync").mockImplementation(
-            (targetPath: fs.PathLike) =>
-                ({
-                    isDirectory: () =>
-                        targetPath.toString().endsWith("child-dir"),
-                }) as fs.Stats,
-        );
-        const rmdirSpy = jest.spyOn(fs, "rmdirSync").mockImplementation(() => {
-            throw new Error("rmdir failed");
-        });
+            .mockReturnValue(["other.flac"] as any);
+        const rmSpy = jest.spyOn(fs, "rmSync");
 
         const res = createRes();
         await deleteArtistHandler(
-            { params: { id: "artist-fallback" } } as any,
+            { params: { id: "artist-files" } } as any,
             res,
         );
 
-        expect(unlinkSpy).toHaveBeenCalledWith(
-            "/music/Fallback Artist/Album/track-1.flac",
-        );
-        expect(unlinkSpy).toHaveBeenCalledWith(
-            "/music/Fallback Artist/child.flac",
-        );
-        expect(rmSyncSpy).toHaveBeenCalledWith("/music/Fallback Artist", {
-            recursive: true,
-            force: true,
-        });
-        expect(readdirSpy).toHaveBeenCalled();
-        expect(statSpy).toHaveBeenCalled();
-        expect(mockLoggerError).toHaveBeenCalledWith(
-            expect.stringContaining(
-                "Cleanup also failed for /music/Fallback Artist",
-            ),
-            "rmdir failed",
-        );
-        expect(res.body.deletedFiles).toBeGreaterThan(0);
+        expect(unlinkSpy.mock.calls).toEqual([
+            ["/music/Singles/Artist/Album/one.flac"],
+            ["/music/two.flac"],
+        ]);
+        expect(rmSpy).not.toHaveBeenCalled();
+        expect(mockLidarrDeleteArtist).toHaveBeenCalledWith("mbid-files");
+        expect(res.body.deletedFiles).toBe(2);
 
         existsSpy.mockRestore();
         unlinkSpy.mockRestore();
-        rmSyncSpy.mockRestore();
         readdirSpy.mockRestore();
+        rmSpy.mockRestore();
         statSpy.mockRestore();
-        rmdirSpy.mockRestore();
-    });
-
-    it("deletes additional common artist folders", async () => {
-        mockGetSystemSettings.mockResolvedValueOnce({
-            libraryDeletionEnabled: true,
-        });
-        mockArtistFindUnique.mockResolvedValueOnce({
-            id: "artist-common",
-            name: "Common Artist",
-            mbid: null,
-            albums: [{ tracks: [{ filePath: "Common Folder/Track.flac" }] }],
-        });
-        const existsSpy = jest
-            .spyOn(fs, "existsSync")
-            .mockImplementation((targetPath: fs.PathLike) =>
-                [
-                    "/music/Common Folder/Track.flac",
-                    "/music/Common Folder",
-                    "/music/Common Artist",
-                ].includes(targetPath.toString()),
-            );
-        const unlinkSpy = jest
-            .spyOn(fs, "unlinkSync")
-            .mockImplementation(() => undefined);
-        const rmSyncSpy = jest
-            .spyOn(fs, "rmSync")
-            .mockImplementation(() => undefined);
-
-        const res = createRes();
-        await deleteArtistHandler(
-            { params: { id: "artist-common" } } as any,
-            res,
-        );
-
-        expect(res.statusCode).toBe(200);
-        expect(rmSyncSpy).toHaveBeenCalledWith("/music/Common Folder", {
-            recursive: true,
-            force: true,
-        });
-        expect(rmSyncSpy).toHaveBeenCalledWith("/music/Common Artist", {
-            recursive: true,
-            force: true,
-        });
-        expect(unlinkSpy).toHaveBeenCalled();
-        existsSpy.mockRestore();
-        rmSyncSpy.mockRestore();
-        unlinkSpy.mockRestore();
     });
 
     it("handles Lidarr outcomes while still deleting artist", async () => {
@@ -2013,6 +1841,7 @@ describe("library catalog list runtime coverage", () => {
     });
 
     it("deletes physical album files and cleans empty album folders", async () => {
+        const statSpy = unchangedStats();
         mockGetSystemSettings.mockResolvedValueOnce({
             libraryDeletionEnabled: true,
         });
@@ -2022,7 +1851,12 @@ describe("library catalog list runtime coverage", () => {
             title: "Deletion Album",
             location: "LIBRARY",
             artist: { name: "Delete Artist" },
-            tracks: [{ filePath: "Delete Artist/Deletion Album/track.flac" }],
+            tracks: [
+                {
+                    filePath: "Delete Artist/Deletion Album/track.flac",
+                    ...SCANNED,
+                },
+            ],
         });
         const existsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(true);
         const unlinkSpy = jest
@@ -2065,53 +1899,7 @@ describe("library catalog list runtime coverage", () => {
         unlinkSpy.mockRestore();
         readdirSpy.mockRestore();
         rmdirSpy.mockRestore();
-    });
-
-    it("skips unsafe album track paths and out-of-root album folders", async () => {
-        mockGetSystemSettings.mockResolvedValueOnce({
-            libraryDeletionEnabled: true,
-        });
-        mockAlbumFindUnique.mockResolvedValueOnce({
-            id: "album-contained",
-            rgMbid: "rg-album-contained",
-            title: "..",
-            location: "LIBRARY",
-            artist: { name: ".." },
-            tracks: [
-                { filePath: "../outside.flac" },
-                { filePath: "Safe Artist/Safe Album/safe.flac" },
-            ],
-        });
-        const existsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(true);
-        const unlinkSpy = jest
-            .spyOn(fs, "unlinkSync")
-            .mockImplementation(() => undefined);
-        const readdirSpy = jest.spyOn(fs, "readdirSync").mockReturnValue([]);
-        const rmdirSpy = jest
-            .spyOn(fs, "rmdirSync")
-            .mockImplementation(() => undefined);
-
-        const res = createRes();
-        await deleteAlbumHandler(
-            { params: { id: "album-contained" } } as any,
-            res,
-        );
-
-        expect(unlinkSpy).toHaveBeenCalledTimes(1);
-        expect(unlinkSpy).toHaveBeenCalledWith(
-            "/music/Safe Artist/Safe Album/safe.flac",
-        );
-        expect(readdirSpy).not.toHaveBeenCalled();
-        expect(rmdirSpy).not.toHaveBeenCalled();
-        expect(mockAlbumDelete).toHaveBeenCalledWith({
-            where: { id: "album-contained" },
-        });
-        expect(res.body.deletedFiles).toBe(1);
-
-        existsSpy.mockRestore();
-        unlinkSpy.mockRestore();
-        readdirSpy.mockRestore();
-        rmdirSpy.mockRestore();
+        statSpy.mockRestore();
     });
 
     it("handles cover-art URL validation, cache branches, and proxied fetch outcomes", async () => {

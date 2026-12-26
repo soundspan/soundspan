@@ -20,8 +20,11 @@ interface TransferOptions {
     signal?: AbortSignal;
 }
 
-/** Stage one batch attempt next to its validated final path for an atomic rename. */
-export function batchPartialPath(finalPath: string): string {
+/**
+ * Stage one attempt next to its validated final path, so that publishing stays on
+ * one filesystem. The name is private: no other file can have it.
+ */
+export function privatePartialPath(finalPath: string): string {
     return path.join(
         path.dirname(finalPath),
         ".soundspan-" + randomUUID() + ".part",
@@ -75,13 +78,12 @@ export async function runTrackTransfer(
     try {
         return await waitForSoulseek(signal, () =>
             collectTransfer(client, match, tempPath, signal).finally(() => {
-                // The SDK can finish a disk write after cancellation. Only
-                // batch attempts own a private path safe for late removal.
+                // The SDK can finish a disk write after cancellation.
                 if (abandoned) return removePartialFile(tempPath);
             }),
         );
     } catch (error) {
-        abandoned = !!parent && signal.aborted;
+        abandoned = signal.aborted;
         parent?.throwIfAborted();
         return deadline.signal.aborted
             ? { kind: "timeout" }

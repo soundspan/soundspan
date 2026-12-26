@@ -39,6 +39,19 @@ jest.mock("../../utils/logger", () => ({
     },
 }));
 
+const mockFindOwnTransfer = jest.fn();
+jest.mock("../../utils/db", () => ({
+    prisma: {
+        downloadJob: {
+            findFirst: (...args: unknown[]) => mockFindOwnTransfer(...args),
+        },
+    },
+}));
+beforeEach(() => {
+    // Every queued transfer belongs to soundspan unless a test says otherwise.
+    mockFindOwnTransfer.mockReset().mockResolvedValue({ id: "job" });
+});
+
 jest.mock("../../utils/systemSettings", () => ({
     getSystemSettings: jest.fn(),
 }));
@@ -103,6 +116,7 @@ export {
     stripAlbumEdition,
     mockedConfig,
     logger,
+    mockFindOwnTransfer,
     mockLidarrClient,
     mockLidarrHttpClient,
     mockGetSystemSettings,

@@ -1,11 +1,12 @@
 /** Validate track and song replies from the TIDAL download sidecar. */
 import { z } from "zod";
-import type { SongFile } from "../songDownload/songFile";
+import { existingFileSchema, type SongFile } from "../songDownload/songFile";
 import { OutdatedSidecarError } from "./outdatedSidecar";
 import { hasTidalStatus } from "../tidalDeviceAuth";
 
 const trackDownloadSchema = z.object({
     relative_path: z.string().min(1),
+    existing_file: existingFileSchema,
     quality: z
         .string()
         .nullish()
@@ -50,22 +51,11 @@ function invalidReply(): InvalidTidalTrackDownload {
     return new InvalidTidalTrackDownload("Invalid TIDAL track download");
 }
 
-/** Parse the reply of an admin's track download, which always writes a file. */
-export function readTrackDownload(data: unknown): SongFile {
-    const parsed = trackDownloadSchema.safeParse(data);
-    if (!parsed.success) throw invalidReply();
-    return {
-        relativePath: parsed.data.relative_path,
-        existingFile: null,
-        quality: parsed.data.quality,
-    };
-}
-
-/** Parse the library file that holds a saved song. */
-export function readSavedSong(data: unknown): SongFile {
-    const parsed = savedSongSchema.safeParse(data);
-    if (!parsed.success) throw invalidReply();
-    const { relative_path, existing_file, quality } = parsed.data;
+function toSongFile({
+    relative_path,
+    existing_file,
+    quality,
+}: z.infer<typeof trackDownloadSchema>): SongFile {
     return {
         relativePath: relative_path,
         existingFile: existing_file,
@@ -73,6 +63,20 @@ export function readSavedSong(data: unknown): SongFile {
         // file that it kept.
         quality: existing_file ? null : quality,
     };
+}
+
+/** Parse the reply of an admin's track download. */
+export function readTrackDownload(data: unknown): SongFile {
+    const parsed = trackDownloadSchema.safeParse(data);
+    if (!parsed.success) throw invalidReply();
+    return toSongFile(parsed.data);
+}
+
+/** Parse the library file that holds a saved song. */
+export function readSavedSong(data: unknown): SongFile {
+    const parsed = savedSongSchema.safeParse(data);
+    if (!parsed.success) throw invalidReply();
+    return toSongFile(parsed.data);
 }
 
 /** Turn a song request's final answers into typed errors. */

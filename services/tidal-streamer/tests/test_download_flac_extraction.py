@@ -79,9 +79,8 @@ def test_flac_extraction_uses_one_path_and_moves_converted_file(
     temporary = calls[0][0]
     intermediate = temporary.with_suffix(".flac")
     assert calls == [(temporary,)]
-    assert temporary.parent == expected.parent
-    assert temporary.name.startswith("01. Track.")
-    assert temporary.name.endswith(".tmp")
+    assert temporary.parent.parent == expected.parent
+    assert list(expected.parent.iterdir()) == [expected]
     assert expected.read_bytes() == b"audio"
     assert not temporary.exists()
     assert not intermediate.exists()
@@ -125,7 +124,8 @@ def test_aac_detection_uses_m4a_final_path_and_metadata_path(
     assert not planned.exists()
     assert not temporary.exists()
     assert not intermediate.exists()
-    assert metadata_paths == [expected]
+    assert metadata_paths == [intermediate]
+    assert list(expected.parent.iterdir()) == [expected]
     assert result["relative_path"] == "Artist/Album/01. Track.m4a"
     assert result["file_size"] == len(b"audio")
 
@@ -195,141 +195,6 @@ def test_ffmpeg_error_logs_warning_and_falls_back_to_planned_path(
     assert "ffmpeg failed" in caplog.text
 
 
-def test_flac_to_m4a_transition_removes_stale_flac_sibling(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import tidal_downloads
-
-    def extract_flac(source: Path) -> Path:
-        converted = source.with_suffix(".m4a")
-        source.replace(converted)
-        return converted
-
-    destination = tmp_path / "music"
-    planned = destination / "Artist" / "Album" / "01. Track.flac"
-    planned.parent.mkdir(parents=True)
-    planned.write_bytes(b"old-flac")
-    _configure_flac_download(monkeypatch, tidal_downloads, extract_flac)
-    monkeypatch.setattr(
-        tidal_downloads,
-        "_read_embedded_tidal_id",
-        lambda path: 4 if path == planned else None,
-    )
-
-    result = tidal_downloads._download_track_sync(
-        _FakeDownloadApi(), 4, "LOSSLESS", "ignored", destination
-    )
-
-    expected = planned.with_suffix(".m4a")
-    assert expected.read_bytes() == b"audio"
-    assert set(expected.parent.iterdir()) == {expected}
-    assert Path(result["file_path"]) == expected
-
-
-def test_m4a_to_flac_transition_removes_stale_m4a_sibling(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import tidal_downloads
-
-    def extract_flac(source: Path) -> Path:
-        converted = source.with_suffix(".flac")
-        source.replace(converted)
-        return converted
-
-    destination = tmp_path / "music"
-    planned = destination / "Artist" / "Album" / "01. Track.flac"
-    stale_m4a = planned.with_suffix(".m4a")
-    stale_m4a.parent.mkdir(parents=True)
-    stale_m4a.write_bytes(b"old-m4a")
-    _configure_flac_download(monkeypatch, tidal_downloads, extract_flac)
-    monkeypatch.setattr(
-        tidal_downloads,
-        "_read_embedded_tidal_id",
-        lambda path: 5 if path == stale_m4a else None,
-    )
-
-    result = tidal_downloads._download_track_sync(
-        _FakeDownloadApi(), 5, "LOSSLESS", "ignored", destination
-    )
-
-    assert planned.read_bytes() == b"audio"
-    assert set(planned.parent.iterdir()) == {planned}
-    assert Path(result["file_path"]) == planned
-
-
-@pytest.mark.parametrize(
-    "embedded_id",
-    [pytest.param(None, id="unknown"), pytest.param(999, id="different-track")],
-)
-def test_codec_transition_preserves_sibling_not_owned_by_current_track(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    embedded_id: int | None,
-) -> None:
-    import tidal_downloads
-
-    def extract_flac(source: Path) -> Path:
-        converted = source.with_suffix(".flac")
-        source.replace(converted)
-        return converted
-
-    destination = tmp_path / "music"
-    planned = destination / "Artist" / "Album" / "01. Track.flac"
-    sibling = planned.with_suffix(".m4a")
-    sibling.parent.mkdir(parents=True)
-    sibling.write_bytes(b"different-track")
-    _configure_flac_download(monkeypatch, tidal_downloads, extract_flac)
-    monkeypatch.setattr(
-        tidal_downloads,
-        "_read_embedded_tidal_id",
-        lambda path: embedded_id if path == sibling else None,
-    )
-
-    result = tidal_downloads._download_track_sync(
-        _FakeDownloadApi(), 6, "LOSSLESS", "ignored", destination
-    )
-
-    assert planned.read_bytes() == b"audio"
-    assert sibling.read_bytes() == b"different-track"
-    assert set(planned.parent.iterdir()) == {planned, sibling}
-    assert Path(result["file_path"]) == planned
-
-
-def test_disambiguated_codec_switch_cleans_owned_planned_stem_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import tidal_downloads
-
-    def extract_flac(source: Path) -> Path:
-        converted = source.with_suffix(".m4a")
-        source.replace(converted)
-        return converted
-
-    destination = tmp_path / "music"
-    planned = destination / "Artist" / "Album" / "01. Track.flac"
-    occupied_m4a = planned.with_suffix(".m4a")
-    planned.parent.mkdir(parents=True)
-    planned.write_bytes(b"old-current-track")
-    occupied_m4a.write_bytes(b"different-track")
-    _configure_flac_download(monkeypatch, tidal_downloads, extract_flac)
-    monkeypatch.setattr(
-        tidal_downloads,
-        "_read_embedded_tidal_id",
-        lambda path: 8 if path == planned else 700 if path == occupied_m4a else None,
-    )
-
-    result = tidal_downloads._download_track_sync(
-        _FakeDownloadApi(), 8, "LOSSLESS", "ignored", destination
-    )
-
-    installed = occupied_m4a.with_name("01. Track [tidal-8].m4a")
-    assert not planned.exists()
-    assert occupied_m4a.read_bytes() == b"different-track"
-    assert installed.read_bytes() == b"audio"
-    assert set(installed.parent.iterdir()) == {occupied_m4a, installed}
-    assert Path(result["file_path"]) == installed
-
-
 def test_outside_converted_path_warns_and_falls_back_without_touching_outside_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -358,61 +223,28 @@ def test_outside_converted_path_warns_and_falls_back_without_touching_outside_fi
     assert "outside MUSIC_PATH" in caplog.text
 
 
-def test_unexpected_final_move_failure_removes_all_staged_files(
+def test_failed_install_removes_the_staged_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import tidal_downloads
 
-    destination = tmp_path / "music"
-    destination.mkdir()
-    planned = destination / "Track.flac"
-    temporary = destination / "Track.0123456789abcdef0123456789abcdef.tmp"
-    temporary.write_bytes(b"source-audio")
-    converted = temporary.with_suffix(".flac")
+    from services.common import library_publish
 
-    def extract_flac(_source: Path) -> Path:
-        converted.write_bytes(b"converted-audio")
-        return converted
-
-    def fail_move(_source: str, _destination: str) -> None:
-        raise OSError("move")
-
-    _configure_flac_download(monkeypatch, tidal_downloads, extract_flac)
-    monkeypatch.setattr("tidal_downloads.shutil.move", fail_move)
-
-    with pytest.raises(OSError, match="move"):
-        tidal_downloads._finalize_flac_download(temporary, planned, destination.resolve(), 7)
-
-    assert not temporary.exists()
-    assert not converted.exists()
-    assert list(destination.iterdir()) == []
-
-
-def test_ffmpeg_fallback_move_failure_removes_all_staged_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import tidal_downloads
-
-    destination = tmp_path / "music"
-    destination.mkdir()
-    planned = destination / "Track.flac"
-    temporary = destination / "Track.0123456789abcdef0123456789abcdef.tmp"
-    temporary.write_bytes(b"source-audio")
-    intermediate = temporary.with_suffix(".tmp.flac")
-
-    def extract_flac(_source: Path) -> Path:
-        intermediate.write_bytes(b"partial-flac")
+    def extract_flac(source: Path) -> Path:
+        source.with_suffix(".tmp.flac").write_bytes(b"partial-flac")
         raise _FakeFFmpegError("ffmpeg failed")
 
-    def fail_move(_source: str, _destination: str) -> None:
-        raise OSError("move")
+    def fail(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("storage")
 
+    destination = tmp_path / "music"
+    destination.mkdir()
     _configure_flac_download(monkeypatch, tidal_downloads, extract_flac)
-    monkeypatch.setattr("tidal_downloads.shutil.move", fail_move)
+    monkeypatch.setattr(library_publish, "publish_without_replacing", fail)
 
-    with pytest.raises(OSError, match="move"):
-        tidal_downloads._finalize_flac_download(temporary, planned, destination.resolve(), 7)
+    with pytest.raises(OSError, match="storage"):
+        tidal_downloads._download_track_sync(
+            _FakeDownloadApi(), 7, "LOSSLESS", "ignored", destination
+        )
 
-    assert not temporary.exists()
-    assert not intermediate.exists()
     assert list(destination.iterdir()) == []

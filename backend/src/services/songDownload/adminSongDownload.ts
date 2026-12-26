@@ -8,7 +8,7 @@ import { parseSongKey } from "./songKey";
 import { knownName } from "./songNames";
 import { readUpgradeTarget } from "./songUpgradeTarget";
 
-/** Queue one TIDAL song that an admin chose. It may refresh an existing file. */
+/** Queue one TIDAL song that an admin chose. */
 export async function queueAdminTidalSong(
     userId: string,
     tidalTrackId: number,

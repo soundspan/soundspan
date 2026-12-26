@@ -14,7 +14,6 @@ const ALLOWLIST = [
     "utils/logger.ts",
     "utils/redis.ts",
     "workers/index.ts",
-    "workers/organizeSingles.ts",
     "workers/processors/discoverProcessor.ts",
 ] as const;
 

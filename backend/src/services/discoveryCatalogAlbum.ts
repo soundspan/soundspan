@@ -8,6 +8,7 @@ export interface DiscoveryCatalogIdentity {
     rgMbid: string;
     albumTitle: string;
     artistName: string;
+    lidarrAlbumId?: number | null;
 }
 
 /** Catalog album shape shared by discovery ownership workflows. */
@@ -18,6 +19,7 @@ export type DiscoveryCatalogAlbum = Prisma.AlbumGetPayload<{
 /** A discovery row protected by the catalog resolver's ordered row locks. */
 export interface LockedDiscoveryCatalogRow {
     id: string;
+    userId: string;
     catalogAlbumId: string | null;
     status: DiscoverStatus;
 }
@@ -268,7 +270,7 @@ async function lockDiscoveryRows(
 ): Promise<LockedDiscoveryCatalogRow[]> {
     if (lockAllLinkedRows && catalogAlbumId) {
         return transaction.$queryRaw<LockedDiscoveryCatalogRow[]>(Prisma.sql`
-            SELECT "id", "catalogAlbumId", "status"
+            SELECT "id", "userId", "catalogAlbumId", "status"
             FROM "DiscoveryAlbum"
             WHERE "id" = ${discoveryAlbumId}
                OR "catalogAlbumId" = ${catalogAlbumId}
@@ -277,7 +279,7 @@ async function lockDiscoveryRows(
         `);
     }
     return transaction.$queryRaw<LockedDiscoveryCatalogRow[]>(Prisma.sql`
-        SELECT "id", "catalogAlbumId", "status"
+        SELECT "id", "userId", "catalogAlbumId", "status"
         FROM "DiscoveryAlbum"
         WHERE "id" = ${discoveryAlbumId}
         ORDER BY "id"
