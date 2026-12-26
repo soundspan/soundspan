@@ -30,7 +30,6 @@ export async function processTrendingChart(): Promise<boolean> {
     // An admin can add the key while the worker runs.
     await getSystemSettings(true);
     await lastFmService.refreshApiKey();
-    if (!(await lastFmService.isConfigured())) return false;
     const claim = await runWithSchedulerClaim(
         "scheduler-claim:trending-chart",
         CLAIM_TTL_MS,

@@ -11,6 +11,9 @@ const mockGetArtistInfo = jest.fn();
 jest.mock("../src/services/lastfm", () => ({
     lastFmService: { getArtistInfo: mockGetArtistInfo },
 }));
+jest.mock("../src/services/musicData/similarArtists", () => ({
+    getSimilarArtists: jest.fn(async () => []),
+}));
 jest.mock("../src/services/musicbrainz", () => ({
     musicBrainzService: {
         getReleaseGroups: mockGetReleaseGroups,

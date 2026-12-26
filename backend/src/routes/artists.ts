@@ -1,6 +1,10 @@
 import { Router, Request, Response } from "express";
 import { logger } from "../utils/logger";
 import { lastFmService } from "../services/lastfm";
+import {
+    loadDiscoveryAlbums,
+    loadDiscoverySimilarArtists,
+} from "./artistDiscovery";
 import { musicBrainzService } from "../services/musicbrainz";
 import { resolveAlbumCover } from "../services/metadata/albumCoverResolver";
 import { resolveArtistImage } from "../services/metadata/artistImageResolver";
@@ -15,9 +19,7 @@ import { normalizeArtistName } from "../utils/artistNormalization";
 import { findRouteNameMatch } from "./artistRouteName";
 import {
     findFreshCatalogAlbum,
-    findFreshCatalogReleaseGroups,
     logCatalogPersistenceError,
-    persistCatalogReleaseGroups,
     persistCatalogTracklist,
 } from "../services/metadata/catalogPersistence";
 
@@ -25,6 +27,7 @@ const router = Router();
 
 // Cache TTL for discovery content (shorter since it's not owned)
 const DISCOVERY_CACHE_TTL = 24 * 60 * 60; // 24 hours
+const INCOMPLETE_CACHE_TTL = 10 * 60; // 10 minutes
 
 const parseBooleanQueryParam = (
     value: unknown,
@@ -469,137 +472,18 @@ router.get<{ nameOrMbid: string }>(
             });
             const image = artistImage?.url ?? null;
 
-            // Get discography from the local catalog or MusicBrainz.
-            let albums: any[] = [];
-            if (includeDiscography && mbid) {
-                try {
-                    const catalogReleaseGroups =
-                        await findFreshCatalogReleaseGroups(mbid);
-                    const fetchedFromProvider = catalogReleaseGroups === null;
-                    const releaseGroups =
-                        catalogReleaseGroups ??
-                        (await musicBrainzService.getReleaseGroups(mbid));
+            const albums =
+                includeDiscography && mbid
+                    ? await loadDiscoveryAlbums(artistName, mbid)
+                    : [];
 
-                    // Filter albums - only show studio albums and EPs
-                    // Exclude live albums, compilations, soundtracks, remixes, etc.
-                    const filteredReleaseGroups = releaseGroups.filter(
-                        (rg: any) => {
-                            // Must be Album or EP
-                            const isPrimaryType =
-                                rg["primary-type"] === "Album" ||
-                                rg["primary-type"] === "EP";
-                            if (!isPrimaryType) return false;
-
-                            // Exclude secondary types (live, compilation, soundtrack, remix, etc.)
-                            const secondaryTypes = rg["secondary-types"] || [];
-                            const hasExcludedType = secondaryTypes.some(
-                                (type: string) =>
-                                    [
-                                        "Live",
-                                        "Compilation",
-                                        "Soundtrack",
-                                        "Remix",
-                                        "DJ-mix",
-                                        "Mixtape/Street",
-                                    ].includes(type),
-                            );
-
-                            return !hasExcludedType;
-                        },
-                    );
-
-                    if (fetchedFromProvider) {
-                        void persistCatalogReleaseGroups({
-                            artistMbid: mbid,
-                            releaseGroups,
-                        }).catch(logCatalogPersistenceError);
-                    }
-
-                    // Resolve covers for the bounded discovery subset.
-                    albums = await Promise.all(
-                        filteredReleaseGroups.map(
-                            async (rg: any, index: number) => {
-                                const archiveUrl = `https://coverartarchive.org/release-group/${rg.id}/front-500`;
-                                let coverUrl = archiveUrl;
-
-                                // Preserve the existing ten-album provider-work cap.
-                                if (index < 10) {
-                                    try {
-                                        const resolution =
-                                            await resolveAlbumCover({
-                                                artistName,
-                                                albumTitle: rg.title,
-                                                rgMbid: rg.id,
-                                            });
-                                        coverUrl =
-                                            resolution?.url ?? archiveUrl;
-                                    } catch (error) {
-                                        // Keep the legacy archive URL fallback.
-                                    }
-                                }
-
-                                return {
-                                    id: rg.id, // MBID - used for linking
-                                    rgMbid: rg.id, // Release group MBID - used for downloads
-                                    mbid: rg.id, // Fallback MBID
-                                    title: rg.title,
-                                    type: rg["primary-type"],
-                                    year: rg["first-release-date"]
-                                        ? parseInt(
-                                              rg[
-                                                  "first-release-date"
-                                              ].substring(0, 4),
-                                          )
-                                        : null,
-                                    releaseDate:
-                                        rg["first-release-date"] || null,
-                                    coverUrl,
-                                    owned: false, // Discovery albums are never owned
-                                };
-                            },
-                        ),
-                    );
-
-                    // Sort albums
-                    albums.sort((a: any, b: any) => {
-                        // Sort by year descending (newest first)
-                        if (a.year && b.year) return b.year - a.year;
-                        if (a.year) return -1;
-                        if (b.year) return 1;
-                        return 0;
-                    });
-                } catch (error) {
-                    logger.error(
-                        `Failed to get discography for ${artistName}:`,
-                        error,
-                    );
-                }
-            }
-
-            // Get similar artists from Last.fm and fetch images
-            let similarArtists: any[] = [];
-            if (includeSimilarArtists) {
-                // NORMALIZATION: lastFmInfo.similar.artist could be a single object or array
-                const similarArtistsRaw = normalizeToArray(
-                    lastFmInfo?.similar?.artist,
-                );
-                similarArtists = await Promise.all(
-                    similarArtistsRaw.slice(0, 10).map(async (artist: any) => {
-                        const resolvedImage = await resolveArtistImage({
-                            artistName: artist.name,
-                            mbid: artist.mbid || null,
-                        });
-
-                        return {
-                            id: artist.mbid || artist.name,
-                            name: artist.name,
-                            mbid: artist.mbid || null,
-                            url: artist.url,
-                            image: resolvedImage?.url ?? null,
-                        };
-                    }),
-                );
-            }
+            const similarArtists = includeSimilarArtists
+                ? await loadDiscoverySimilarArtists(
+                      artistName,
+                      mbid,
+                      lastFmInfo,
+                  )
+                : [];
 
             // NORMALIZATION: lastFmInfo.tags.tag could be a single object or array
             const tags = normalizeToArray(lastFmInfo?.tags?.tag)
@@ -636,11 +520,13 @@ router.get<{ nameOrMbid: string }>(
                 similarArtists,
             };
 
-            // Cache discovery response for 24 hours
+            // Missing parts can stem from an outage, so they are soon tried again
+            const isComplete =
+                !includeSimilarArtists || similarArtists.length > 0;
             try {
                 await redisClient.setEx(
                     cacheKey,
-                    DISCOVERY_CACHE_TTL,
+                    isComplete ? DISCOVERY_CACHE_TTL : INCOMPLETE_CACHE_TTL,
                     JSON.stringify(response),
                 );
                 logger.debug(`[Discovery] Cached artist: ${artistName}`);

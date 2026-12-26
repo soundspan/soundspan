@@ -64,6 +64,10 @@ describe("artistEnrichment runtime", () => {
         jest.doMock("../../utils/logger", () => ({ logger }));
         jest.doMock("../../services/wikidata", () => ({ wikidataService }));
         jest.doMock("../../services/lastfm", () => ({ lastFmService }));
+        jest.doMock("../../services/musicData/similarArtists", () => ({
+            getSimilarArtists: lastFmService.getSimilarArtists,
+            lookUpSimilarArtists: lastFmService.lookUpSimilarArtists,
+        }));
         jest.doMock(
             "../../services/metadata/artistImageResolver",
             () => artistImageResolver,
@@ -871,6 +875,26 @@ describe("artistEnrichment runtime", () => {
             expect(
                 runtime.lastFmService.lookUpSimilarArtists,
             ).toHaveBeenCalledWith(sent, "Air");
+        });
+
+        it("keeps an id that the new list leaves out", async () => {
+            const runtime = setupRuntime();
+            const mbid = "f59c5520-5f46-4d2c-b2c4-822eabf53419";
+            runtime.lastFmService.lookUpSimilarArtists.mockResolvedValue([
+                { name: "Moby", match: 1 },
+                { name: "ACDC", match: 0.3 },
+            ]);
+            await runtime.refreshSimilarArtists({
+                ...artist,
+                similarArtistsJson: [{ name: "AC/DC", mbid, match: 0.5 }],
+            });
+            expect(
+                runtime.prisma.artist.update.mock.calls[0][0].data
+                    .similarArtistsJson,
+            ).toEqual([
+                { name: "Moby", mbid: null, match: 1 },
+                { name: "ACDC", mbid, match: 0.3 },
+            ]);
         });
 
         it("keeps the stored list when the provider fails", async () => {

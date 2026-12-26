@@ -18,8 +18,8 @@ jest.mock("../src/utils/redis", () => ({
         setEx: async () => "OK",
     },
 }));
-jest.mock("../src/services/lastfm", () => ({
-    lastFmService: { getChartTracks: () => mockChart() },
+jest.mock("../src/services/musicData/charts", () => ({
+    loadSongChart: () => mockChart(),
 }));
 jest.mock("../src/services/catalogSearch/deezerCatalog", () => ({
     findDeezerSong: (...args: unknown[]) => mockDeezer(...args),

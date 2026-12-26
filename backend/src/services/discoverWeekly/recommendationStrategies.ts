@@ -7,6 +7,7 @@ import {
 import { shuffleArray } from "../../utils/shuffle";
 import { discoverySeeding } from "../discovery";
 import { lastFmService } from "../lastfm";
+import { getSimilarArtists } from "../musicData/similarArtists";
 import { musicBrainzService } from "../musicbrainz";
 import { CandidateSelectionService } from "./candidateSelection";
 import { getTierFromSimilarity, TIER_DISTRIBUTION } from "./helpers";
@@ -69,7 +70,7 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
 
             try {
                 // Get MORE similar artists per seed (30 instead of 15)
-                const similarArtists = await lastFmService.getSimilarArtists(
+                const similarArtists = await getSimilarArtists(
                     seed.mbid,
                     seed.name,
                     30,
@@ -167,11 +168,17 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
 
         // NOTE: Same-artist fallback REMOVED - we enforce strict one-album-per-artist
         // If we can't find a new artist, go straight to library anchor
+        return this.findLibraryAnchor(seeds, attemptedMbids);
+    }
+
+    /** Tier 3: an album of a seed artist that the user already owns. */
+    private async findLibraryAnchor(
+        seeds: readonly SeedArtist[],
+        attemptedMbids: ReadonlySet<string>,
+    ) {
         logger.debug(
             `[Discovery]   No new artists found, using library anchor (diversity enforced)`,
         );
-
-        // Tier 3: Use track from user's library as anchor (related to discovery seeds)
         logger.debug(
             `[Discovery]   Tier 3: Selecting anchor track from user's library (seed artists)`,
         );

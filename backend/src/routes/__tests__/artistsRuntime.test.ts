@@ -68,6 +68,11 @@ jest.mock("../../services/lastfm", () => ({
     lastFmService,
 }));
 
+const mockGetSimilarArtists = jest.fn();
+jest.mock("../../services/musicData/similarArtists", () => ({
+    getSimilarArtists: mockGetSimilarArtists,
+}));
+
 const mockResolveArtistImage = jest.fn();
 jest.mock("../../services/metadata/artistImageResolver", () => ({
     resolveArtistImage: mockResolveArtistImage,
@@ -895,6 +900,38 @@ describe("artists routes runtime", () => {
             }),
         );
     });
+
+    it.each([
+        [[{ name: "Moby", match: 1, url: "u" }], 24 * 60 * 60],
+        [[], 10 * 60],
+    ])(
+        "asks other services for similar artists without Last.fm: %j",
+        async (similar, ttl) => {
+            const mbid = "11111111-1111-1111-1111-111111111111";
+            mockGetArtist.mockResolvedValueOnce({ name: "Air" });
+            mockGetArtistInfo.mockResolvedValueOnce(null);
+            mockGetSimilarArtists.mockResolvedValueOnce(similar);
+            const res = createRes();
+
+            await getDiscover(
+                {
+                    params: { nameOrMbid: mbid },
+                    query: { includeDiscography: "0", includeTopTracks: "0" },
+                } as any,
+                res,
+            );
+
+            expect(mockGetSimilarArtists).toHaveBeenCalledWith(mbid, "Air", 10);
+            expect(
+                res.body.similarArtists.map(({ name }: any) => name),
+            ).toEqual(similar.map(({ name }) => name));
+            expect(mockRedisSetEx).toHaveBeenCalledWith(
+                expect.any(String),
+                ttl,
+                expect.any(String),
+            );
+        },
+    );
 
     it("parses false-like /discover include flags and skips optional sections", async () => {
         const mbid = "11111111-1111-1111-1111-111111111111";

@@ -178,6 +178,20 @@ without a linked account, subject to sidecar availability and provider behavior.
 | Normally works without a linked account (sidecar-dependent) | `GET /api/browse/ytmusic/charts`, `GET /api/browse/ytmusic/categories`, `GET /api/browse/ytmusic/playlist/:id`, `POST /api/ytmusic/search`, `POST /api/ytmusic/match`, `POST /api/ytmusic/match-batch`, `GET /api/ytmusic/stream-info-public/:videoId`, `GET /api/ytmusic/stream-public/:videoId` |
 | Per-user OAuth required                                     | `GET /api/ytmusic/album/:browseId`, `GET /api/ytmusic/artist/:channelId`, `GET /api/ytmusic/song/:videoId`, `GET /api/ytmusic/stream-info/:videoId`, `GET /api/ytmusic/stream/:videoId`, `GET /api/ytmusic/library/songs`, `GET /api/ytmusic/library/albums`                                      |
 
+## Music data sources
+
+Discovery needs facts that no library holds, such as which artists are similar. soundspan asks these services in order and takes the first answer:
+
+| Data | First, with a [Last.fm Pro key](#lastfm-data) | Then, for everyone |
+| --- | --- | --- |
+| Similar artists | Last.fm | Deezer, up to 20 artists |
+| Song chart behind Trending Now | Last.fm | Deezer |
+| Popular Artists on Home | Last.fm | Deezer, without listener counts |
+
+There is nothing to set up. Deezer needs no account or key. It receives artist names from your server, never who listens to them.
+
+Deezer matches artists by name only. For several artists with the same name, soundspan takes the one with the most fans.
+
 ## Search catalogs
 
 Search looks for songs, artists and albums outside the library in up to four catalogs at the same time:
@@ -185,7 +199,7 @@ Search looks for songs, artists and albums outside the library in up to four cat
 | Catalog       | Finds          | Works when                                                                  | Songs or albums per search |
 | ------------- | -------------- | --------------------------------------------------------------------------- | ---------------- |
 | Deezer        | Songs, artists, albums | Always. It needs no account or key                                          | Up to 300        |
-| Last.fm       | Songs, artists | A Last.fm API key is set. It also corrects the spelling of artist names     | Up to 300        |
+| Last.fm       | Songs, artists | A [Last.fm Pro key](#lastfm-data) is set. It also corrects the spelling of artist names | Up to 300        |
 | TIDAL         | Songs, artists, albums | TIDAL is enabled and the user has a linked account or uses the [shared one](#share-one-tidal-account) | Up to 300        |
 | YouTube Music | Songs          | YouTube Music is enabled                                                    | Up to 100        |
 
@@ -453,9 +467,9 @@ No server configuration is needed.
 
 ### Last.fm data
 
-Last.fm sends artist, album, song and chart data only when the owner of the API key has a [Last.fm Pro](https://www.last.fm/pro) subscription. Scrobbling works without Pro. The Pro subscription of a listener does not count, only that of the account that created the key.
+soundspan works without Last.fm data: see [Music data sources](#music-data-sources). Last.fm sends artist, album, song and chart data only when the owner of the API key has a [Last.fm Pro](https://www.last.fm/pro) subscription. Scrobbling works without Pro. The Pro subscription of a listener does not count, only that of the account that created the key.
 
-When Last.fm refuses the key, soundspan stops asking for data and tries again after an hour. A successful **Test Connection** or a different key ends the wait. Mood tag lookups check the key before each batch of songs. Stored similar artists, genres and mood tags stay as they are. Search leaves Last.fm out, and **Re-run** for mood tags reports that Last.fm cannot send them.
+When Last.fm refuses the key, soundspan stops asking for data and tries again after an hour. A successful **Test Connection** or a different key ends the wait. Mood tag lookups check the key before each batch of songs. Stored genres and mood tags stay as they are, and Deezer refreshes the similar artists. Search leaves Last.fm out, and **Re-run** for mood tags reports that Last.fm cannot send them.
 
 ### Last.fm setup
 

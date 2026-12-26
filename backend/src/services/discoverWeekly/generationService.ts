@@ -22,7 +22,7 @@ import {
     discoverySeeding,
 } from "../discovery";
 import { discoveryLogger } from "../discoveryLogger";
-import { lastFmService } from "../lastfm";
+import { getSimilarArtists } from "../musicData/similarArtists";
 import { BatchLifecycleService } from "./batchLifecycle";
 import { discoverWeeklyPrisma } from "./state";
 import type { SeedArtist } from "./types";
@@ -425,7 +425,7 @@ export class DiscoverWeeklyService extends BatchLifecycleService {
 
             for (let attempt = 1; ; attempt++) {
                 try {
-                    const similar = await lastFmService.getSimilarArtists(
+                    const similar = await getSimilarArtists(
                         seed.mbid || "",
                         seed.name,
                         20,

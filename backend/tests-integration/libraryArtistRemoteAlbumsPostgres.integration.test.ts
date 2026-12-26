@@ -5,6 +5,9 @@ import { Client } from "pg";
 // These requests set includeDiscography, includeTopTracks, and
 // includeSimilarArtists to false, so the handler never calls these mocks.
 jest.mock("../src/services/lastfm", () => ({ lastFmService: {} }));
+jest.mock("../src/services/musicData/similarArtists", () => ({
+    getSimilarArtists: jest.fn(async () => []),
+}));
 jest.mock("../src/services/musicbrainz", () => ({ musicBrainzService: {} }));
 jest.mock("../src/services/dataCache", () => ({ dataCacheService: {} }));
 jest.mock("../src/services/metadata/albumCoverResolver", () => ({

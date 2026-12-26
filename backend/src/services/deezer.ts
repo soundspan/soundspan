@@ -15,6 +15,8 @@ import { rateLimiter } from "./rateLimiter";
  */
 
 const DEEZER_API = "https://api.deezer.com";
+/** Deezer reports a used-up quota with this code in a normal reply. */
+const QUOTA_ERROR_CODE = 4;
 
 export interface DeezerTrack {
     deezerId: string;
@@ -39,6 +41,13 @@ export interface DeezerPlaylist {
     isPublic: boolean;
 }
 
+/** Encode a part of an address, so it cannot select another endpoint. */
+function toPathSegment(part: string): string {
+    if (part === "" || part === "." || part === "..")
+        throw new TypeError("Invalid part of a Deezer address");
+    return encodeURIComponent(part);
+}
+
 class DeezerService {
     private readonly cachePrefix = "deezer:";
     private readonly cacheTTL = 86400; // 24 hours
@@ -47,7 +56,13 @@ class DeezerService {
         url: string,
         config?: AxiosRequestConfig,
     ): Promise<AxiosResponse> {
-        return rateLimiter.execute("deezer", () => axios.get(url, config));
+        return rateLimiter.execute("deezer", async () => {
+            const response = await axios.get(url, config);
+            // The limiter backs off when it reads "rate limit".
+            if (response?.data?.error?.code === QUOTA_ERROR_CODE)
+                throw new Error("Deezer rate limit reached");
+            return response;
+        });
     }
 
     private buildAlbumTitleVariants(albumName: string): string[] {
@@ -474,7 +489,7 @@ class DeezerService {
             logger.debug(`Deezer: Fetching playlist ${playlistId}...`);
 
             const response = await this.get(
-                `${DEEZER_API}/playlist/${playlistId}`,
+                `${DEEZER_API}/playlist/${toPathSegment(playlistId)}`,
                 {
                     timeout: 15000,
                 },
@@ -522,21 +537,31 @@ class DeezerService {
     }
 
     /**
-     * Read one page of a Deezer catalog search. Deezer reports a used-up quota
-     * as a normal reply without rows, so a reply without rows is a failure.
+     * Read one list of the catalog. `path` holds the parts of the address, such
+     * as `["artist", id, "related"]`. A reply without rows is a failure, because
+     * an empty result still names an empty list.
      */
+    async readList(
+        path: readonly string[],
+        params: Record<string, string | number>,
+    ): Promise<unknown[]> {
+        const route = path.map((part) => toPathSegment(part)).join("/");
+        const { data: reply } = await this.get(`${DEEZER_API}/${route}`, {
+            params,
+            timeout: 5000,
+        });
+        if (!Array.isArray(reply?.data))
+            throw new Error("Deezer returned no result list");
+        return reply.data;
+    }
+
+    /** Read one page of a Deezer catalog search. */
     async searchCatalog(
         kind: "track" | "artist" | "album",
         query: string,
         page: { limit: number; index: number },
     ): Promise<unknown[]> {
-        const { data: reply } = await this.get(`${DEEZER_API}/search/${kind}`, {
-            params: { q: query, ...page },
-            timeout: 5000,
-        });
-        if (!Array.isArray(reply?.data))
-            throw new Error("Deezer search returned no result list");
-        return reply.data;
+        return this.readList(["search", kind], { q: query, ...page });
     }
 }
 

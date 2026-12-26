@@ -9,6 +9,9 @@ const mockRedisSetEx = jest.fn();
 
 // The route's external enrichment and cache boundaries stay mocked while PostgreSQL remains real.
 jest.mock("../src/services/lastfm", () => ({ lastFmService: {} }));
+jest.mock("../src/services/musicData/similarArtists", () => ({
+    getSimilarArtists: jest.fn(async () => []),
+}));
 jest.mock("../src/services/musicbrainz", () => ({
     musicBrainzService: {
         getReleaseGroups: mockGetReleaseGroups,

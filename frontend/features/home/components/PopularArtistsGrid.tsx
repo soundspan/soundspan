@@ -64,9 +64,12 @@ const PopularArtistCard = memo(function PopularArtistCard({
                     <h3 className="text-sm font-semibold text-white truncate">
                         {artist.name}
                     </h3>
-                    <p className="text-xs text-gray-400 mt-0.5">
-                        {artist.listeners?.toLocaleString()} listeners
-                    </p>
+                    {/* Deezer counts no listeners in its chart. */}
+                    {Boolean(artist.listeners) && (
+                        <p className="text-xs text-gray-400 mt-0.5">
+                            {artist.listeners?.toLocaleString()} listeners
+                        </p>
+                    )}
                 </div>
             </Link>
         </CarouselItem>

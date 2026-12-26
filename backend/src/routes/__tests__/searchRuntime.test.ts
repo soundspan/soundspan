@@ -47,6 +47,10 @@ jest.mock("../../services/lastfm", () => ({
         enrichSimilarArtists: jest.fn(),
     },
 }));
+jest.mock("../../services/musicData/similarArtists", () => {
+    const { lastFmService } = jest.requireMock("../../services/lastfm");
+    return { getSimilarArtists: lastFmService.getSimilarArtists };
+});
 
 jest.mock("axios", () => ({
     __esModule: true,

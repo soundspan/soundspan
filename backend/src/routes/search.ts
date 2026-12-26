@@ -3,6 +3,8 @@ import { logger } from "../utils/logger";
 import { requireAuth } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import { lastFmService } from "../services/lastfm";
+import { getSimilarArtists } from "../services/musicData/similarArtists";
+import { withinPageTime } from "../services/musicData/sources";
 import {
     searchService,
     normalizeCacheQuery,
@@ -803,7 +805,7 @@ router.get("/discover", async (req, res) => {
  * @openapi
  * /api/search/discover/similar:
  *   get:
- *     summary: Fetch musically similar artists via Last.fm
+ *     summary: Fetch musically similar artists from Last.fm or Deezer
  *     tags: [Search]
  *     security:
  *       - apiKeyAuth: []
@@ -869,10 +871,9 @@ router.get("/discover/similar", async (req, res) => {
             logger.warn("[SEARCH SIMILAR] Redis read error:", err);
         }
 
-        const similar = await lastFmService.getSimilarArtists(
-            artistMbid,
-            artistName,
-            seedLimit,
+        // The local graph stands in when the services take too long.
+        const similar = await withinPageTime(() =>
+            getSimilarArtists(artistMbid, artistName, seedLimit),
         );
         let similarArtists =
             similar.length > 0
@@ -904,7 +905,13 @@ router.get("/discover/similar", async (req, res) => {
 
         try {
             // Cache TTL: 1 hour (3600s) -- similar artists rarely change
-            await redisClient.setEx(cacheKey, 3600, JSON.stringify(payload));
+            // An empty list can stem from an outage, so it is not cached
+            if (similarArtists.length > 0)
+                await redisClient.setEx(
+                    cacheKey,
+                    3600,
+                    JSON.stringify(payload),
+                );
         } catch (err) {
             logger.warn("[SEARCH SIMILAR] Redis write error:", err);
         }

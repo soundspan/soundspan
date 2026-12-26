@@ -1,6 +1,6 @@
 /**
  * Keeps the global chart behind Trending Now. All listeners share the stored
- * songs. Only the worker calls Last.fm and Deezer.
+ * songs. Only the worker calls the services.
  */
 import type { ChartSong } from "@prisma/client";
 import { prisma } from "../../utils/db";
@@ -8,9 +8,9 @@ import { logger } from "../../utils/logger";
 import { withinBudget } from "../../utils/withTimeout";
 import { findDeezerSong } from "../catalogSearch/deezerCatalog";
 import type { CatalogSong } from "../catalogSearch/types";
-import { lastFmService } from "../lastfm";
 import { artistKey } from "../listenerTaste/tasteProfilePolicy";
 import { compareTitles } from "../matchTitles";
+import { loadSongChart } from "../musicData/charts";
 import { searchNamesOf } from "../recordingTitleMatch";
 import { addDays } from "./releasePolicy";
 import {
@@ -75,7 +75,7 @@ export async function refreshChart(
     deadlineMs: number,
 ): Promise<number> {
     const rows = await withinBudget(
-        () => lastFmService.getChartTracks(CHART_SIZE),
+        () => loadSongChart(CHART_SIZE),
         deadlineMs,
     );
     const entries = parseChart(rows);

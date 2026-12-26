@@ -15,9 +15,7 @@ jest.mock("../../../utils/db", () => ({
         $transaction: (work: (tx: unknown) => unknown) => work(mockTx),
     },
 }));
-jest.mock("../../lastfm", () => ({
-    lastFmService: { getChartTracks: mockChart },
-}));
+jest.mock("../../musicData/charts", () => ({ loadSongChart: mockChart }));
 jest.mock("../../catalogSearch/deezerCatalog", () => ({
     findDeezerSong: mockDeezer,
 }));

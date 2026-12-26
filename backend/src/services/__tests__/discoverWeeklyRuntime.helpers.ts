@@ -151,6 +151,9 @@ export function setupDiscoverWeeklyMocks() {
         default: axiosMock,
     }));
     jest.doMock("../lastfm", () => ({ lastFmService }));
+    jest.doMock("../musicData/similarArtists", () => ({
+        getSimilarArtists: lastFmService.getSimilarArtists,
+    }));
     jest.doMock("../musicbrainz", () => ({ musicBrainzService }));
     jest.doMock("../lidarr", () => ({ lidarrService }));
     jest.doMock("../../workers/queues", () => ({ scanQueue }));

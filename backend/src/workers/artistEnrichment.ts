@@ -2,9 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 import { Artist, Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
-import { normalizeArtistName } from "../utils/artistNormalization";
+import {
+    normalizeArtistName,
+    normalizeForExactKey,
+} from "../utils/artistNormalization";
 import { redisClient } from "../utils/redis";
-import { lastFmService } from "../services/lastfm";
+import { lookUpSimilarArtists } from "../services/musicData/similarArtists";
 import { parseSimilarArtists } from "../services/listenerDiscovery/suggestionPolicy";
 import {
     prepareAlbumEnrichmentWrite,
@@ -66,20 +69,46 @@ async function upgradeArtistMbid(artist: Artist): Promise<void> {
     artist.mbid = resolvedMbid;
 }
 
-/** Null means that the lookup failed, which says nothing about the artist. */
+/** Deezer sends no MusicBrainz ids. Keep the ones that Last.fm sent earlier. */
+function keepKnownIds(
+    similar: SimilarArtistResult[],
+    stored: Prisma.JsonValue,
+): SimilarArtistResult[] {
+    const ids = new Map(
+        parseSimilarArtists(stored).map(({ name, mbid }) => [
+            normalizeForExactKey(name),
+            mbid,
+        ]),
+    );
+    return similar.map((entry) => ({
+        ...entry,
+        mbid:
+            entry.mbid ??
+            ids.get(normalizeForExactKey(entry.name)) ??
+            undefined,
+    }));
+}
+
+/**
+ * Empty when the lookup failed or no service knows the artist. Neither is a
+ * reason to drop a stored list.
+ */
 async function loadSimilarArtists(
     artist: Artist,
-): Promise<SimilarArtistResult[] | null> {
+): Promise<SimilarArtistResult[]> {
     try {
-        // Last.fm knows no synthetic ids. An empty id searches by name.
-        const similar = await lastFmService.lookUpSimilarArtists(
+        // No service knows synthetic ids. An empty id searches by name.
+        const similar = await lookUpSimilarArtists(
             isRealArtistMbid(artist.mbid) ? artist.mbid : "",
             artist.name,
         );
-        return similar.slice(0, MAX_SIMILAR_ARTISTS);
+        return keepKnownIds(
+            similar.slice(0, MAX_SIMILAR_ARTISTS),
+            artist.similarArtistsJson,
+        );
     } catch (error) {
         log.debug("Similar artist lookup failed", error);
-        return null;
+        return [];
     }
 }
 
@@ -167,7 +196,7 @@ async function findSimilarLinks(
  */
 export async function refreshSimilarArtists(artist: Artist): Promise<boolean> {
     const similarArtists = await loadSimilarArtists(artist);
-    const entries = similarArtists && similarArtistsJson(similarArtists);
+    const entries = similarArtistsJson(similarArtists);
     if (!entries) return false;
     const stored = parseSimilarArtists(artist.similarArtistsJson);
     const fresh = parseSimilarArtists(entries);
@@ -207,21 +236,18 @@ export async function enrichSimilarArtist(artist: Artist): Promise<void> {
         await upgradeArtistMbid(artist);
         const fields = await resolveArtistEnrichmentFields(artist);
         const similarArtists = await loadSimilarArtists(artist);
+        const similarEntries = similarArtistsJson(similarArtists);
         const write = await prepareArtistEnrichmentWrite(artist.id, fields);
         await prisma.artist.update({
             where: { id: artist.id },
             data: {
                 ...write,
-                // A failed lookup keeps the stored list.
-                ...(similarArtists && {
-                    similarArtistsJson:
-                        similarArtistsJson(similarArtists) ?? Prisma.DbNull,
-                }),
+                ...(similarEntries && { similarArtistsJson: similarEntries }),
                 lastEnriched: new Date(),
                 enrichmentStatus: "completed",
             },
         });
-        await persistSimilarArtists(artist.id, similarArtists ?? []);
+        await persistSimilarArtists(artist.id, similarArtists);
         await enrichAlbums(artist.id);
         await cacheArtistHero(artist.id, write.heroUrl);
     } catch (error) {

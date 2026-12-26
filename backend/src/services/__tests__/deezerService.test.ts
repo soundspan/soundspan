@@ -1001,6 +1001,28 @@ describe("deezerService", () => {
                 limit: 50,
                 index: 0,
             }),
-        ).rejects.toThrow("Deezer search returned no result list");
+        ).rejects.toThrow("Deezer rate limit reached");
+        // The limiter has to see the failure to slow down.
+        await expect(
+            (rateLimiter.execute as jest.Mock).mock.results[0].value,
+        ).rejects.toThrow("rate limit");
+    });
+
+    it("treats a catalog reply without a list as a failure", async () => {
+        mockAxiosGet.mockResolvedValueOnce({ data: {} });
+        await expect(
+            deezerService.readList(["chart", "0", "tracks"], { limit: 5 }),
+        ).rejects.toThrow("Deezer returned no result list");
+    });
+
+    it("keeps every part of a list address in its place", async () => {
+        mockAxiosGet.mockResolvedValueOnce({ data: { data: [] } });
+        await deezerService.readList(["artist", "1/../2?x", "top"], {});
+        expect(mockAxiosGet.mock.calls[0][0]).toBe(
+            "https://api.deezer.com/artist/1%2F..%2F2%3Fx/top",
+        );
+        await expect(
+            deezerService.readList(["artist", "..", "top"], {}),
+        ).rejects.toThrow("Invalid part");
     });
 });

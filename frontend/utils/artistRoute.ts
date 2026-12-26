@@ -30,8 +30,12 @@ export const getArtistRouteParam = (
     const preferLibraryId = options.preferLibraryId ?? true;
     const encodeNameFallback = options.encodeNameFallback ?? true;
 
+    // An artist without a library row or MusicBrainz id is identified by name.
+    const encode = (value: string) =>
+        encodeNameFallback ? encodeURIComponent(value) : value;
+
     if (preferLibraryId && id) {
-        return id;
+        return encode(id);
     }
 
     if (isUsableArtistMbid(mbid)) {
@@ -39,11 +43,11 @@ export const getArtistRouteParam = (
     }
 
     if (id) {
-        return id;
+        return encode(id);
     }
 
     if (name) {
-        return encodeNameFallback ? encodeURIComponent(name) : name;
+        return encode(name);
     }
 
     return null;

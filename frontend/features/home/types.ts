@@ -62,7 +62,7 @@ export interface Mix {
 }
 
 /**
- * Popular artist with listener count from Last.fm
+ * Popular artist. `listeners` is 0 when the chart does not count them.
  */
 export interface PopularArtist {
     id?: string;
