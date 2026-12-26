@@ -836,7 +836,8 @@ describe("discover weekly runtime behavior", () => {
     });
 
     it("builds final playlist with discovery tracks and library-anchor fallback in one transaction", async () => {
-        const { prisma, tx } = setupDiscoverWeeklyMocks();
+        const { prisma, tx, lidarrService, axiosMock } =
+            setupDiscoverWeeklyMocks();
         (prisma.discoveryBatch.findUnique as jest.Mock).mockResolvedValueOnce({
             id: "batch-final",
             userId: "user-1",
@@ -905,6 +906,8 @@ describe("discover weekly runtime behavior", () => {
             }),
         );
         expect(cleanupFailedSpy).toHaveBeenCalledWith("batch-final");
+        expect(lidarrService.clearFailedQueue).toHaveBeenCalledTimes(1);
+        expect(axiosMock.delete).not.toHaveBeenCalled();
     });
 
     it("reconciles missing discovery records by falling back from mbid to name search", async () => {

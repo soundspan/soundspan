@@ -374,7 +374,7 @@ describeWithPostgres("files of a rejected discovery album", () => {
             lifecycle.deleteRejectedAlbum(album, settings),
         ).resolves.toBe(true);
 
-        expect(new Set(lidarr.writes)).toEqual(new Set(REMOVED.slice(0, 3)));
+        expect(lidarr.writes).toEqual(REMOVED.slice(0, 3));
         await expect(state()).resolves.toEqual({
             album: null,
             rows: ["alice:DELETED"],

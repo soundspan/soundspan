@@ -8,6 +8,17 @@ import { discoverWeeklyPrisma } from "./state";
 /** Owns Lidarr and download cleanup for Discover Weekly batches. */
 export class LidarrCleanupService extends RecommendationStrategiesService {
     /**
+     * Clear failed transfers at the end of a batch. The queue holds downloads of
+     * other people too, so this removes only what a running job of soundspan owns.
+     */
+    protected async cleanupOrphanedLidarrQueue(batchId: string): Promise<void> {
+        const { removed } = await lidarrService.clearFailedQueue();
+        logger.debug(
+            `[CLEANUP] Removed ${removed} failed transfer(s) after batch ${batchId}`,
+        );
+    }
+
+    /**
      * Cleanup artists from Lidarr that failed during discovery
      * Only removes artists that:
      * - Have the discovery tag, so discovery added them

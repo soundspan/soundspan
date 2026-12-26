@@ -25,6 +25,7 @@ describe("discover weekly artist library membership prefilter parity", () => {
         const lidarrService = {
             getDiscoveryArtists: jest.fn(async () => []),
             removeDiscoveryTagByMbid: jest.fn(async () => ({ success: true })),
+            clearFailedQueue: jest.fn(async () => ({ removed: 0, errors: [] })),
             deleteArtistById: jest.fn(async () => ({ success: true })),
             getArtistAlbums: jest.fn(async () => []),
             deleteArtist: jest.fn(async () => ({ success: true })),

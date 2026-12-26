@@ -156,7 +156,7 @@ async function deleteIfPresent(
     params?: Record<string, unknown>,
 ): Promise<void> {
     try {
-        await client.delete(path, { params });
+        await client.delete(path, { params, maxRetries: 0 });
     } catch (error) {
         if (isNotFound(error)) return;
         throw error;
