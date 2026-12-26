@@ -1,5 +1,6 @@
 "use client";
 
+import { CarouselItem } from "@/components/ui/HorizontalCarousel";
 import { cn } from "@/utils/cn";
 
 interface SkeletonProps {
@@ -56,6 +57,38 @@ export function AlbumCardSkeleton({ count = 6 }: { count?: number }) {
                     <Skeleton className="h-3 w-2/3 mb-1" />
                     <Skeleton className="h-3 w-1/3" />
                 </div>
+            ))}
+        </div>
+    );
+}
+
+/** One row of cards in a HorizontalCarousel. Circles are artists, squares are albums with an action. */
+export function CarouselSkeleton({
+    shape,
+    count = 10,
+}: {
+    shape: "circle" | "square";
+    count?: number;
+}) {
+    return (
+        <div aria-hidden="true" className="flex gap-3 overflow-hidden">
+            {Array.from({ length: count }).map((_, i) => (
+                <CarouselItem key={i} className="p-3">
+                    <Skeleton
+                        className={cn(
+                            "aspect-square w-full mb-3",
+                            shape === "circle" ? "rounded-full" : "rounded-md",
+                        )}
+                    />
+                    {shape === "square" && (
+                        <Skeleton className="h-6 w-20 mb-1.5 rounded-full" />
+                    )}
+                    <Skeleton className="h-5 w-3/4" />
+                    <Skeleton className="h-4 w-full mt-0.5" />
+                    {shape === "square" && (
+                        <Skeleton className="h-4 w-1/2 mt-0.5" />
+                    )}
+                </CarouselItem>
             ))}
         </div>
     );

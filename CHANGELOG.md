@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Discovery and artist pages work without Last.fm.** Similar artists, Trending Now, Popular Artists and the best-known songs and albums come from Deezer, and genres from ListenBrainz or Deezer. Neither needs a key. Recommended For You, Discover Weekly, artist pages, artist mixes and song recommendations use them. An API key whose owner has Last.fm Pro still puts Last.fm first. Artists without similar artists or genres are looked up again after the upgrade. See [Music data sources](docs/INTEGRATIONS.md#music-data-sources).
+- Release Radar has the same compact header as the other pages, and its title is `Release Radar`. A tall empty banner stood above the old title, `New & Upcoming`.
 - Search shows Soulseek files in their own section below the songs. They took the place of library songs on the `All` tab.
 - `GET /api/releases/radar` also lists releases of artists that the user plays, likes or picked. `source` is `lidarr` or `musicbrainz`, each release has `artistCredit`, `type` and `coverPending`, and `isPending` says that lookups still run. While an admin shares one TIDAL account, the routes for a personal TIDAL sign-in answer 409.
 - `GET /api/recommendations/for-you` returns suggestions instead of library artist rows: `id` is a suggestion id, `reason` and `reasonArtist` explain the pick, and `coverPending` marks a picture that nobody has looked up yet. `heroUrl` and `albumCount` are gone. The largest `limit` is 20.

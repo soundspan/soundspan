@@ -26,6 +26,7 @@ Start-here guide for `frontend/features/explore`.
 | `components/MadeForYouSection.tsx` | components |
 | `components/MoodPills.tsx` | components |
 | `components/MoodsGenresSection.tsx` | components |
+| `components/PersonalShelves.tsx` | Recommended For You and New Releases For You, directly below Made For You. A placeholder keeps the place of a loading shelf |
 | `components/ProviderTabSection.tsx` | components |
 | `components/TidalFeaturedShelvesSection.tsx` | components |
 | `components/TidalMixesSection.tsx` | components |

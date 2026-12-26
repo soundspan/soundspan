@@ -431,6 +431,12 @@ test("a list that was read before hiding cannot bring the release back", async (
     assert.equal(host.querySelector("output")?.textContent, "0");
 });
 
+test("Release Radar has the name of its menu entry as the page title", async () => {
+    getReleaseRadar.mock.mockImplementation(async () => radar());
+    const host = await renderPage();
+    assert.equal(host.querySelector("h1")?.textContent, "Release Radar");
+});
+
 test("Release Radar tells waiting, empty and failed apart", async () => {
     const cases: [() => Promise<ReleaseRadar>, RegExp][] = [
         [async () => radar({ isPending: true }), /Looking for releases/],

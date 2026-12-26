@@ -29,6 +29,7 @@ const queryCalls = {
 };
 const failedQueries = new Set<string>();
 const refetchErrorQueries = new Set<string>();
+const loadingQueries = new Set<string>();
 const refetchCalls: string[] = [];
 
 function queryResult<T>(key: string, data: T) {
@@ -57,8 +58,8 @@ function queryResult<T>(key: string, data: T) {
     }
 
     return {
-        data,
-        isLoading: false,
+        data: loadingQueries.has(key) ? undefined : data,
+        isLoading: loadingQueries.has(key),
         isError: failedQueries.has(key),
         isLoadingError: failedQueries.has(key),
         isRefetchError: false,
@@ -221,6 +222,7 @@ beforeEach(() => {
     queryCalls.trending.length = 0;
     failedQueries.clear();
     refetchErrorQueries.clear();
+    loadingQueries.clear();
     refetchCalls.length = 0;
 });
 
@@ -237,6 +239,31 @@ test("explore data enables gated queries and passes data through when flags are 
     assert.equal(result.recommended.length, 1);
     assert.equal(result.mixes.length, 1);
     assert.notEqual(result.discoverWeekly, null);
+});
+
+test("explore data reports each personal shelf that still loads", async () => {
+    loadingQueries.add("newReleases");
+    const releasesLoading = await renderHook();
+    assert.equal(releasesLoading.isNewReleasesLoading, true);
+    assert.equal(releasesLoading.isRecommendedLoading, false);
+
+    loadingQueries.clear();
+    loadingQueries.add("recommendations");
+    const artistsLoading = await renderHook();
+    assert.equal(artistsLoading.isNewReleasesLoading, false);
+    assert.equal(artistsLoading.isRecommendedLoading, true);
+    // Mixes are there, so the page itself is ready.
+    assert.equal(artistsLoading.isLoading, false);
+});
+
+test("explore data waits for no personal shelf when discovery is off", async () => {
+    // The feature flag can turn off while the first requests still run.
+    featuresState.discovery = false;
+    loadingQueries.add("newReleases");
+    loadingQueries.add("recommendations");
+    const result = await renderHook();
+    assert.equal(result.isNewReleasesLoading, false);
+    assert.equal(result.isRecommendedLoading, false);
 });
 
 test("explore data disables discovery queries and hides their data when discovery is off", async () => {
