@@ -41,6 +41,13 @@ async function seedArtist(
             enrichmentStatus: "completed",
             similarArtistsJson: SIMILAR,
             genres: ["rock"],
+            albums: {
+                create: {
+                    title: "Album",
+                    rgMbid: `rg-${id}`,
+                    primaryType: "Album",
+                },
+            },
             ...data,
         },
     });
@@ -70,6 +77,25 @@ describeWithPostgres("artists without music data", () => {
         await seedArtist("no-genres", { genres: Prisma.DbNull });
         await seedArtist("empty-genres", { genres: [] });
 
+        // The worker skips an artist without music, so it must stay completed.
+        await seedArtist("without-music", {
+            genres: Prisma.DbNull,
+            albums: undefined,
+        });
+        await seedArtist("streamed", {
+            genres: Prisma.DbNull,
+            albums: undefined,
+            tracksTidal: {
+                create: {
+                    tidalId: 1,
+                    title: "Song",
+                    artist: "streamed",
+                    album: "Album",
+                    duration: 1,
+                },
+            },
+        });
+
         await runMigration();
 
         const rows = await prisma.artist.findMany({ orderBy: { id: "asc" } });
@@ -82,6 +108,8 @@ describeWithPostgres("artists without music data", () => {
             ["failed", "failed"],
             ["no-genres", "pending"],
             ["no-similar", "pending"],
+            ["streamed", "pending"],
+            ["without-music", "completed"],
         ]);
         expect(rows.find(({ id }) => id === "no-genres")).toMatchObject({
             similarArtistsJson: SIMILAR,
