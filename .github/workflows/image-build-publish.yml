@@ -161,8 +161,8 @@ jobs:
                     echo "EOF"
                   } >> "$GITHUB_OUTPUT"
 
-            # Push by digest only. An image without a tag is not visible to users, so
-            # nothing is published until the publish job adds the tags.
+            # Push by digest only. The registry stores the image, but no tag points to it
+            # until the publish job runs, so pulls by tag never get an untested image.
             - name: Build and push image without a tag
               id: build
               uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2

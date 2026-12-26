@@ -92,7 +92,10 @@ jobs:
                     echo "${MIN} $(basename "$lib")"
                     [ "$MIN" -ge 16384 ] || BAD=1
                   done < /tmp/libs
-                  [ "$BAD" -eq 0 ] || echo "::warning::A library in the wheel is not aligned for 16 KiB pages."
+                  if [ "$BAD" -ne 0 ]; then
+                    echo "::error::A library in the wheel is not aligned for 16 KiB pages."
+                    exit 1
+                  fi
 
             - name: Upload wheel
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
