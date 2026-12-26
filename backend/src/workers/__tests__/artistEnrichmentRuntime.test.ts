@@ -37,6 +37,7 @@ describe("artistEnrichment runtime", () => {
         const lastFmService = {
             getArtistInfo: jest.fn().mockResolvedValue(null),
             getSimilarArtists: jest.fn().mockResolvedValue([]),
+            lookUpSimilarArtists: jest.fn().mockResolvedValue([]),
             getAlbumInfo: jest.fn().mockResolvedValue(null),
         };
         const artistImageResolver = {
@@ -149,7 +150,7 @@ describe("artistEnrichment runtime", () => {
             },
             image: [{ size: "large", "#text": "https://lastfm/artist.jpg" }],
         });
-        runtime.lastFmService.getSimilarArtists.mockResolvedValueOnce([
+        runtime.lastFmService.lookUpSimilarArtists.mockResolvedValueOnce([
             { name: "Similar Artist 1", mbid: "sim-mbid-1", match: 0.95 },
             { name: "Similar Artist 2", match: 0.75 },
         ]);
@@ -355,7 +356,7 @@ describe("artistEnrichment runtime", () => {
             bio: { summary: "Bio summary for missing similar artist" },
             tags: { tag: [{ name: "electronic" }] },
         });
-        runtime.lastFmService.getSimilarArtists.mockResolvedValueOnce([
+        runtime.lastFmService.lookUpSimilarArtists.mockResolvedValueOnce([
             {
                 name: "Ghost Artist",
                 mbid: "ghost-mbid",
@@ -500,7 +501,7 @@ describe("artistEnrichment runtime", () => {
             ],
             tags: { tag: [{ name: "rock" }, { name: "metal" }] },
         });
-        runtime.lastFmService.getSimilarArtists.mockRejectedValueOnce(
+        runtime.lastFmService.lookUpSimilarArtists.mockRejectedValueOnce(
             new Error("similar lookup failed"),
         );
 
@@ -516,7 +517,8 @@ describe("artistEnrichment runtime", () => {
             .find((call) => call?.data?.enrichmentStatus === "completed");
         expect(completed).toBeDefined();
         expect(completed.data.summary).toBe("Artist bio summary");
-        expect(completed.data.similarArtistsJson).toEqual(Prisma.DbNull);
+        // The stored list survives a failed lookup.
+        expect(completed.data).not.toHaveProperty("similarArtistsJson");
         expect(runtime.prisma.similarArtist.deleteMany).not.toHaveBeenCalled();
         expect(runtime.prisma.similarArtist.upsert).not.toHaveBeenCalled();
     });
@@ -821,7 +823,7 @@ describe("artistEnrichment runtime", () => {
 
         it("stores a changed list and its links to local artists", async () => {
             const runtime = setupRuntime();
-            runtime.lastFmService.getSimilarArtists.mockResolvedValue([
+            runtime.lastFmService.lookUpSimilarArtists.mockResolvedValue([
                 { name: "New", match: 0.9 },
             ]);
             runtime.prisma.artist.findFirst.mockResolvedValue({ id: "local" });
@@ -849,7 +851,9 @@ describe("artistEnrichment runtime", () => {
             ["an empty lookup", []],
         ])("writes nothing for %s", async (_case, similar) => {
             const runtime = setupRuntime();
-            runtime.lastFmService.getSimilarArtists.mockResolvedValue(similar);
+            runtime.lastFmService.lookUpSimilarArtists.mockResolvedValue(
+                similar,
+            );
             expect(await runtime.refreshSimilarArtists(artist)).toBe(false);
             expect(runtime.prisma.artist.update).not.toHaveBeenCalled();
             expect(
@@ -864,13 +868,13 @@ describe("artistEnrichment runtime", () => {
             const runtime = setupRuntime();
             await runtime.refreshSimilarArtists({ ...artist, mbid });
             expect(
-                runtime.lastFmService.getSimilarArtists,
+                runtime.lastFmService.lookUpSimilarArtists,
             ).toHaveBeenCalledWith(sent, "Air");
         });
 
         it("keeps the stored list when the provider fails", async () => {
             const runtime = setupRuntime();
-            runtime.lastFmService.getSimilarArtists.mockRejectedValue(
+            runtime.lastFmService.lookUpSimilarArtists.mockRejectedValue(
                 new Error("down"),
             );
             expect(await runtime.refreshSimilarArtists(artist)).toBe(false);

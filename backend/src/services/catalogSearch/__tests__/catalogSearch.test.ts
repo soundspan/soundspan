@@ -1,6 +1,6 @@
 const mockDeezerSearch = jest.fn();
 const mockLastFm = {
-    isConfigured: jest.fn(),
+    hasReadAccess: jest.fn(),
     lookUpArtistCorrection: jest.fn(),
     searchCatalogTracks: jest.fn(),
     searchCatalogArtists: jest.fn(),
@@ -63,6 +63,7 @@ jest.mock("../../../utils/redis", () => ({
 }));
 
 import { BudgetExpiredError } from "../../../utils/withTimeout";
+import { LastFmAccessError } from "../../lastfmAccess";
 import { searchCatalog, type CatalogSearchRequest } from "../catalogSearch";
 import { findDeezerSong } from "../deezerCatalog";
 
@@ -133,7 +134,7 @@ beforeEach(() => {
     mockRedis.ready = true;
     mockTidalShared.mockResolvedValue(false);
     mockRedisGet.mockImplementation(async (key: string) => cache.get(key));
-    mockLastFm.isConfigured.mockResolvedValue(true);
+    mockLastFm.hasReadAccess.mockResolvedValue(true);
     mockLastFm.lookUpArtistCorrection.mockResolvedValue(null);
     mockYouTubeEnabled.mockResolvedValue(true);
     mockUserSettings.mockResolvedValue({ tidalOAuthJson: "grant-1" });
@@ -193,10 +194,19 @@ describe("Deezer", () => {
 
 describe("Last.fm", () => {
     it("is unavailable without an API key", async () => {
-        mockLastFm.isConfigured.mockResolvedValue(false);
+        mockLastFm.hasReadAccess.mockResolvedValue(false);
 
         await expect(searchCatalog(request("lastfm"))).resolves.toBeNull();
         expect(mockLastFm.searchCatalogTracks).not.toHaveBeenCalled();
+    });
+
+    it("is unavailable when Last.fm refuses the key", async () => {
+        mockLastFm.lookUpArtistCorrection.mockResolvedValue(null);
+        mockLastFm.searchCatalogTracks.mockRejectedValue(
+            new LastFmAccessError("refused"),
+        );
+
+        await expect(searchCatalog(request("lastfm"))).resolves.toBeNull();
     });
 
     it("shows each listener their own spelling of a cached search", async () => {

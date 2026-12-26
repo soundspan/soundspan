@@ -481,7 +481,11 @@ export function CacheSection({ settings, onUpdate }: CacheSectionProps) {
             refetchProgress();
         } catch (err) {
             logger.error("Failed to reset mood tags", { error: err });
-            setError("Failed to reset mood tags");
+            setError(
+                err instanceof Error
+                    ? err.message
+                    : "Failed to reset mood tags",
+            );
         } finally {
             setResettingMoodTags(false);
         }

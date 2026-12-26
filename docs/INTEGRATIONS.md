@@ -6,7 +6,7 @@ For environment and secret setup, see [`CONFIGURATION_AND_SECURITY.md`](CONFIGUR
 
 ## Admin connection tests
 
-Run **Test Connection** from the soundspan web app in both all-in-one and split deployments. Enter credentials as text. The backend sends the Last.fm metadata key check to `https://ws.audioscrobbler.com/2.0/`. Allow that destination through the backend's outbound network policy.
+Run **Test Connection** from the soundspan web app in both all-in-one and split deployments. Enter credentials as text. The backend sends the Last.fm metadata key check to `https://ws.audioscrobbler.com/2.0/`. Allow that destination through the backend's outbound network policy. The test also tells you when the key is valid but its owner has no Last.fm Pro subscription: see [Last.fm data](#lastfm-data).
 
 The Lidarr and Audiobookshelf tests connect directly from the backend and bypass environment proxies. Use a trusted HTTP or HTTPS service name with an optional port and path prefix. Prefer HTTPS to protect the key in transit. Leave credentials, queries and fragments out of the URL.
 
@@ -450,6 +450,12 @@ No server configuration is needed.
 
 1. Copy your user token from `listenbrainz.org/settings`
 2. Open **Settings** -> **Scrobbling**, paste the token, and click **Connect**
+
+### Last.fm data
+
+Last.fm sends artist, album, song and chart data only when the owner of the API key has a [Last.fm Pro](https://www.last.fm/pro) subscription. Scrobbling works without Pro. The Pro subscription of a listener does not count, only that of the account that created the key.
+
+When Last.fm refuses the key, soundspan stops asking for data and tries again after an hour. A successful **Test Connection** or a different key ends the wait. Stored similar artists, genres and mood tags stay as they are. Search leaves Last.fm out, and **Re-run** for mood tags reports that Last.fm cannot send them.
 
 ### Last.fm setup
 

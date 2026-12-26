@@ -13,9 +13,12 @@ import { useConnectionTest } from "@/features/settings/hooks/useConnectionTest";
 interface AIServicesSectionProps {
     settings: SystemSettings;
     onUpdate: (updates: Partial<SystemSettings>) => void;
-    onTest: (
-        service: string,
-    ) => Promise<{ success: boolean; version?: string; error?: string }>;
+    onTest: (service: string) => Promise<{
+        success: boolean;
+        version?: string;
+        needsPro?: boolean;
+        error?: string;
+    }>;
     isTesting: boolean;
 }
 
@@ -43,9 +46,10 @@ export function AIServicesSection({
         message: lastfmTestMessage,
         runTest: runLastfmTest,
         reset: resetLastfmTest,
-    } = useConnectionTest({
+    } = useConnectionTest<Awaited<ReturnType<typeof onTest>>>({
         loadingMessage: "Testing...",
-        successMessage: "Connected",
+        successMessage: ({ needsPro }) =>
+            needsPro ? "Key is valid, but Last.fm data needs Pro" : "Connected",
         failureMessage: "Failed",
     });
 
@@ -110,8 +114,9 @@ export function AIServicesSection({
             <div className="mt-6 pt-6 border-t border-white/5">
                 <div className="mb-4">
                     <p className="text-sm text-white/60">
-                        Last.fm is pre-configured with a default key. Add your
-                        own for higher rate limits.
+                        Last.fm sends artist and song data only when the owner
+                        of the key has a Pro subscription. Scrobbling works
+                        without Pro.
                     </p>
                 </div>
 

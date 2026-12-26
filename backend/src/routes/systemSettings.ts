@@ -33,6 +33,7 @@ import {
     restartSharedTidalSession,
 } from "../services/tidalSharingSettings";
 import { testSoulseekCredentials } from "../services/soulseek/slskSession";
+import { isProRequired } from "../services/lastfmAccess";
 import { LASTFM_API_URL } from "../services/lastfmApi";
 import {
     connectionTests,
@@ -196,6 +197,19 @@ async function refreshLastFmKey() {
         logger.warn("Failed to refresh Last.fm API key:", err);
     }
 }
+
+// The admin can test a key right after its owner got Pro.
+async function retryLastFmKey() {
+    const { lastFmService } = await import("../services/lastfm");
+    lastFmService.forgetRefusal();
+}
+
+/** Last.fm knows the key, but its owner has no Pro. Scrobbling still works. */
+const PRO_REQUIRED_REPLY = {
+    success: true,
+    needsPro: true,
+    message: "The key is valid, but Last.fm data needs a Pro subscription",
+};
 
 // Clear all audiobook-related data. A failure doesn't fail the settings save.
 async function clearAudiobookProgress() {
@@ -845,7 +859,21 @@ router.post("/test-fanart", async (req, res) => {
  *                 type: string
  *     responses:
  *       200:
- *         description: Last.fm connection successful
+ *         description: Last.fm accepts the key
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 message:
+ *                   type: string
+ *                 needsPro:
+ *                   type: boolean
+ *                   description: >-
+ *                     True when the key works for scrobbling only, because its
+ *                     owner has no Last.fm Pro subscription
  *       400:
  *         description: API key is required
  *       401:
@@ -881,15 +909,19 @@ router.post("/test-lastfm", async (req, res) => {
 
         // If we get here and have artist data, the API key is valid
         if (connectionReplies.lastfm.safeParse(response.data).success) {
+            await retryLastFmKey();
             res.json({
                 success: true,
                 message: "Last.fm connection successful",
             });
+        } else if (isProRequired(response.data)) {
+            res.json(PRO_REQUIRED_REPLY);
         } else {
             settingsLog.error("Connection test failed", { provider: "lastfm" });
             sendInternalRouteError(res, "Unexpected response from Last.fm");
         }
     } catch (error) {
+        if (isProRequired(error)) return res.json(PRO_REQUIRED_REPLY);
         const failure = logConnectionFailure("lastfm", error);
         if (failure.status === 403 || failure.invalidLastFmKey) {
             sendRouteError(res, 502, "Invalid Last.fm API key");

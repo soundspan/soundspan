@@ -126,7 +126,7 @@ Never commit `.env` files or credentials.
 | `TIDAL_SIDECAR_URL`       | TIDAL sidecar URL                                                               | If using TIDAL                                     |
 
 Soulseek credentials are configured via System Settings and stored encrypted in the database.
-Last.fm lookups require a key you provide. Set `LASTFM_API_KEY` in the environment or store a key in System Settings when you want Last.fm-backed recommendations and metadata; otherwise those lookups remain unavailable.
+Last.fm lookups require a key you provide. Set `LASTFM_API_KEY` in the environment or store a key in System Settings when you want Last.fm-backed recommendations and metadata; otherwise those lookups remain unavailable. Last.fm also requires a Pro subscription for them: see [Last.fm data](INTEGRATIONS.md#lastfm-data).
 Last.fm scrobble forwarding also requires `LASTFM_SHARED_SECRET` as a runtime secret. Per-user Last.fm session keys and ListenBrainz tokens are encrypted with `SETTINGS_ENCRYPTION_KEY` before database storage and are never returned by status endpoints.
 
 ### Metrics exposure

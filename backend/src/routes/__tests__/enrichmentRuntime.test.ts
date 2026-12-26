@@ -173,6 +173,7 @@ import {
     getSystemSettings,
     invalidateSystemSettingsCache,
 } from "../../utils/systemSettings";
+import { LastFmAccessError } from "../../services/lastfmAccess";
 import { rateLimiter } from "../../services/rateLimiter";
 import { prisma as dbPrisma } from "../../utils/db";
 import { redisClient } from "../../utils/redis";
@@ -745,6 +746,18 @@ describe("enrichment routes / runtime controls", () => {
 
         expect(res.statusCode).toBe(500);
         expect(res.body).toEqual({ error: "Failed to reset mood tags" });
+    });
+
+    it("keeps mood tags when Last.fm cannot send them again", async () => {
+        mockReRunMoodTagsOnly.mockRejectedValueOnce(
+            new LastFmAccessError("refused"),
+        );
+
+        const res = createRes();
+        await resetMoodTagsHandler({ user: { id: "admin-1" } } as any, res);
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error).toContain("Mood tags were kept");
     });
 
     it("handles full enrichment asynchronous and synchronous startup failures", async () => {

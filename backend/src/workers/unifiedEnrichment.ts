@@ -15,6 +15,7 @@ import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
 import { enrichSimilarArtist } from "./artistEnrichment";
 import { lastFmService } from "../services/lastfm";
+import { LastFmAccessError } from "../services/lastfmAccess";
 import type Redis from "ioredis";
 import { toErrorMessage } from "../utils/errors";
 import {
@@ -343,10 +344,11 @@ export async function runFullEnrichment(options?: {
         data: { enrichmentStatus: "pending" },
     });
 
+    const canReadTags = await lastFmService.verifyReadAccess();
     await prisma.track.updateMany({
         where: ENRICHABLE_TRACK_WHERE,
         data: {
-            lastfmTags: [],
+            ...(canReadTags && { lastfmTags: [] }),
             analysisStatus: "pending",
         },
     });
@@ -396,9 +398,12 @@ export async function resetArtistsOnly(): Promise<{ count: number }> {
 
 /**
  * Reset only mood tags (keeps artist metadata and audio analysis intact)
- * Used when user wants to re-fetch Last.fm mood tags without touching other enrichment
+ * Used when user wants to re-fetch Last.fm mood tags without touching other enrichment.
+ * Throws a LastFmAccessError when Last.fm could not send the tags again.
  */
 export async function resetMoodTagsOnly(): Promise<{ count: number }> {
+    if (!(await lastFmService.verifyReadAccess()))
+        throw new LastFmAccessError("Last.fm cannot send mood tags");
     log.debug("Resetting ONLY mood tags...");
 
     const result = await prisma.track.updateMany({
@@ -767,6 +772,16 @@ async function enrichArtistsBatch(): Promise<number> {
     return processed;
 }
 
+/** Read a song from Last.fm. A key that may not read data finds no song. */
+async function loadTrackInfo(artistName: string, title: string) {
+    try {
+        return await lastFmService.getTrackInfo(artistName, title);
+    } catch (error) {
+        if (error instanceof LastFmAccessError) return null;
+        throw error;
+    }
+}
+
 /**
  * Step 2: Enrich track mood tags from Last.fm
  * Note: No longer waits for artist enrichment - runs in parallel
@@ -829,7 +844,7 @@ async function enrichTrackTagsBatch(): Promise<number> {
 
                     // Add timeout to prevent hanging on rate-limited requests
                     const trackInfo = await withTimeout(
-                        lastFmService.getTrackInfo(artistName, track.title),
+                        loadTrackInfo(artistName, track.title),
                         30000, // 30 second max per track
                         `Timeout enriching track: ${track.title}`,
                     );
