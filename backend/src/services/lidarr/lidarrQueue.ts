@@ -23,10 +23,12 @@ interface QueueItem {
     size?: number;
 }
 
-/** A healthy download is also `importPending` for a moment, so that is no failure. */
+/**
+ * Whether a transfer failed. A healthy one is also `importPending` for a moment,
+ * and a torrent without peers has the client status `warning` until one returns.
+ */
 function isFailedQueueItem(item: QueueItem): boolean {
     return (
-        item.status === "warning" ||
         item.status === "failed" ||
         item.trackedDownloadStatus === "warning" ||
         item.trackedDownloadStatus === "error" ||

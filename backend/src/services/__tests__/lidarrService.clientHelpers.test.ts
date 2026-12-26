@@ -1504,7 +1504,10 @@ describe("lidarr service behavior", () => {
         expect(client.post).not.toHaveBeenCalled();
     });
 
-    it("keeps an own download that waits for its import", async () => {
+    it.each([
+        ["waits for its import", "completed", "importPending"],
+        ["has no peers for a moment", "warning", "downloading"],
+    ])("keeps an own download that %s", async (_case, status, state) => {
         const client = createClientMock();
         primeServiceWithClient(client);
         client.get.mockResolvedValue({
@@ -1514,9 +1517,9 @@ describe("lidarr service behavior", () => {
                         id: 6,
                         downloadId: "own",
                         title: "Healthy",
-                        status: "completed",
+                        status,
                         trackedDownloadStatus: "ok",
-                        trackedDownloadState: "importPending",
+                        trackedDownloadState: state,
                         statusMessages: [{ title: "Healthy", messages: [] }],
                     },
                 ],
@@ -1643,7 +1646,7 @@ describe("lidarr service behavior", () => {
                         id: 302,
                         downloadId: "dl-302",
                         albumId: 92,
-                        status: "warning",
+                        trackedDownloadStatus: "warning",
                     },
                 ],
             },
@@ -1679,7 +1682,11 @@ describe("lidarr service behavior", () => {
             data: {
                 records: [
                     { id: 901, downloadId: "dl-901", status: "failed" },
-                    { id: 902, downloadId: "dl-902", status: "warning" },
+                    {
+                        id: 902,
+                        downloadId: "dl-902",
+                        trackedDownloadStatus: "warning",
+                    },
                 ],
             },
         });
