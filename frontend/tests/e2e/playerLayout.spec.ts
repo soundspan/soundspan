@@ -316,6 +316,103 @@ test("desktop transport stays centered with quality and Vibe controls", async ({
     expect(offset).toBeLessThanOrEqual(1);
 });
 
+// A near miss must press the button, not open the overlay through the bar behind it.
+for (const width of [1025, 1440]) {
+    test(`desktop player buttons accept near misses at ${width}px`, async ({
+        page,
+    }) => {
+        await loadPlayer(page, width);
+        await expect(
+            page.getByRole("button", { name: "Match Vibe" }),
+        ).toBeVisible();
+        for (const [name, margin] of [
+            ["Shuffle", 7],
+            ["Skip back 15 seconds", 7],
+            ["Previous track", 7],
+            ["Play", 7],
+            ["Next track", 7],
+            ["Skip forward 15 seconds", 7],
+            ["Repeat off", 7],
+            ["Start Radio", 3],
+            ["Match Vibe", 3],
+            ["Like", 3],
+            ["Track actions", 3],
+            ["Mute", 3],
+            ["Open overlay player", 3],
+        ] as const) {
+            // The queue page has its own track actions; the player bar comes last.
+            const button = page
+                .getByRole("button", { name, exact: true })
+                .last();
+            const missed = await button.evaluate((element, distance) => {
+                const { left, right, top, bottom } =
+                    element.getBoundingClientRect();
+                const x = (left + right) / 2;
+                const y = (top + bottom) / 2;
+                const edges: Record<string, [number, number]> = {
+                    left: [left - distance, y],
+                    right: [right + distance, y],
+                    top: [x, top - (distance > 3 ? distance : 1)],
+                    bottom: [x, bottom + distance],
+                };
+                return Object.keys(edges).filter((edge) => {
+                    const hit = document.elementFromPoint(...edges[edge]);
+                    // The seek bar's grab zone deliberately covers the space above Play.
+                    const seeks =
+                        edge === "top" &&
+                        element.getAttribute("aria-label") === "Play";
+                    return seeks
+                        ? !hit?.closest("[data-seek-zone]")
+                        : !element.contains(hit);
+                });
+            }, margin);
+            expect(missed, name).toEqual([]);
+        }
+    });
+}
+
+test("a hovered track action stays out of the stream badge row above it", async ({
+    page,
+}) => {
+    await loadPlayer(page, 1080);
+    const { trigger } = streamControls(page);
+    await expect(trigger).toBeVisible();
+    const vibe = page.getByRole("button", { name: "Match Vibe" });
+    await vibe.hover();
+    // Wait for the hover scale to finish: 32px grows to 35.2px.
+    await expect
+        .poll(async () => (await vibe.boundingBox())?.height)
+        .toBeGreaterThan(35.1);
+    const clear = await vibe.evaluate((element) => {
+        const { left, right, top, bottom } = element.getBoundingClientRect();
+        const restingTop = (top + bottom) / 2 - 16;
+        // The badge row ends 4px above the resting button.
+        const hit = document.elementFromPoint(
+            (left + right) / 2,
+            restingTop - 4.5,
+        );
+        return !element.contains(hit);
+    });
+    expect(clear).toBe(true);
+});
+
+test("only empty space in the desktop bar opens the overlay", async ({
+    page,
+}) => {
+    await loadPlayer(page, 1440);
+    const shuffle = page.getByRole("button", { name: "Shuffle", exact: true });
+    const minimize = page.getByRole("button", { name: "Minimize player" });
+    await expect(shuffle).toBeEnabled();
+    const box = await shuffle.boundingBox();
+    if (!box) throw new Error("Shuffle button missing");
+    const y = box.y + box.height / 2;
+    await page.mouse.click(box.x - 5, y);
+    await expect(shuffle).toHaveAttribute("aria-pressed", "true");
+    await expect(minimize).toHaveCount(0);
+    await page.mouse.click(box.x - 12, y);
+    await expect(minimize).toBeVisible();
+});
+
 for (const width of [390, 1440]) {
     test(`overlay stays onscreen while opening at ${width}px`, async ({
         page,

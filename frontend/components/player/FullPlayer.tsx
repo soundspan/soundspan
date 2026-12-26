@@ -46,6 +46,14 @@ import { useVibeToggle } from "./hooks/useVibeToggle";
 import { APP_VERSION } from "@/lib/version";
 import { PeerBadge } from "@/components/ui/PeerBadge";
 
+// Invisible margins that catch near misses, which would otherwise open the overlay
+// through the bar. They leave room for the hover scale: a hovered button must not
+// cover its neighbor or the stream badge that narrow windows stack above the actions.
+const TRANSPORT_HIT_AREA =
+    "relative before:absolute before:-inset-2 before:content-['']";
+const ACTION_HIT_AREA =
+    "relative before:absolute before:-inset-x-1 before:-top-0.5 before:-bottom-1 before:content-['']";
+
 function VolumeControl() {
     const { volume, isMuted } = useAudioVolumeMode();
     const { setVolume, toggleMute } = useAudioControls();
@@ -66,7 +74,10 @@ function VolumeControl() {
                     if (event.pointerType !== "mouse") pin();
                 }}
                 onClick={toggleMute}
-                className="flex items-center justify-center w-8 h-8 text-gray-400 hover:text-white transition-all duration-200 hover:scale-110"
+                className={cn(
+                    ACTION_HIT_AREA,
+                    "flex items-center justify-center w-8 h-8 text-gray-400 hover:text-white transition-all duration-200 hover:scale-110",
+                )}
                 aria-label={isMuted ? "Unmute" : "Mute"}
             >
                 {isMuted || volume === 0 ? (
@@ -461,6 +472,7 @@ export function FullPlayer() {
                             <button
                                 onClick={toggleShuffle}
                                 className={cn(
+                                    TRANSPORT_HIT_AREA,
                                     "transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
                                     isShuffle
                                         ? "text-green-500 hover:text-green-400"
@@ -479,7 +491,10 @@ export function FullPlayer() {
                                 independent of queue length */}
                             <button
                                 onClick={() => skipBackward(15)}
-                                className="text-gray-400 hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
+                                className={cn(
+                                    TRANSPORT_HIT_AREA,
+                                    "text-gray-400 hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
+                                )}
                                 disabled={!hasMedia || !canSeek}
                                 aria-label="Skip back 15 seconds"
                                 title="Skip back 15 seconds"
@@ -489,7 +504,10 @@ export function FullPlayer() {
 
                             <button
                                 onClick={previous}
-                                className="text-gray-400 hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
+                                className={cn(
+                                    TRANSPORT_HIT_AREA,
+                                    "text-gray-400 hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
+                                )}
                                 disabled={!hasMedia || queue.length === 0}
                                 aria-label="Previous track"
                                 title="Previous track"
@@ -500,7 +518,8 @@ export function FullPlayer() {
                             <button
                                 onClick={handlePlayPauseClick}
                                 className={cn(
-                                    "w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 relative group",
+                                    TRANSPORT_HIT_AREA,
+                                    "w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 group",
                                     audioError
                                         ? "bg-red-500 text-white hover:scale-110 hover:bg-red-400"
                                         : hasMedia && !isBuffering
@@ -545,7 +564,10 @@ export function FullPlayer() {
 
                             <button
                                 onClick={next}
-                                className="text-gray-400 hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
+                                className={cn(
+                                    TRANSPORT_HIT_AREA,
+                                    "text-gray-400 hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
+                                )}
                                 disabled={!hasMedia || queue.length === 0}
                                 aria-label="Next track"
                                 title="Next track"
@@ -558,7 +580,10 @@ export function FullPlayer() {
                                 independent of queue length */}
                             <button
                                 onClick={() => skipForward(15)}
-                                className="text-gray-400 hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
+                                className={cn(
+                                    TRANSPORT_HIT_AREA,
+                                    "text-gray-400 hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
+                                )}
                                 disabled={!hasMedia || !canSeek}
                                 aria-label="Skip forward 15 seconds"
                                 title="Skip forward 15 seconds"
@@ -570,6 +595,7 @@ export function FullPlayer() {
                             <button
                                 onClick={toggleRepeat}
                                 className={cn(
+                                    TRANSPORT_HIT_AREA,
                                     "transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
                                     repeatMode !== "off"
                                         ? "text-green-500 hover:text-green-400"
@@ -630,7 +656,10 @@ export function FullPlayer() {
                                     <button
                                         onClick={handleStartRadio}
                                         disabled={isRadioDisabled}
-                                        className="flex items-center justify-center w-8 h-8 text-gray-400 hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
+                                        className={cn(
+                                            ACTION_HIT_AREA,
+                                            "flex items-center justify-center w-8 h-8 text-gray-400 hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
+                                        )}
                                         title="Start artist radio"
                                         aria-label="Start Radio"
                                     >
@@ -654,6 +683,7 @@ export function FullPlayer() {
                                     onClick={handleVibeToggle}
                                     disabled={isVibeDisabled}
                                     className={cn(
+                                        ACTION_HIT_AREA,
                                         "flex items-center justify-center w-8 h-8 transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
                                         vibeMode
                                             ? "text-brand-hover hover:text-brand-hover"
@@ -677,7 +707,10 @@ export function FullPlayer() {
                             {/* Heart */}
                             <TrackPreferenceButtons
                                 trackId={preferenceTrackId}
-                                buttonSizeClassName="h-8 w-8"
+                                buttonSizeClassName={cn(
+                                    ACTION_HIT_AREA,
+                                    "h-8 w-8",
+                                )}
                                 iconSizeClassName="h-[18px] w-[18px]"
                                 metadata={buildPreferenceMetadata(currentTrack)}
                             />
@@ -687,7 +720,10 @@ export function FullPlayer() {
                                 <TrackOverflowMenu
                                     track={currentTrack}
                                     showPlayNext={false}
-                                    triggerClassName="!opacity-100 text-gray-400 hover:text-white"
+                                    triggerClassName={cn(
+                                        ACTION_HIT_AREA,
+                                        "!opacity-100 text-gray-400 hover:text-white",
+                                    )}
                                     menuClassName="bottom-full top-auto mb-1 mt-0 z-[10001]"
                                 />
                             )}
@@ -703,6 +739,7 @@ export function FullPlayer() {
                                     }
                                 }}
                                 className={cn(
+                                    ACTION_HIT_AREA,
                                     "flex items-center justify-center w-8 h-8 transition-all duration-200",
                                     hasMedia
                                         ? "text-gray-400 hover:text-white hover:scale-110"
