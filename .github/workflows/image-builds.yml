@@ -52,7 +52,7 @@ jobs:
                 include:
                     - id: aio
                       job_name: Build & Push AIO Image
-                      runs_on: self-hosted
+                      runs_on: ubuntu-latest
                       image_name: ""
                       image_repo_mode: root
                       context: .
@@ -127,7 +127,7 @@ jobs:
                       smoke_user: ""
                     - id: vibe-provider-dclap
                       job_name: Build & Push DCLAP Provider Image
-                      runs_on: self-hosted
+                      runs_on: ubuntu-latest
                       image_name: vibe-provider-dclap
                       image_repo_mode: suffixed
                       context: .
@@ -178,19 +178,8 @@ jobs:
             packages: write
         steps:
             - id: lower-repo
-              name: Job env setup (repo name + isolated docker config)
+              name: Job env setup (repo name)
               run: |
-                  # Several self-hosted runners share one physical box (and
-                  # one Docker daemon). A per-job docker config isolates
-                  # buildx builder state so no docker/buildx command in this
-                  # job can see — let alone remove — a concurrent job's
-                  # builder. (Without this, one job's cleanup stopped a
-                  # neighbor's in-flight buildkitd: "graceful_stop" build
-                  # failures.) Note: the `runner` context is unavailable in
-                  # job-level env, so this exports via GITHUB_ENV for all
-                  # subsequent steps.
-                  mkdir -p "${RUNNER_TEMP}/docker-config"
-                  echo "DOCKER_CONFIG=${RUNNER_TEMP}/docker-config" >> "$GITHUB_ENV"
                   echo "GHCR_REPO=ghcr.io/${GITHUB_REPOSITORY@L}" >> "$GITHUB_ENV"
 
             - name: Checkout code
@@ -202,28 +191,7 @@ jobs:
               with:
                   node-version: "24"
 
-            # runner.environment is the supported runner-type property.
-            - name: Self-hosted pre-build cleanup (neighbor-safe)
-              if: ${{ runner.environment == 'self-hosted' }}
-              run: |
-                  set -euo pipefail
-                  # The daemon is shared with concurrently running jobs, so
-                  # only provably neighbor-safe operations belong here. No
-                  # global `docker buildx prune` / `docker builder prune`:
-                  # those race concurrent builds on the shared daemon.
-                  # Daemon-wide disk hygiene belongs in a host cron.
-
-                  # Remove stale dangling images older than a week (untagged
-                  # only; layers in use by running builds are never dangling).
-                  docker image prune --force --filter "until=168h" || true
-
-                  # Remove exited buildx/buildkit containers left from
-                  # interrupted runs (status=exited cannot match a
-                  # neighbor's live builder).
-                  docker ps -a --filter "name=buildx_buildkit" --filter "status=exited" -q | xargs -r docker rm -v || true
-
             - name: Set up Buildx
-              id: buildx
               uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
               with:
                   cleanup: true
@@ -375,12 +343,9 @@ jobs:
                     exit 1
                   fi
 
-            # Commit-pinned and release-version tags are unique to this job, so they
-            # are byte-exact copies of the smoke-tested image. Mutable channel tags
-            # are already last-writer-wins at the registry; a shared-daemon race can
-            # only substitute another smoke-verified image for the same channel and
-            # converges to the same registry state. Thus every commit-pinned/version
-            # tag is byte-exact, while each channel tag points to a smoke-tested image.
+            # Push the exact image that passed the smoke test, never a rebuild. The
+            # last push wins when several runs publish the same tag, so every tag
+            # still points to a smoke-tested image.
             # Accepted trade-off: plain docker push emits no buildx provenance
             # attestation for these four sidecar images.
             - name: Promote smoke-tested image
@@ -444,64 +409,3 @@ jobs:
                   cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }},ignore-error=true
                   # ARM64 disabled due to QEMU emulation issues with npm packages
                   platforms: linux/amd64
-
-            - name: Self-hosted post-build cleanup (neighbor-safe)
-              if: ${{ always() && runner.environment == 'self-hosted' }}
-              run: |
-                  set -euo pipefail
-                  BUILDER_NAME="${{ steps.buildx.outputs.name }}"
-                  echo "Container disk usage before cleanup:"
-                  docker system df || true
-
-                  # Remove ONLY this job's ephemeral Buildx builder (its
-                  # build cache dies with it; persistent layer cache lives
-                  # in the GHA cache backend). The per-job DOCKER_CONFIG
-                  # guarantees this name can only resolve to our builder.
-                  if [ -n "${BUILDER_NAME}" ]; then
-                      docker buildx rm --force "${BUILDER_NAME}" >/dev/null 2>&1 || true
-                  fi
-
-                  if [ -n "${{ matrix.smoke_import }}" ]; then
-                    while IFS= read -r tag; do
-                      if [ -z "${tag}" ]; then
-                        continue
-                      fi
-                      # Removing a tag only unrefs its name; after this job's last local
-                      # name is gone, the image is prunable. A concurrent job may have
-                      # re-pointed main/develop/latest; removing that name after its push
-                      # completes is safe because pushes read the name at push time and
-                      # each job re-tags immediately before pushing.
-                      docker rmi -f "${tag}" || true
-                    done <<'EOF'
-                  ${{ steps.tag-config.outputs.tags }}
-                  EOF
-                    docker rmi -f "soundspan-smoke-${{ matrix.id }}:${{ github.run_id }}" || true
-                  fi
-
-                  # Neighbor-safe daemon hygiene only — see the pre-build
-                  # step for the rationale. Global buildx/builder prunes
-                  # were removed: they stopped concurrent jobs' builders
-                  # mid-build on the shared daemon ("graceful_stop").
-                  docker image prune --force --filter "until=168h" || true
-                  docker ps -a --filter "name=buildx_buildkit" --filter "status=exited" -q | xargs -r docker rm -v || true
-
-                  echo "Container disk usage after cleanup:"
-                  docker system df || true
-
-            - name: GitHub-hosted smoke image cleanup
-              if: ${{ always() && matrix.smoke_import != '' && runner.environment != 'self-hosted' }}
-              run: |
-                  while IFS= read -r tag; do
-                    if [ -z "${tag}" ]; then
-                      continue
-                    fi
-                    # Removing a tag only unrefs its name; after this job's last local
-                    # name is gone, the image is prunable. A concurrent job may have
-                    # re-pointed main/develop/latest; removing that name after its push
-                    # completes is safe because pushes read the name at push time and
-                    # each job re-tags immediately before pushing.
-                    docker rmi -f "${tag}" || true
-                  done <<'EOF'
-                  ${{ steps.tag-config.outputs.tags }}
-                  EOF
-                  docker rmi -f "soundspan-smoke-${{ matrix.id }}:${{ github.run_id }}" || true
