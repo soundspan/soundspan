@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The buttons in the desktop player bar accept clicks a few pixels outside their icons, where a click used to open the full player.
 - **Discovery and artist pages work without Last.fm.** Similar artists, Trending Now, Popular Artists and the best-known songs and albums come from Deezer, and genres from ListenBrainz or Deezer. Neither needs a key. Recommended For You, Discover Weekly, artist pages, artist mixes and song recommendations use them. An API key whose owner has Last.fm Pro still puts Last.fm first. Artists without similar artists or genres are looked up again after the upgrade. See [Music data sources](docs/INTEGRATIONS.md#music-data-sources).
 - Release Radar has the same compact header as the other pages, and its title is `Release Radar`. A tall empty banner stood above the old title, `New & Upcoming`.
 - Search shows Soulseek files in their own section below the songs. They took the place of library songs on the `All` tab.
