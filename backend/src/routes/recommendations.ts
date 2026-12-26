@@ -270,8 +270,8 @@ router.get("/releases", asyncHandler(handleNewReleases));
  *     responses:
  *       200:
  *         description: >
- *           Songs of the chart. The list is empty until the server has a
- *           Last.fm key and has read the chart.
+ *           Songs of the chart. The list is empty until the worker has read
+ *           the chart.
  *         content:
  *           application/json:
  *             schema:

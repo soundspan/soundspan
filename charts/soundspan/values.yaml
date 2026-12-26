@@ -781,7 +781,7 @@ config:
   # -- Rolling 24-hour music-request cap per user; the application default is 10.
   #    When unset, the application default applies and any global.env/envFrom value passes through untouched.
   requestsPerUserPerDay: null
-  # -- Rolling 24-hour cap per user on songs saved from finished plays; the application default is 100.
+  # -- Rolling 24-hour cap per user on songs saved from finished plays; the application default is 500.
   #    When unset, the application default applies and any global.env/envFrom value passes through untouched.
   requestsFromPlaysPerUserPerDay: null
   # -- Federation tombstone retention in days. Minimum 3 preserves the stale
@@ -803,7 +803,8 @@ config:
     #    Deployment remains controlled by audioAnalyzer.enabled. Vibe embedding
     #    is provided by vibeProviderDclap when that component is enabled.
     audioAnalysis: true
-    # -- Discover Weekly cron/processor, /api/discover and /api/recommendations
+    # -- Discover Weekly cron/processor, the Explore suggestions with their
+    #    worker jobs, /api/discover and /api/recommendations
     #    routes, and the discovery auto-download lifecycle.
     discovery: true
     # -- Made For You mixes (on-demand programmatic playlists, /api/mixes).
