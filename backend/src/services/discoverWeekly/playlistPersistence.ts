@@ -630,9 +630,6 @@ export class PlaylistPersistenceService extends LidarrCleanupService {
         // ALWAYS cleanup failed artists from Lidarr (even if playlist creation failed)
         // This prevents accumulating unused artists in Lidarr over time
         await this.cleanupFailedArtists(batchId);
-
-        // Also cleanup any orphaned Lidarr queue items from this batch
-        await this.cleanupOrphanedLidarrQueue(batchId);
     }
 
     /**

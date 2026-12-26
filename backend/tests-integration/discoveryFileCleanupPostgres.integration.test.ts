@@ -33,7 +33,6 @@ class FakeLidarr {
     writes: string[] = [];
     /** Path that answers with a server error. */
     broken = "";
-    hasAlbum = true;
     private server!: Server;
 
     async start(): Promise<string> {
@@ -48,8 +47,7 @@ class FakeLidarr {
                     `${request.method} ${pathname}${flag ? ` deleteFiles=${flag}` : ""}`,
                 );
             }
-            const status = this.hasAlbum ? 200 : 404;
-            response.statusCode = pathname === this.broken ? 500 : status;
+            response.statusCode = pathname === this.broken ? 500 : 200;
             response.setHeader("content-type", "application/json");
             response.end(
                 JSON.stringify(request.method === "GET" ? this.files : {}),
@@ -92,7 +90,6 @@ describeWithPostgres("files of a rejected discovery album", () => {
     beforeEach(async () => {
         lidarr.writes = [];
         lidarr.broken = "";
-        lidarr.hasAlbum = true;
         lidarr.files = [
             { id: 1, dateAdded: AFTER },
             { id: 2, dateAdded: AFTER },
@@ -368,47 +365,16 @@ describeWithPostgres("files of a rejected discovery album", () => {
         });
     });
 
-    it("finishes a cleanup that Lidarr interrupted", async () => {
+    it("leaves the rest behind when Lidarr fails halfway", async () => {
         await addDownload("alice");
         const album = await addDiscovery("alice", "album");
         lidarr.broken = "/api/v1/trackFile/2";
 
         await expect(
             lifecycle.deleteRejectedAlbum(album, settings),
-        ).resolves.toBe(false);
-        await expect(state()).resolves.toEqual({
-            album: null,
-            rows: ["alice:ACTIVE"],
-        });
-
-        lidarr.broken = "";
-        lidarr.writes = [];
-        lidarr.files = [{ id: 2, dateAdded: AFTER }];
-        await expect(
-            lifecycle.deleteRejectedAlbum(
-                { ...album, catalogAlbumId: null },
-                settings,
-            ),
         ).resolves.toBe(true);
-        expect(lidarr.writes).toEqual(
-            REMOVED.filter((write) => !write.endsWith("/1")),
-        );
-        await expect(state()).resolves.toEqual({
-            album: null,
-            rows: ["alice:DELETED"],
-        });
-    });
 
-    it("ends a cleanup whose album Lidarr has already removed", async () => {
-        await addDownload("alice");
-        const album = await addDiscovery("alice", null);
-        await prisma.artist.deleteMany();
-        lidarr.hasAlbum = false;
-
-        await expect(
-            lifecycle.deleteRejectedAlbum(album, settings),
-        ).resolves.toBe(true);
-        expect(lidarr.writes).toEqual([]);
+        expect(new Set(lidarr.writes)).toEqual(new Set(REMOVED.slice(0, 3)));
         await expect(state()).resolves.toEqual({
             album: null,
             rows: ["alice:DELETED"],
@@ -474,6 +440,39 @@ describeWithPostgres("files of a rejected discovery album", () => {
         await expect(isOwnTransfer(prisma, "dl")).resolves.toBe(own);
         await expect(isOwnTransfer(prisma, "other")).resolves.toBe(false);
         await expect(isOwnTransfer(prisma, undefined)).resolves.toBe(false);
+    });
+
+    it.each([
+        [
+            "a part of the title",
+            requested.metadata,
+            { albumTitle: "Alb", albumMbid: "rg-alb" },
+        ],
+        [
+            "a job that follows Lidarr",
+            { ...requested.metadata, source: "lidarr-auto-grab" },
+            {},
+        ],
+    ])("does not own the second try of %s", async (_case, metadata, fields) => {
+        await prisma.downloadJob.create({
+            data: { ...requested, metadata },
+        });
+        const grab = { ...event, ...fields };
+        await recordLidarrGrab(prisma, grab, new Date());
+        await recordLidarrFailure(
+            prisma,
+            { downloadId: "dl" },
+            "import failed",
+            new Date(),
+        );
+        await recordLidarrGrab(
+            prisma,
+            { ...grab, downloadId: "dl-2" },
+            new Date(),
+        );
+
+        await expect(isOwnTransfer(prisma, "dl")).resolves.toBe(false);
+        await expect(isOwnTransfer(prisma, "dl-2")).resolves.toBe(false);
     });
 
     it("gives up a transfer when the job ends", async () => {

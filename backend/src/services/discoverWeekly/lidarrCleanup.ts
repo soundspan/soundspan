@@ -1,7 +1,4 @@
-import axios from "axios";
 import { logger } from "../../utils/logger";
-import { asPlainObject } from "../../utils/plainObject";
-import { getSystemSettings } from "../../utils/systemSettings";
 import { discoveryBatchLogger } from "../discovery";
 import { lidarrService } from "../lidarr";
 import { hasLibraryMusic, isDownloadingElsewhere } from "./artistInUse";
@@ -10,110 +7,6 @@ import { discoverWeeklyPrisma } from "./state";
 
 /** Owns Lidarr and download cleanup for Discover Weekly batches. */
 export class LidarrCleanupService extends RecommendationStrategiesService {
-    /**
-     * Cleanup orphaned Lidarr queue items that belong to this discovery batch
-     * but are no longer needed (download completed but album not in final playlist)
-     */
-    protected async cleanupOrphanedLidarrQueue(batchId: string): Promise<void> {
-        logger.debug(`\n[CLEANUP] Checking for orphaned Lidarr queue items...`);
-
-        try {
-            const batch = await discoverWeeklyPrisma.discoveryBatch.findUnique({
-                where: { id: batchId },
-                include: { jobs: true },
-            });
-
-            if (!batch) return;
-
-            const settings = await getSystemSettings();
-            if (
-                !settings?.lidarrEnabled ||
-                !settings?.lidarrUrl ||
-                !settings?.lidarrApiKey
-            ) {
-                return;
-            }
-
-            // `lidarrRef` can also hold a download that was matched by title.
-            const ourDownloadIds = new Set<string>();
-            for (const job of batch.jobs) {
-                const { ownDownloadId } = asPlainObject(job.metadata);
-                if (
-                    job.status !== "completed" &&
-                    typeof ownDownloadId === "string"
-                )
-                    ourDownloadIds.add(ownDownloadId);
-            }
-
-            if (ourDownloadIds.size === 0) {
-                logger.debug(`   No download IDs to check`);
-                return;
-            }
-
-            // Get Lidarr queue
-            const queueResponse = await axios.get(
-                `${settings.lidarrUrl}/api/v1/queue`,
-                {
-                    params: { pageSize: 500 },
-                    headers: { "X-Api-Key": settings.lidarrApiKey },
-                    timeout: 30000,
-                },
-            );
-
-            const queueItems = queueResponse.data?.records || [];
-            let removed = 0;
-
-            for (const item of queueItems) {
-                const downloadId = item.downloadId;
-
-                // Check if this is one of our downloads
-                if (downloadId && ourDownloadIds.has(downloadId)) {
-                    // Check if it's in a stuck state
-                    const isStuck =
-                        item.status === "warning" ||
-                        item.status === "failed" ||
-                        item.trackedDownloadState === "importFailed" ||
-                        item.trackedDownloadState === "importBlocked";
-
-                    if (isStuck) {
-                        try {
-                            await axios.delete(
-                                `${settings.lidarrUrl}/api/v1/queue/${item.id}`,
-                                {
-                                    params: {
-                                        removeFromClient: true,
-                                        blocklist: true,
-                                    },
-                                    headers: {
-                                        "X-Api-Key": settings.lidarrApiKey,
-                                    },
-                                    timeout: 10000,
-                                },
-                            );
-                            logger.debug(
-                                `   Removed orphaned queue item: ${item.title}`,
-                            );
-                            removed++;
-                        } catch (e) {
-                            // Ignore removal errors
-                        }
-                    }
-                }
-            }
-
-            if (removed > 0) {
-                logger.debug(`   Cleaned up ${removed} orphaned queue item(s)`);
-            } else {
-                logger.debug(`   No orphaned queue items found`);
-            }
-        } catch (error: any) {
-            logger.error(
-                `[CLEANUP] Error cleaning orphaned queue:`,
-                error.message,
-            );
-        }
-    }
-
     /**
      * Cleanup artists from Lidarr that failed during discovery
      * Only removes artists that:

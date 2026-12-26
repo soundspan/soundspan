@@ -119,7 +119,7 @@ export class DiscoveryAlbumLifecycle {
         const catalogResult = await deleteDiscoveryAlbumCatalogEntry(
             album,
             new Date(),
-            { keepAlbum: fileIds === null, filesPending: fileIds !== null },
+            { keepAlbum: fileIds === null },
         );
         if (catalogResult === "retained" || catalogResult === "released") {
             logger.debug(
@@ -129,15 +129,9 @@ export class DiscoveryAlbumLifecycle {
         }
 
         // Catalog deletion commits first, so a like that wins the race keeps the
-        // files. The row stays active until they are gone.
-        if (client && lidarrAlbumId && fileIds) {
-            if (!(await removeDiscoveryFiles(client, lidarrAlbumId, fileIds)))
-                return false;
-            await prisma.discoveryAlbum.updateMany({
-                where: { id: album.id, status: "ACTIVE" },
-                data: { status: "DELETED" },
-            });
-        }
+        // files.
+        if (client && lidarrAlbumId && fileIds)
+            await removeDiscoveryFiles(client, lidarrAlbumId, fileIds);
 
         await prisma.discoveryTrack.deleteMany({
             where: { discoveryAlbumId: album.id },

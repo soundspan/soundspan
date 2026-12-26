@@ -448,65 +448,6 @@ describe("discover weekly runtime behavior", () => {
         );
     });
 
-    it("cleans orphaned Lidarr queue entries tied to failed discovery downloads", async () => {
-        const { prisma, axiosMock } = setupDiscoverWeeklyMocks();
-        (prisma.discoveryBatch.findUnique as jest.Mock).mockResolvedValueOnce({
-            id: "batch-clean",
-            jobs: [
-                {
-                    id: "job-1",
-                    status: "failed",
-                    metadata: { ownDownloadId: "dl-1" },
-                },
-                // Matched by title, so it can belong to somebody else.
-                { id: "job-2", status: "failed", lidarrRef: "dl-2" },
-            ],
-        });
-        const settingsModule = require("../../utils/systemSettings");
-        (settingsModule.getSystemSettings as jest.Mock).mockResolvedValueOnce({
-            lidarrEnabled: true,
-            lidarrUrl: "http://lidarr",
-            lidarrApiKey: "abc123",
-        });
-        (axiosMock.get as jest.Mock).mockResolvedValueOnce({
-            data: {
-                records: [
-                    {
-                        id: 10,
-                        title: "Album One",
-                        downloadId: "dl-1",
-                        status: "warning",
-                        trackedDownloadState: "importFailed",
-                    },
-                    {
-                        id: 11,
-                        title: "Album Two",
-                        downloadId: "dl-2",
-                        status: "warning",
-                        trackedDownloadState: "importFailed",
-                    },
-                ],
-            },
-        });
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const { discoverWeeklyService } = require("../discoverWeekly");
-        await (discoverWeeklyService as any).cleanupOrphanedLidarrQueue(
-            "batch-clean",
-        );
-
-        expect(axiosMock.delete).toHaveBeenCalledTimes(1);
-        expect(axiosMock.delete).toHaveBeenCalledWith(
-            "http://lidarr/api/v1/queue/10",
-            expect.objectContaining({
-                params: expect.objectContaining({
-                    removeFromClient: true,
-                    blocklist: true,
-                }),
-            }),
-        );
-    });
-
     it("cleans failed discovery artists while preserving successful and liked artists", async () => {
         const { prisma, lidarrService, discoveryBatchLogger } =
             setupDiscoverWeeklyMocks();
@@ -940,18 +881,11 @@ describe("discover weekly runtime behavior", () => {
             require("../discoverWeekly").discoverWeeklyService as any,
             "cleanupFailedArtists",
         ).mockResolvedValue(undefined);
-        jest.spyOn(
-            require("../discoverWeekly").discoverWeeklyService as any,
-            "cleanupOrphanedLidarrQueue",
-        ).mockResolvedValue(undefined);
 
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const { discoverWeeklyService } = require("../discoverWeekly");
         const cleanupFailedSpy = jest
             .spyOn(discoverWeeklyService as any, "cleanupFailedArtists")
-            .mockResolvedValue(undefined);
-        const cleanupQueueSpy = jest
-            .spyOn(discoverWeeklyService as any, "cleanupOrphanedLidarrQueue")
             .mockResolvedValue(undefined);
 
         await expect(
@@ -971,7 +905,6 @@ describe("discover weekly runtime behavior", () => {
             }),
         );
         expect(cleanupFailedSpy).toHaveBeenCalledWith("batch-final");
-        expect(cleanupQueueSpy).toHaveBeenCalledWith("batch-final");
     });
 
     it("reconciles missing discovery records by falling back from mbid to name search", async () => {
@@ -1800,10 +1733,6 @@ describe("discover weekly runtime behavior", () => {
         jest.spyOn(
             discoverWeeklyService as any,
             "cleanupFailedArtists",
-        ).mockResolvedValue(undefined);
-        jest.spyOn(
-            discoverWeeklyService as any,
-            "cleanupOrphanedLidarrQueue",
         ).mockResolvedValue(undefined);
 
         await expect(

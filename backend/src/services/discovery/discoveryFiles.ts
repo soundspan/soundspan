@@ -149,16 +149,6 @@ export async function findDiscoveryFiles(
     return allDownloaded ? files.map((file) => file.id) : null;
 }
 
-async function hasAlbum(client: LidarrHttpClient, id: number) {
-    try {
-        await client.get(`/api/v1/album/${id}`);
-        return true;
-    } catch (error) {
-        if (isNotFound(error)) return false;
-        throw error;
-    }
-}
-
 /** Run a Lidarr delete that may find its target already gone. */
 async function deleteIfPresent(
     client: LidarrHttpClient,
@@ -175,17 +165,16 @@ async function deleteIfPresent(
 
 /**
  * Delete exactly the listed files, then the album entry in Lidarr. The entry
- * is removed without its folder, so files that appeared meanwhile stay. Returns
- * whether Lidarr did all of it.
+ * is removed without its folder, so files that appeared meanwhile stay. A
+ * failure leaves the rest behind. A later attempt could not tell those files from
+ * new ones.
  */
 export async function removeDiscoveryFiles(
     client: LidarrHttpClient,
     lidarrAlbumId: number,
     fileIds: readonly number[],
-): Promise<boolean> {
+): Promise<void> {
     try {
-        // An interrupted cleanup can have removed the album already.
-        if (!(await hasAlbum(client, lidarrAlbumId))) return true;
         // A monitored album without files would be downloaded again.
         await client.put("/api/v1/album/monitor", {
             albumIds: [lidarrAlbumId],
@@ -196,12 +185,10 @@ export async function removeDiscoveryFiles(
         await deleteIfPresent(client, `/api/v1/album/${lidarrAlbumId}`, {
             deleteFiles: false,
         });
-        return true;
     } catch (error) {
         log.warn("Lidarr kept a rejected discovery album", {
             lidarrAlbumId,
             error,
         });
-        return false;
     }
 }

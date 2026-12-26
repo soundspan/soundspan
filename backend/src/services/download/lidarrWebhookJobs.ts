@@ -110,24 +110,32 @@ async function duplicateAlbum(tx: Tx, event: Grab): Promise<boolean> {
     return !!(await namedDownload(tx, event, { status }));
 }
 
+/** A job that only follows a grab of Lidarr never owns a transfer. */
+const AUTO_GRAB_SOURCE = "lidarr-auto-grab";
+
 async function attachGrab(
     tx: Tx,
     { job, certain }: GrabMatch,
     event: Grab,
     now: Date,
 ) {
+    const metadata = asPlainObject(job.metadata);
+    const own = certain && metadata.source !== AUTO_GRAB_SOURCE;
     await tx.downloadJob.update({
         where: { id: job.id },
         data: {
             status: "processing",
             lidarrRef: event.downloadId,
-            lidarrAlbumId: event.lidarrAlbumId,
-            targetMbid: job.targetMbid || event.albumMbid,
+            // The ids of a doubtful match would make its next grab look exact.
+            ...(certain && {
+                lidarrAlbumId: event.lidarrAlbumId,
+                targetMbid: job.targetMbid || event.albumMbid,
+            }),
             metadata: {
-                ...asPlainObject(job.metadata),
+                ...metadata,
                 downloadId: event.downloadId,
-                ownDownloadId: certain ? event.downloadId : null,
-                lidarrMbid: event.albumMbid,
+                ownDownloadId: own ? event.downloadId : null,
+                ...(certain && { lidarrMbid: event.albumMbid }),
                 grabbedAt: now.toISOString(),
             },
         },
@@ -160,7 +168,7 @@ async function trackAutoGrab(tx: Tx, event: Grab, now: Date): Promise<Match> {
                 albumTitle,
                 downloadId,
                 grabbedAt: now.toISOString(),
-                source: "lidarr-auto-grab",
+                source: AUTO_GRAB_SOURCE,
             },
         },
         select: { id: true },
