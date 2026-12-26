@@ -222,9 +222,11 @@ export function describeSubmittedRequest(
 ): string {
     if (status === "fulfilled")
         return `${albumTitle} is already in the library`;
-    return status === "approved"
-        ? `Requested ${albumTitle} — it downloads now`
-        : `Requested ${albumTitle} — an admin will review it`;
+    if (status === "approved")
+        return `Requested ${albumTitle} — it downloads now`;
+    return status === "pending"
+        ? `Requested ${albumTitle} — an admin will review it`
+        : `Requested ${albumTitle} — see My Requests for its status`;
 }
 
 /** Count-bubble text: hidden at zero, capped at 99+. */

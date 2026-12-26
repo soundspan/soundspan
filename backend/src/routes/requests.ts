@@ -347,7 +347,7 @@ router.get("/availability", asyncHandler(handleAvailability));
  *               artistMbid: { type: string, format: uuid }
  *               note: { type: string, maxLength: 500 }
  *     responses:
- *       201: { description: "Request created. Its status is approved when an administrator lets the caller skip the review, else pending" }
+ *       201: { description: "Request created. Its status is pending while it waits for a review, approved when the caller skips the review, or the status that somebody gave it in the meantime" }
  *       400: { description: Invalid request body }
  *       401: { description: Not authenticated }
  *       409: { description: Album is owned, requested, downloading, or in a denial cooldown }

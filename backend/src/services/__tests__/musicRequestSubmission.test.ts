@@ -106,22 +106,50 @@ describe("submitRequest", () => {
         expect(mockNotifyAdmins).toHaveBeenCalledWith(pending);
     });
 
-    it.each(["approved", "denied", "cancelled"])(
-        "returns a request that was %s in the meantime without asking the admins",
-        async (status) => {
-            mockApproveRequest.mockResolvedValue({
-                kind: "conflict",
-                reason: "not_reviewable",
-            });
-            mockFindRequest.mockResolvedValue({ ...pending, status });
+    it.each<[string, () => void]>([
+        [
+            "the approval conflicts",
+            () =>
+                mockApproveRequest.mockResolvedValue({
+                    kind: "conflict",
+                    reason: "not_reviewable",
+                }),
+        ],
+        [
+            "the approval fails",
+            () => mockApproveRequest.mockRejectedValue(new Error("db")),
+        ],
+        [
+            "the library may own the album",
+            () =>
+                mockFindOwnedReleases.mockResolvedValue(
+                    new Set([input.rgMbid]),
+                ),
+        ],
+    ])(
+        "returns a request that was declined meanwhile when %s",
+        async (_name, arrange) => {
+            arrange();
+            mockFindRequest.mockResolvedValue({ ...pending, status: "denied" });
 
             await expect(submitRequest("user-1", input)).resolves.toEqual({
-                request: { ...pending, status },
+                request: { ...pending, status: "denied" },
                 dispatch: null,
             });
             expect(mockNotifyAdmins).not.toHaveBeenCalled();
         },
     );
+
+    it("asks the admins when the stored request cannot be read again", async () => {
+        mockFindUser.mockResolvedValue({ requestAutoApprove: false });
+        mockFindRequest.mockRejectedValue(new Error("db"));
+
+        await expect(submitRequest("user-1", input)).resolves.toEqual({
+            request: pending,
+            dispatch: null,
+        });
+        expect(mockNotifyAdmins).toHaveBeenCalledWith(pending);
+    });
 
     it("passes a refused submission on without approving anything", async () => {
         const refusal = new Error("Daily request limit reached");

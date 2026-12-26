@@ -85,6 +85,10 @@ test("describeSubmittedRequest promises a review only when one is needed", () =>
         describeSubmittedRequest("Boxer", { status: "fulfilled" }),
         "Boxer is already in the library",
     );
+    assert.equal(
+        describeSubmittedRequest("Boxer", { status: "denied" }),
+        "Requested Boxer — see My Requests for its status",
+    );
 });
 
 test("isRequestableMbid accepts real MBIDs and rejects synthetic ids", () => {

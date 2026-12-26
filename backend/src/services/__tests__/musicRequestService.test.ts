@@ -750,6 +750,18 @@ describe("musicRequestService", () => {
         expect(mockNotifyRequestApproved).toHaveBeenCalled();
     });
 
+    it("never retries a failed request by policy", async () => {
+        prisma.musicRequest.findUnique.mockResolvedValueOnce({
+            ...pendingRequest,
+            status: "failed",
+        });
+
+        await expect(
+            approveRequest("admin-1", "request-1", { automatic: true }),
+        ).resolves.toEqual({ kind: "conflict", reason: "not_reviewable" });
+        expect(mockCreateAlbumDownloadJob).not.toHaveBeenCalled();
+    });
+
     it("fulfills a failed request during re-approval when already owned", async () => {
         const failedRequest = { ...pendingRequest, status: "failed" };
         const fulfilledRequest = { ...failedRequest, status: "fulfilled" };

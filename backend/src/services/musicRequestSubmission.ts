@@ -45,18 +45,6 @@ async function isPossiblyOwned(request: MusicRequest): Promise<boolean> {
     return owned.size > 0;
 }
 
-/** The request, when somebody reviewed or cancelled it in the meantime. */
-async function findSettledRequest(
-    requestId: string,
-): Promise<SubmittedRequest | null> {
-    const request = await prisma.musicRequest.findUnique({
-        where: { id: requestId },
-    });
-    return request && request.status !== "pending"
-        ? { request, dispatch: null }
-        : null;
-}
-
 async function approveByPolicy(
     request: MusicRequest,
 ): Promise<SubmittedRequest | null> {
@@ -72,7 +60,7 @@ async function approveByPolicy(
         requestId: request.id,
         outcome: approval.kind,
     });
-    return findSettledRequest(request.id);
+    return null;
 }
 
 /** Null leaves the request pending, so that an administrator decides about it. */
@@ -91,6 +79,29 @@ async function tryApproveByPolicy(
 }
 
 /**
+ * The stored request, when somebody reviewed or cancelled it while the policy
+ * was checked. Null while it still waits.
+ */
+async function findSettledRequest(
+    requestId: string,
+): Promise<SubmittedRequest | null> {
+    try {
+        const request = await prisma.musicRequest.findUnique({
+            where: { id: requestId },
+        });
+        return request && request.status !== "pending"
+            ? { request, dispatch: null }
+            : null;
+    } catch (error) {
+        log.warn("Submitted request could not be read again", {
+            requestId,
+            error,
+        });
+        return null;
+    }
+}
+
+/**
  * Submit an album request. The requester's stored policy alone decides whether
  * it skips the review. Every other request notifies the administrators.
  */
@@ -99,9 +110,11 @@ export async function submitRequest(
     input: CreateMusicRequestInput,
 ): Promise<SubmittedRequest> {
     const request = await createRequest(userId, input);
-    const approved = await tryApproveByPolicy(request);
-    if (approved) {
-        return { request: approved.request, dispatch: approved.dispatch };
+    const settled =
+        (await tryApproveByPolicy(request)) ??
+        (await findSettledRequest(request.id));
+    if (settled) {
+        return { request: settled.request, dispatch: settled.dispatch };
     }
     await notifyAdminsOfSubmission(request);
     return { request, dispatch: null };

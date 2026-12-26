@@ -837,7 +837,9 @@ export async function approveRequest(
 ): Promise<ApprovalResult> {
     const request = await prisma.musicRequest.findUnique({ where: { id } });
     if (!request) return { kind: "not_found" };
-    if (!isReviewableStatus(request.status)) {
+    // Only an administrator's decision may retry a failed download.
+    const isRetryByPolicy = options?.automatic && request.status === "failed";
+    if (!isReviewableStatus(request.status) || isRetryByPolicy) {
         return { kind: "conflict", reason: "not_reviewable" };
     }
     const observedStatus = request.status;
