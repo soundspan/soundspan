@@ -489,7 +489,7 @@ class DeezerService {
             logger.debug(`Deezer: Fetching playlist ${playlistId}...`);
 
             const response = await this.get(
-                `${DEEZER_API}/playlist/${playlistId}`,
+                `${DEEZER_API}/playlist/${toPathSegment(playlistId)}`,
                 {
                     timeout: 15000,
                 },
