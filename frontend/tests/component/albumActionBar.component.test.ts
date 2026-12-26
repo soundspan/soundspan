@@ -217,7 +217,7 @@ test("AlbumActionBar shows approved and downloading request progress", async () 
 
     const approved = render("approved");
     assert.match(approved, />Approved</);
-    assert.match(approved, /approved your request/);
+    assert.match(approved, /Your request is approved/);
     assert.doesNotMatch(approved, />Requested</);
 
     const downloading = render("downloading");

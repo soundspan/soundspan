@@ -211,7 +211,12 @@ export function EditUserModal(props: EditUserModalProps) {
     const fields = { user, form, onChange: change };
 
     return (
-        <Modal isOpen onClose={onClose} title={`Edit User — ${user.username}`}>
+        <Modal
+            isOpen
+            onClose={onClose}
+            title={`Edit User — ${user.username}`}
+            className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        >
             <div className="space-y-4">
                 <RoleField {...fields} />
                 <AccountFields {...fields} />

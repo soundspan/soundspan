@@ -404,7 +404,7 @@ Non-admin users cannot download music directly. Instead, they can ask for it.
 
 - Open an album that is not in the library. A `Request` button appears where admins see `Download`. Artist pages, `New Releases For You` on Explore and Release Radar offer the same request.
 - Click `Request`. The button changes to `Requested`, and the admins are notified.
-- An admin can let your requests skip the review. The album then starts downloading at once, and the message after your click says so.
+- An admin can let your requests skip the review. The album then starts downloading at once, without a notice to the admins. The message after your click says so.
 
 ### Following your request
 
@@ -423,7 +423,7 @@ Open `My Requests` from the avatar menu, or from the side menu on a phone. Each 
 
 The button on the album page follows along too: `Requested`, then `Approved`, then `Downloading`.
 
-You get a notification when your request is approved, declined, or failed, and when the album is in your library. The library notification opens the album page. A failure notification says whether the download failed or was stopped before it finished.
+You get a notification when an admin approves or declines your request, when its download fails, and when the album is in your library. The library notification opens the album page. A failure notification says whether the download failed or was stopped before it finished.
 
 ### Reviewing requests (admins)
 
@@ -444,7 +444,7 @@ A download that starts when an admin approves a request gets only the album that
 Open `User Management` on the Admin page, select a user, and change these settings. They show only for the `User` role while music requests are on.
 
 - `Approve requests automatically` starts the download of every album this user requests, without a review. It is off by default. Requests that already wait stay in the queue; use `Approve all from <user>` for them.
-- `Open requests` limits how many albums the user can wait for at once. Pending and approved requests count until the album arrives or the request fails. Leave it empty for no limit.
+- `Open requests` limits how many albums the user can wait for at once. Pending and approved requests count until the album arrives or the request fails. Leave it empty for no limit. You can still retry a failed request of a user who has reached the limit.
 - `Requests in 7 days` limits how many albums the user can request in any 7 days. It replaces the daily limit for this user, so it can allow more or fewer requests than the daily limit does. Leave it empty to keep the daily limit.
 
 Some requests of a user with automatic approval still wait for you: when the library or a federated server seems to have the album already, under another MusicBrainz ID or without one, and when the approval fails. The limits and the wait after a declined album apply to these users too. The download belongs to the admin account that has existed longest and shows in its Activity panel. You get no notification about an automatic approval, but you do get one when its download fails.

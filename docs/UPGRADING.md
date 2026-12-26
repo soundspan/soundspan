@@ -155,7 +155,7 @@ restart, as with any earlier restart. Choose `Add song to library` again.
 
 ## Unreleased: database migrations, containers and API clients
 
-Seven database migrations run at startup. They add columns and tables, and mark
+Eight database migrations run at startup. They add columns and tables, and mark
 some artists for another lookup. They remove no data.
 
 A separate worker waits up to 15 minutes for the migrations of its release, and

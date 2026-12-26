@@ -45,6 +45,18 @@ async function isPossiblyOwned(request: MusicRequest): Promise<boolean> {
     return owned.size > 0;
 }
 
+/** The request, when somebody reviewed or cancelled it in the meantime. */
+async function findSettledRequest(
+    requestId: string,
+): Promise<SubmittedRequest | null> {
+    const request = await prisma.musicRequest.findUnique({
+        where: { id: requestId },
+    });
+    return request && request.status !== "pending"
+        ? { request, dispatch: null }
+        : null;
+}
+
 async function approveByPolicy(
     request: MusicRequest,
 ): Promise<SubmittedRequest | null> {
@@ -56,14 +68,14 @@ async function approveByPolicy(
         automatic: true,
     });
     if (approval.kind === "updated") return approval;
-    log.info("Automatic approval left the request in the queue", {
+    log.info("Automatic approval did not apply", {
         requestId: request.id,
         outcome: approval.kind,
     });
-    return null;
+    return findSettledRequest(request.id);
 }
 
-/** A failed automatic approval leaves the request pending for an administrator. */
+/** Null leaves the request pending, so that an administrator decides about it. */
 async function tryApproveByPolicy(
     request: MusicRequest,
 ): Promise<SubmittedRequest | null> {

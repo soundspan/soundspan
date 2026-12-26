@@ -1,4 +1,5 @@
 const mockFindUser = jest.fn();
+const mockFindRequest = jest.fn();
 const mockFindOwnedReleases = jest.fn();
 const mockFindSaveOwner = jest.fn();
 const mockCreateRequest = jest.fn();
@@ -6,7 +7,10 @@ const mockApproveRequest = jest.fn();
 const mockNotifyAdmins = jest.fn();
 
 jest.mock("../../utils/db", () => ({
-    prisma: { user: { findUnique: mockFindUser } },
+    prisma: {
+        user: { findUnique: mockFindUser },
+        musicRequest: { findUnique: mockFindRequest },
+    },
 }));
 jest.mock("../listenerDiscovery/ownedReleases", () => ({
     findOwnedReleases: mockFindOwnedReleases,
@@ -42,6 +46,7 @@ describe("submitRequest", () => {
         mockFindOwnedReleases.mockResolvedValue(new Set());
         mockFindSaveOwner.mockResolvedValue("admin-1");
         mockCreateRequest.mockResolvedValue(pending);
+        mockFindRequest.mockResolvedValue(pending);
         mockApproveRequest.mockResolvedValue({
             kind: "updated",
             request: { ...pending, status: "approved" },
@@ -100,6 +105,23 @@ describe("submitRequest", () => {
         });
         expect(mockNotifyAdmins).toHaveBeenCalledWith(pending);
     });
+
+    it.each(["approved", "denied", "cancelled"])(
+        "returns a request that was %s in the meantime without asking the admins",
+        async (status) => {
+            mockApproveRequest.mockResolvedValue({
+                kind: "conflict",
+                reason: "not_reviewable",
+            });
+            mockFindRequest.mockResolvedValue({ ...pending, status });
+
+            await expect(submitRequest("user-1", input)).resolves.toEqual({
+                request: { ...pending, status },
+                dispatch: null,
+            });
+            expect(mockNotifyAdmins).not.toHaveBeenCalled();
+        },
+    );
 
     it("passes a refused submission on without approving anything", async () => {
         const refusal = new Error("Daily request limit reached");
