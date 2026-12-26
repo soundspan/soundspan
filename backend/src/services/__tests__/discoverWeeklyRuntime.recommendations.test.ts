@@ -1678,6 +1678,8 @@ describe("discover weekly runtime behavior", () => {
         ]);
         (lastFmService.getSimilarArtists as jest.Mock).mockResolvedValueOnce([
             { name: "failed artist", mbid: null, match: 0.8 },
+            // The album shows that this is the failed artist in another spelling.
+            { name: "Fäiled Artist", match: 0.8 },
             {
                 name: "Failed Artist Duplicate",
                 mbid: "artist-failed",
@@ -1685,15 +1687,25 @@ describe("discover weekly runtime behavior", () => {
             },
             { name: "Candidate Artist" },
         ]);
-        (lastFmService.getArtistTopAlbums as jest.Mock).mockResolvedValueOnce([
-            { name: "Owned Candidate Album" },
-            { name: "Excluded Candidate Album" },
-            { name: "Valid Candidate Album" },
-        ]);
+        (lastFmService.getArtistTopAlbums as jest.Mock)
+            .mockResolvedValueOnce([{ name: "Another Album" }])
+            .mockResolvedValueOnce([
+                { name: "Owned Candidate Album" },
+                { name: "Excluded Candidate Album" },
+                { name: "Valid Candidate Album" },
+            ]);
         (musicBrainzService.searchAlbum as jest.Mock)
+            .mockResolvedValueOnce({ id: "rg-failed-artist" })
             .mockResolvedValueOnce({ id: "rg-owned-candidate" })
             .mockResolvedValueOnce({ id: "rg-excluded-candidate" })
             .mockResolvedValueOnce({ id: "rg-valid-candidate" });
+        (musicBrainzService.getReleaseGroup as jest.Mock).mockResolvedValueOnce(
+            {
+                "artist-credit": [
+                    { artist: { id: "artist-failed", name: "Failed Artist" } },
+                ],
+            },
+        );
         (musicBrainzService.getReleaseGroup as jest.Mock).mockResolvedValue({
             "artist-credit": [
                 {

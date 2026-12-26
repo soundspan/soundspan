@@ -191,7 +191,11 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
                                 mbAlbum.id,
                                 similar,
                             );
-                            if (!check.isUsable) continue;
+                            const found = {
+                                name: similar.name,
+                                mbid: check.artistMbid,
+                            };
+                            if (!check.isUsable || isAttempted(found)) continue;
 
                             logger.debug(
                                 `[Discovery]   Tier 2 replacement found: ${album.name} by ${similar.name} (NEW artist!)`,
