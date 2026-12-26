@@ -15,7 +15,11 @@ import {
     type YoutubeAlbumReceipt,
 } from "./download/youtubeAlbumTransfer";
 import { logger } from "../utils/logger";
-import { pickBestAlbumMatch } from "./albumMatchPolicy";
+import { type AlbumMatchRequest, pickBestAlbumMatch } from "./albumMatchPolicy";
+import {
+    type AlbumReleaseKind,
+    readAlbumReleaseKind,
+} from "./albumReleaseKind";
 import { buildAlbumSearchQueries } from "./albumSearchQueries";
 import {
     type YtAlbumDownloadJobStatus,
@@ -30,6 +34,7 @@ interface AlbumSearchCandidate {
     browseId: string;
     title: string;
     artists: string[];
+    releaseKind: AlbumReleaseKind | null;
 }
 
 interface CandidateArtist {
@@ -59,13 +64,13 @@ function asAlbumSearchCandidate(value: unknown): AlbumSearchCandidate | null {
                   (artist): artist is string => typeof artist === "string",
               )
             : [],
+        releaseKind: readAlbumReleaseKind(candidate.releaseKind),
     };
 }
 
 function selectAlbumBrowseId(
     candidates: AlbumSearchCandidate[],
-    artistName: string,
-    albumTitle: string,
+    request: AlbumMatchRequest,
 ): string | null {
     const candidateArtists = candidates.flatMap((candidate) =>
         candidate.artists.map((candidateArtist) => ({
@@ -74,11 +79,12 @@ function selectAlbumBrowseId(
         })),
     );
     const match = pickBestAlbumMatch(
-        { artistName, albumTitle },
+        request,
         candidateArtists,
         ({ candidate, artistName: candidateArtist }: CandidateArtist) => ({
             artistName: candidateArtist,
             albumTitle: candidate.title,
+            releaseKind: candidate.releaseKind,
         }),
     );
     if (match) return match.candidate.browseId;
@@ -87,8 +93,7 @@ function selectAlbumBrowseId(
 
 async function findAlbumBrowseIdForQuery(
     query: string,
-    artistName: string,
-    albumTitle: string,
+    request: AlbumMatchRequest,
 ): Promise<AlbumBrowseIdSearchAttempt> {
     const result = await youtubeDownloadService.searchAlbums(query);
     const candidates = Array.isArray(result)
@@ -100,7 +105,7 @@ async function findAlbumBrowseIdForQuery(
               )
         : [];
     return {
-        browseId: selectAlbumBrowseId(candidates, artistName, albumTitle),
+        browseId: selectAlbumBrowseId(candidates, request),
         candidateCount: candidates.length,
     };
 }
@@ -109,21 +114,23 @@ async function findAlbumBrowseIdForQuery(
 export async function findAlbumBrowseId(
     artistName: string,
     albumTitle: string,
+    releaseKind: AlbumReleaseKind | null = null,
 ): Promise<string | null> {
     const queries = buildAlbumSearchQueries(artistName, albumTitle);
     let candidateCount = 0;
     for (const query of queries) {
-        const attempt = await findAlbumBrowseIdForQuery(
-            query,
+        const attempt = await findAlbumBrowseIdForQuery(query, {
             artistName,
             albumTitle,
-        );
+            releaseKind,
+        });
         candidateCount += attempt.candidateCount;
         if (attempt.browseId) return attempt.browseId;
     }
     youtubeLibraryDownloadLogger.debug("No acceptable album match found", {
         artistName,
         albumTitle,
+        releaseKind,
         candidateCount,
         queryCount: queries.length,
     });
@@ -135,8 +142,13 @@ type AlbumMatch = { browseId: string } | YoutubeAlbumReceipt;
 async function findAlbum(
     artistName: string,
     albumTitle: string,
+    releaseKind: AlbumReleaseKind | null,
 ): Promise<AlbumMatch | null> {
-    const browseId = await findAlbumBrowseId(artistName, albumTitle);
+    const browseId = await findAlbumBrowseId(
+        artistName,
+        albumTitle,
+        releaseKind,
+    );
     return browseId ? { browseId: requireBrowseId(browseId) } : null;
 }
 

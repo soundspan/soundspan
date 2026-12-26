@@ -29,8 +29,8 @@ const tidalLibraryDownloadConfig = {
     searchingStatusText: "Searching TIDAL...",
     failedError: "TIDAL download failed",
     failedStatusText: "TIDAL failed",
-    findMatch: (artistName, albumTitle) =>
-        tidalService.findAlbum(artistName, albumTitle),
+    findMatch: (artistName, albumTitle, releaseKind) =>
+        tidalService.findAlbum(artistName, albumTitle, releaseKind),
     download: async (match, { save }) => {
         log.debug("TIDAL album matched", {
             albumId: match.albumId,

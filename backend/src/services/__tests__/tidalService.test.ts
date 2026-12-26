@@ -668,6 +668,7 @@ describe("tidalService", () => {
                 {
                     artistName: "Different Artist",
                     albumTitle: "Nonexistent Title",
+                    releaseKind: null,
                     candidateCount: 2,
                     queryCount: 1,
                 },
@@ -697,6 +698,44 @@ describe("tidalService", () => {
                 tidalService.findAlbum("Drake", "Trophies"),
             ).resolves.toBeNull();
         });
+
+        it.each([
+            ["single", ["ALBUM", "EP", "SINGLE"], 3],
+            ["single", ["ALBUM", "EP"], 2],
+            ["single", ["ALBUM"], null],
+            ["ep", ["SINGLE", "ALBUM", "EP"], 3],
+            ["ep", ["SINGLE"], 1],
+            ["album", ["SINGLE", "EP", "ALBUM"], 3],
+            ["album", ["SINGLE"], null],
+            ["single", ["PLAYLIST"], 1],
+            [null, ["ALBUM", "SINGLE"], 1],
+        ] as const)(
+            "for a requested kind of %s picks from TIDAL types %j album %s",
+            async (releaseKind, types, albumId) => {
+                jest.spyOn(tidalService, "search").mockResolvedValue({
+                    tracks: [],
+                    artists: [],
+                    albums: types.map((type, index) => ({
+                        id: index + 1,
+                        title: "Royals",
+                        artist: "Lorde",
+                        numberOfTracks: 1,
+                        releaseDate: null,
+                        type,
+                        quality: "LOSSLESS",
+                        cover: null,
+                    })),
+                });
+
+                const match = await tidalService.findAlbum(
+                    "Lorde",
+                    "Royals",
+                    releaseKind,
+                );
+
+                expect(match?.albumId ?? null).toBe(albumId);
+            },
+        );
 
         it("returns null and logs when album search throws", async () => {
             jest.spyOn(tidalService, "search").mockRejectedValue(

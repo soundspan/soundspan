@@ -1172,6 +1172,7 @@ test("a paused local selection cannot overwrite the newer server intent during s
         }),
     );
     assert.equal(player.read().status.isPlaying, true);
+    assert.equal(api.savePlaybackState.mock.callCount(), 0);
     await act(async () => player.read().controls.pause());
     assert.ok(api.savePlaybackState.mock.callCount() > 0);
 });
@@ -1651,6 +1652,103 @@ test("a reconnect saves the queue heard offline with its real age", async (t) =>
     assert.equal(api.savePlaybackState.mock.callCount(), 1);
     assert.equal(lastSave().trackId, track.id);
     assert.equal(lastSave().lastHeardAgoSeconds, 3600);
+});
+
+for (const { name, saved } of [
+    { name: "has no queue for this device", saved: null },
+    { name: "already has the same song", saved: server },
+])
+    test(`a reload saves the paused queue when the server ${name}`, async (t) => {
+        t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+        api.savePlaybackState.mock.mockImplementation(async () => {
+            throw new Error("The page closed before the save arrived");
+        });
+        await hearQueue(t, "one");
+        await act(async () => player.read().status.setCurrentTime(73));
+        api.savePlaybackState.mock.mockImplementation(async () => null);
+        api.savePlaybackState.mock.resetCalls();
+        const response = Promise.withResolvers<typeof saved>();
+        api.getPlaybackState.mock.mockImplementation(() => response.promise);
+        t.mock.timers.tick(60_000);
+        await reload("one");
+        assert.equal(api.savePlaybackState.mock.callCount(), 0);
+
+        await act(async () => response.resolve(saved));
+        assert.equal(api.savePlaybackState.mock.callCount(), 1);
+        const { queue, ...save } = lastSave();
+        assert.deepEqual(
+            (queue as { id: string }[]).map(({ id }) => id),
+            [track.id, older.id],
+        );
+        assert.equal(save.trackId, track.id);
+        assert.equal(save.currentIndex, 0);
+        assert.equal(save.currentTime, 73);
+        assert.equal(save.isPlaying, false);
+        assert.equal(save.lastHeardAgoSeconds, 60);
+    });
+
+test("a queue that another tab clears during a reload stays cleared", async (t) => {
+    t.mock.timers.enable({
+        apis: ["Date", "setTimeout", "setInterval"],
+        now: Date.parse("2026-05-02"),
+    });
+    await hearQueue(t, "one");
+    await act(async () => t.mock.timers.tick(300));
+    const response = Promise.withResolvers<null>();
+    api.getPlaybackState.mock.mockImplementation(() => response.promise);
+    await reload("one");
+    api.savePlaybackState.mock.resetCalls();
+    api.getPlaybackState.mock.resetCalls();
+    const { QUEUE_CLEARED_AT } = createPlaybackStorageKeys("one");
+    assert.ok(QUEUE_CLEARED_AT);
+    localStorage.setItem(QUEUE_CLEARED_AT.current, String(Date.now()));
+    await act(async () => response.resolve(null));
+    // Later polls find no server queue either.
+    for (let minute = 0; minute < 2; minute++)
+        await act(async () => t.mock.timers.tick(60_000));
+    assert.ok(api.getPlaybackState.mock.callCount() > 0);
+    assert.equal(api.savePlaybackState.mock.callCount(), 0);
+});
+
+test("a reload in a group does not save the queue as personal playback", async (t) => {
+    const { setListenTogetherSessionSnapshot: setSession } =
+        await import("../../lib/listen-together-session");
+    t.after(() => setSession(null));
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    await hearQueue(t, "one");
+    await player.unmount();
+    api.savePlaybackState.mock.resetCalls();
+    setSession({
+        groupId: "group",
+        isHost: true,
+        playback: {
+            isPlaying: false,
+            positionMs: 15000,
+            serverTime: 0,
+            currentIndex: 0,
+        },
+    });
+    const response = Promise.withResolvers<null>();
+    api.getPlaybackState.mock.mockImplementation(() => response.promise);
+    player = await createPlayer();
+    await player.open("one");
+    // The group provider clears the marker until it has loaded the membership.
+    setSession(null);
+    await act(async () => response.resolve(null));
+    assert.equal(player.read().state.currentTrack?.id, track.id);
+    assert.equal(api.savePlaybackState.mock.callCount(), 0);
+});
+
+test("a reload does not save over a server state that it could not read", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    await hearQueue(t, "one");
+    api.savePlaybackState.mock.resetCalls();
+    api.getPlaybackState.mock.mockImplementation(async () => {
+        throw { status: 503 };
+    });
+    await reload("one");
+    assert.equal(player.read().state.currentTrack?.id, track.id);
+    assert.equal(api.savePlaybackState.mock.callCount(), 0);
 });
 
 test("playback that a browser blocks after a reload keeps the time of the page exit", async (t) => {

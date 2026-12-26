@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TIDAL and YouTube Music downloads respect the kind of the album you pick. A single could bring the album of the same name, because both searched by artist and title only. A single and an album never replace each other. An EP is the second choice for both, because services disagree on what is an EP. When the kind is not known, artist and title decide. See [Albums, EPs and singles](docs/INTEGRATIONS.md#albums-eps-and-singles).
 - **Songs with a guest written as `(with A)` match everywhere.** Search and Trending Now treat `luther (with SZA)` and `luther` as one song, like they do with `(feat. SZA)`. They play from the library or a streaming service, whichever spelling it uses. Arrangements such as `(with Strings)` stay songs of their own.
 - `Play next`, `Add to queue` and `Add to playlist` in the menu of an external search result use the streaming copy of the song.
 - Search keeps live versions and remixes of songs that you own. It hid them as duplicates.
@@ -46,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The backend starts when `JWT_SECRET` is empty and uses `SESSION_SECRET`, as documented. The split Compose stack passes an empty value when you do not set it, and the backend refused to start.
 - The web player starts a finished podcast episode from the beginning. It started at the end when you played it from the show page or after a reload.
 - The web player continues a podcast episode from the position of your other device when you press Play, in an open tab and after a reload. It no longer overwrites a later position from the other device before you play. An open show page also refreshes when you return to it.
+- **Continue from another device.** A reload saves the paused queue again when the last save was lost, for example because the page closed too early. Until you pressed Play again, other devices were not offered that queue or got an old position.
 - The track buttons in the desktop player stay in place when the stream quality appears. On windows between 1025 and 1359 pixels wide they moved down by 2 pixels.
 - Builds of the audio analyzer and All-in-One images do not fail when `essentia.upf.edu` is down. They copy the MusiCNN models from a project image and check the same SHA-256 checksums.
 - All images of one nightly build get the same `main-<sha>` tag with a seven-character commit. Some older All-in-One and vibe provider tags have eight.

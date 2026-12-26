@@ -84,7 +84,8 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/acquisitionService.ts` | Discovery and playlist acquisition with per-request results for individual tracks |
 | `backend/src/services/adminConnectionTest.ts` | Direct, address-checked Lidarr and Audiobookshelf admin tests |
 | `backend/src/services/albumResolutionService.ts` | Core |
-| `backend/src/services/albumMatchPolicy.ts` | Shared fail-closed provider album artist/title matching policy |
+| `backend/src/services/albumMatchPolicy.ts` | Shared fail-closed provider album artist/title/kind matching policy |
+| `backend/src/services/albumReleaseKind.ts` | Reads album, EP and single from any catalog and decides which kinds a download must not mix up |
 | `backend/src/services/albumDownloadJobs.ts` | Album download-job input, artist-name correction and creation |
 | `backend/src/services/albumDownloadQueueOwnership.ts` | Persisted album-download queue ownership marker and metadata predicate |
 | `backend/src/services/albumDownloadQueueService.ts` | Durable queue admission and recovery of pending albums, artist expansions and submitted transfers |

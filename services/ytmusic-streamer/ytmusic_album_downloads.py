@@ -68,10 +68,13 @@ def _normalize_album_search_item(value: object) -> JsonObject | None:
     if not isinstance(browse_id, str) or not browse_id.strip():
         return None
     title = value.get("title")
+    kind = value.get("type")
     return {
         "browse_id": browse_id.strip(),
         "title": title.strip() if isinstance(title, str) else "",
         "artists": _album_search_artists(value.get("artists")),
+        # "Album", "EP" or "Single", in the language of YTMUSIC_LANGUAGE.
+        "type": kind if isinstance(kind, str) else None,
     }
 
 

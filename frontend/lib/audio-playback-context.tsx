@@ -310,8 +310,12 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         return unsubscribe;
     }, [audioError]);
 
-    const { requestPlaying, markInteraction, awaitingSelection } =
-        usePlaybackRestoration(state, setIsPlaying);
+    const {
+        requestPlaying,
+        markInteraction,
+        awaitingSelection,
+        keptSelections,
+    } = usePlaybackRestoration(state, setIsPlaying);
 
     // Seek lock state - prevents stale timeupdate events from overwriting optimistic UI updates
     const [isSeekLocked, setIsSeekLocked] = useState(false);
@@ -702,7 +706,8 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         savePlaybackProgressToServer,
     ]);
 
-    // Persist immediately when paused/stopped on a selected item.
+    // Persist immediately when paused/stopped on a selected item. A save during
+    // the startup read is skipped, so a kept selection has to run this again.
     useEffect(() => {
         if (!isHydrated || !state.playbackType) return;
         if (isPlaying) return;
@@ -712,6 +717,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         state.playbackType,
         isPlaying,
         savePlaybackProgressToServer,
+        keptSelections,
     ]);
 
     // The server missed everything that was played while it was unreachable.
