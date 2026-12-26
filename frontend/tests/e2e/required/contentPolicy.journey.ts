@@ -40,6 +40,14 @@ async function observeViolations(page: Page) {
     return violations;
 }
 
+/** Open a page and prove that the browser enforces its policy. */
+async function openEnforced(page: Page, path: string) {
+    const response = await page.goto(path);
+    expect(response?.headers()["content-security-policy"]).toContain(
+        "script-src 'self' 'nonce-",
+    );
+}
+
 /** Answer the image proxies and record which proxy received which address. */
 async function observeProxiedImages(page: Page) {
     const requested = new Set<string>();
@@ -121,10 +129,7 @@ test("external artwork loads through the server under the enforced policy", asyn
     await videoLookup(page);
     await login(page, api);
 
-    const document = await page.goto("/queue");
-    expect(document?.headers()["content-security-policy"]).toContain(
-        "script-src 'self' 'nonce-",
-    );
+    await openEnforced(page, "/queue");
     await expectPicture(page, episode.podcastTitle);
     await page.getByRole("button", { name: "Open overlay player" }).click();
     await page.getByRole("button", { name: "Related", exact: true }).click();
@@ -182,7 +187,7 @@ test("a missing playlist song plays its Deezer preview under the enforced policy
         route.fulfill({ contentType: "audio/wav", body: silence }),
     );
     await login(page, api);
-    await page.goto("/playlist/missing");
+    await openEnforced(page, "/playlist/missing");
     await page.getByTitle("Play 30s Deezer preview").click();
 
     await expect

@@ -64,6 +64,10 @@ const coverAlbumSelect = {
     artist: { select: { name: true } },
 } satisfies Prisma.AlbumSelect;
 
+function redirectToCover(req: Request, res: Response, coverUrl: string) {
+    return res.redirect(ownCoverPath(req.query, coverUrl));
+}
+
 function isDirectCoverResource(id: string): boolean {
     return (
         id.startsWith("native:") ||
@@ -223,9 +227,7 @@ export async function handleGetCoverArt(
                     const deezerCover =
                         await tryHealMissingNativeAlbumCover(nativePath);
                     if (deezerCover) {
-                        return res.redirect(
-                            ownCoverPath(req.query, deezerCover),
-                        );
+                        return redirectToCover(req, res, deezerCover);
                     }
                 } catch (error) {
                     logger.error(
@@ -362,9 +364,7 @@ export async function handleGetCoverArt(
                 const deezerCover =
                     await tryHealMissingNativeAlbumCover(nativePath);
                 if (deezerCover) {
-                    return res.redirect(
-                        ownCoverPath(req.query, deezerCover),
-                    );
+                    return redirectToCover(req, res, deezerCover);
                 }
             } catch (error) {
                 logger.error(
@@ -412,9 +412,7 @@ export async function handleGetCoverArt(
                     }
                 }
 
-                return res.redirect(
-                    ownCoverPath(req.query, album.coverUrl),
-                );
+                return redirectToCover(req, res, album.coverUrl);
             }
 
             if (album.location === "FEDERATED") {
