@@ -68,6 +68,9 @@ mock.module("@/lib/api", {
         },
     },
 });
+mock.module("@/components/ui/SongRecommendationItem", {
+    namedExports: { SongRecommendationItem: () => null },
+});
 mock.module("@/components/player/TrackPreferenceButtons", {
     namedExports: { TrackPreferenceButtons: () => null },
 });

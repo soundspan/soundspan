@@ -102,6 +102,7 @@ jest.mock("../../utils/db", () => ({
         likedTrack: {
             findMany: jest.fn(),
         },
+        trackMapping: { findMany: jest.fn(async () => []) },
         dislikedEntity: {
             findMany: jest.fn(),
         },
@@ -432,7 +433,7 @@ describe("vibe search transport compatibility", () => {
         expect(errRes.body).toEqual({ error: "Failed to find similar tracks" });
     });
 
-    it("applies light thumbs weighting to vibe similar-track ordering", async () => {
+    it("leaves out disliked similar tracks and lifts liked ones", async () => {
         mockFindSimilarTracks.mockResolvedValueOnce([
             {
                 id: "track-disliked",
@@ -446,6 +447,17 @@ describe("vibe search transport compatibility", () => {
                 artistName: "Artist 1",
             },
             {
+                id: "track-neutral",
+                title: "Neutral",
+                distance: 0.19,
+                similarity: 0.855,
+                albumId: "a-3",
+                albumTitle: "Album 3",
+                albumCoverUrl: null,
+                artistId: "ar-3",
+                artistName: "Artist 3",
+            },
+            {
                 id: "track-liked",
                 title: "Liked",
                 distance: 0.2,
@@ -457,13 +469,13 @@ describe("vibe search transport compatibility", () => {
                 artistName: "Artist 2",
             },
         ]);
-        mockLikedTrackFindMany.mockResolvedValueOnce([
+        mockLikedTrackFindMany.mockResolvedValue([
             {
                 trackId: "track-liked",
                 likedAt: new Date("2026-02-19T12:00:00.000Z"),
             },
         ]);
-        mockDislikedEntityFindMany.mockResolvedValueOnce([
+        mockDislikedEntityFindMany.mockResolvedValue([
             {
                 entityId: "track-disliked",
                 dislikedAt: new Date("2026-02-19T12:00:00.000Z"),
@@ -479,17 +491,11 @@ describe("vibe search transport compatibility", () => {
         await similarHandler(req, res);
 
         expect(res.statusCode).toBe(200);
-        expect(res.body.tracks[0]).toEqual(
-            expect.objectContaining({
-                id: "track-liked",
-                similarity: expect.any(Number),
-            }),
-        );
-        expect(res.body.tracks[1]).toEqual(
-            expect.objectContaining({
-                id: "track-disliked",
-            }),
-        );
+        expect(res.body.tracks.map(({ id }: any) => id)).toEqual([
+            "track-liked",
+            "track-neutral",
+        ]);
+        expect(res.body.tracks[0].similarity).toBeGreaterThan(0.85);
     });
 
     it("handles vibe status route success and error branches", async () => {

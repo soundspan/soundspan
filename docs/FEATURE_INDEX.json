@@ -306,6 +306,7 @@
                 "backend_route": ["stationRuntime.test.ts"],
                 "backend_contract": [
                     "personalStationPostgres.integration.test.ts",
+                    "trackDislikesPostgres.integration.test.ts",
                     "personalStation.test.ts",
                     "recordingLinks.test.ts",
                     "stationCandidates.test.ts",

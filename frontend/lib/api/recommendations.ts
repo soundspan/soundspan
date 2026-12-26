@@ -192,12 +192,12 @@ export function WithRecommendations<TBase extends ApiClientConstructor>(
         }
 
         // Programmatic Mixes
-        async getMixes() {
-            return this.request<ApiData[]>("/mixes");
+        async getMixes(signal?: AbortSignal) {
+            return this.request<ApiData[]>("/mixes", { signal });
         }
 
-        async getMix(id: string) {
-            return this.request<ApiData>(`/mixes/${id}`);
+        async getMix(id: string, signal?: AbortSignal) {
+            return this.request<ApiData>(`/mixes/${id}`, { signal });
         }
 
         async refreshMixes() {

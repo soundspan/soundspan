@@ -1,1 +1,15 @@
-{ "exceptions": [], "generated": [] }
+{
+    "exceptions": [
+        {
+            "file": "backend/src/routes/library/radio.ts",
+            "name": "handleGetRadio",
+            "digest": "3a1e9c345a3192793950b47d5d43413d044823a0a4bff14154c8bae7cd0321c2",
+            "owner": "BonzTM",
+            "invariant": "One handler builds every radio type and leaves out the listener's disliked songs before it limits the queue.",
+            "risk": "The handler was already 239 statements. A split of all radio types does not belong in a change to dislikes, so this change adds no statement and moves one helper out.",
+            "proof": "backend/src/routes/__tests__/libraryBranchCoverage.test.ts, libraryRadioVibeReliabilityCompat.test.ts and libraryRuntime.radioErrors.test.ts",
+            "revisit": "Split the handler by radio type before the next change to its body."
+        }
+    ],
+    "generated": []
+}

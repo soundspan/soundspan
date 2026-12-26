@@ -17,6 +17,7 @@ export interface ProviderTrackRetentionInput {
     createdAt: Date;
     mappings: readonly ProviderTrackRetentionMapping[];
     hasLikedReference: boolean;
+    hasDislikedReference: boolean;
     hasPlaylistReference: boolean;
     latestPlayedAt: Date | null;
 }
@@ -40,7 +41,13 @@ export function classifyProviderTrackRetention(
     input: ProviderTrackRetentionInput,
     cutoff: Date,
 ): ProviderTrackRetentionState {
-    if (input.hasLikedReference || input.hasPlaylistReference) return "live";
+    if (
+        input.hasLikedReference ||
+        input.hasDislikedReference ||
+        input.hasPlaylistReference
+    ) {
+        return "live";
+    }
     if (
         input.latestPlayedAt !== null &&
         input.latestPlayedAt.getTime() >= cutoff.getTime()
@@ -86,6 +93,7 @@ export function providerTrackCollectableWhere(
             },
         },
         likedBy: { none: {} },
+        dislikedBy: { none: {} },
         playlistItems: { none: {} },
         plays: { none: { playedAt: { gte: cutoff } } },
     };

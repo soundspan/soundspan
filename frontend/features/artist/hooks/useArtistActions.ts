@@ -11,6 +11,7 @@ import { toAddToPlaylistRef } from "@/lib/trackRef";
 import { toast } from "sonner";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
+import { refreshAfterDislikeChange } from "@/lib/recommendationInvalidation";
 
 /**
  * Executes useArtistActions.
@@ -240,6 +241,9 @@ export function useArtistActions() {
                         });
                     }
                     throw error;
+                } finally {
+                    // Some songs can be saved even when a later one fails.
+                    void refreshAfterDislikeChange(queryClient);
                 }
             } catch (error) {
                 sharedFrontendLogger.error(

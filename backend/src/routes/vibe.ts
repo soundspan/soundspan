@@ -21,6 +21,7 @@ import {
     resolveTrackPreference,
     TRACK_DISLIKE_ENTITY_TYPE,
 } from "../services/trackPreference";
+import { findDislikedTrackIds } from "../services/trackDislikes";
 import { loadVocabulary } from "../services/vibeVocabulary";
 import {
     CALIBRATION_MIN_EMBEDDED_TRACKS,
@@ -873,7 +874,7 @@ function formatSimilarTrack(track: SimilarTrack) {
  * /api/vibe/similar/{trackId}:
  *   get:
  *     summary: Find similar tracks
- *     description: Returns tracks similar to the given track using hybrid similarity (CLAP embeddings + audio features). Results are weighted by user track preferences (likes/dislikes).
+ *     description: Returns tracks similar to the given track using hybrid similarity (CLAP embeddings + audio features). Songs that the listener dislikes are left out, and liked songs rank slightly higher.
  *     tags: [Vibe]
  *     security:
  *       - apiKeyAuth: []
@@ -952,7 +953,14 @@ router.get<{ trackId: string }>(
                 100,
             );
 
-            const tracks = await findSimilarTracks(trackId, limit);
+            const similar = await findSimilarTracks(trackId, limit);
+            const disliked = userId
+                ? await findDislikedTrackIds(
+                      userId,
+                      similar.map(({ id }) => id),
+                  )
+                : new Set<string>();
+            const tracks = similar.filter(({ id }) => !disliked.has(id));
             const weightedTracks = await applySimilarTrackPreferenceWeighting(
                 userId,
                 tracks,

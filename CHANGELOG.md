@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Don't recommend this song.** The menu of a song can keep it out of your station, radio, Match Vibe, mixes, Trending Now and the next Discover Weekly in recommendation mode. It also counts against the artist in your suggestions. It works for library, linked-server, TIDAL and YouTube Music songs. Select `Undo` in the message, or `Recommend this song again` in the menu, to take it back. See [the usage guide](docs/USAGE_GUIDE.md#songs-you-do-not-want-recommended).
 - **Trending Now plays the chart your way.** Explore shows up to 20 songs of the Deezer chart, or of the global Last.fm chart with a [Last.fm Pro key](docs/INTEGRATIONS.md#lastfm-data). Songs of artists you play, or of similar ones, come first in an order that changes every day. The others follow in chart order. Songs that the library or a linked server has play from there, and the rest play from TIDAL or YouTube Music in the order that the admin set. Songs and artists you dislike are left out. The row replaces Popular Artists on Explore. Popular Artists stays on Home. Pages read stored data only. Based on the idea and work of @SupremeMortal in #1013 (#989).
 - **New Releases For You and a Release Radar that works without Lidarr.** Explore lists albums, EPs and singles of the last 90 days by the artists you play, like or picked, minus what the library has. Each card has one button: `Download` for admins, `Request` for everyone else. `Show all`, or `Release Radar` in the menu, opens a page that lists all of them and the announced releases of the next 90 days. Lidarr stays optional and adds the calendar of its monitored artists. Dates come from MusicBrainz. The worker looks them up daily, so pages do not wait for it. Select `Not interested` to hide a release for good. Based on the idea and work of @SupremeMortal in #1013 (#989).
 - **Recommended For You finds artists outside your library.** Home and Explore suggest up to 20 artists that the library does not have and say why. Suggestions follow your plays and likes from every source, your dislikes, and your saved artists and genres. They change every day. Select `Not interested` to hide an artist for good. Pages read stored data only, so the section does not wait for Last.fm or picture services. Based on the idea and work of @SupremeMortal in #1013 (#989).
@@ -26,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Radio, Match Vibe, Made For You mixes and Discover Weekly in recommendation mode leave disliked songs out. Before, they could still play them. Dislikes made through the API or in old versions count too.
+- `POST /api/library/remote-tracks/{id}/preference` stores `thumbs_down` for TIDAL and YouTube Music songs. It used to remove the like only and answer `clear`. An invalid TIDAL id gets a 400 for every signal.
 - **Discovery and artist pages work without Last.fm.** Similar artists, Trending Now, Popular Artists and the best-known songs and albums come from Deezer, and genres from ListenBrainz or Deezer. Neither needs a key. Recommended For You, Discover Weekly, artist pages, artist mixes and song recommendations use them. An API key whose owner has Last.fm Pro still puts Last.fm first. Artists without similar artists or genres are looked up again after the upgrade. See [Music data sources](docs/INTEGRATIONS.md#music-data-sources).
 - Release Radar has the same compact header as the other pages, and its title is `Release Radar`. A tall empty banner stood above the old title, `New & Upcoming`.
 - Search shows Soulseek files in their own section below the songs. They took the place of library songs on the `All` tab.
@@ -327,7 +330,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Search now shows one Songs section: songs you own and songs you don't sit together (external matches carry provider badges and skip anything already in your library) instead of being split across distant "Songs in Your Library" and "Songs to Discover" sections (#756).
 
 - Songs now have shareable links: "Copy link to song" in a track's menu copies a link that opens the album with that song highlighted and starts playing it (browsers may require a tap first on brand-new devices) (#756).
-- Songs in search results now have the full row menu and like/dislike buttons, and external "Songs to Discover" play right from the results when a streaming provider match exists (with TIDAL/YouTube badges) instead of only linking to the artist page (#756).
+- Songs in search results now have the full row menu and like button, and external "Songs to Discover" play right from the results when a streaming provider match exists (with TIDAL/YouTube badges) instead of only linking to the artist page (#756).
 
 - Popular tracks on the artist page now show the album name as a clickable link, including for tracks that are not in your library (#757).
 - Search API supports offset pagination for type-scoped searches.

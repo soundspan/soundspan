@@ -2,7 +2,7 @@
 
 Entity relationships, classification, and resolution chains for soundspan's Prisma schema.
 
-Schema source: `backend/prisma/schema.prisma` (73 models, 1653 lines)
+Schema source: `backend/prisma/schema.prisma` (79 models, 1781 lines)
 
 ## Entity Relationship Overview
 
@@ -13,6 +13,7 @@ erDiagram
     User ||--o{ Playlist : owns
     User ||--o{ LikedTrack : likes
     User ||--o{ LikedRemoteTrack : likes
+    User ||--o{ DislikedRemoteTrack : dislikes
     User ||--o{ PlaybackState : has
     User ||--o{ SyncGroup : hosts
     User ||--o{ SyncGroupMember : joins
@@ -61,11 +62,13 @@ erDiagram
     TrackTidal ||--o{ Play : "played in"
     TrackTidal ||--o{ PlaylistItem : "appears in"
     TrackTidal ||--o{ LikedRemoteTrack : "liked by"
+    TrackTidal ||--o{ DislikedRemoteTrack : "disliked by"
 
     TrackYtMusic ||--o{ TrackMapping : "mapped by"
     TrackYtMusic ||--o{ Play : "played in"
     TrackYtMusic ||--o{ PlaylistItem : "appears in"
     TrackYtMusic ||--o{ LikedRemoteTrack : "liked by"
+    TrackYtMusic ||--o{ DislikedRemoteTrack : "disliked by"
 
     Playlist ||--o{ PlaylistItem : contains
 
@@ -265,7 +268,8 @@ password and no other linked identity.
 | `LikedTrack`                    | Local track likes                                                                                 |
 | `TrackRating`                   | Per-user 1–5 star ratings keyed `(userId, trackId)`; served through the OpenSubsonic surfaces      |
 | `LikedRemoteTrack`              | Remote track likes (Tidal/YT Music)                                                               |
-| `DislikedEntity`                | Generic dislike tracking                                                                          |
+| `DislikedRemoteTrack`           | TIDAL or YouTube Music song that a listener does not want recommended. A check constraint requires exactly one of `trackTidalId` and `trackYtMusicId`. Unique by user and song. Setting a like removes the row |
+| `DislikedEntity`                | Library or peer song that a listener does not want recommended. `entityType` is `track` and `entityId` the `Track` id. It has no foreign key, so a dislike outlives a removed track |
 | `Bookmark`                      | Per-user track bookmark with resume position and optional comment                                 |
 | `CachedTrack`                   | Files that API clients report as kept, keyed by user, track, and quality. It names no device, and the web app does not use it |
 | `ShareLink`                     | Revocable public share token for a playlist, album, or track, with optional expiry and play limit |
