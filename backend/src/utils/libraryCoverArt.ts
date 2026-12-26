@@ -28,6 +28,8 @@ export const COVER_ART_IMAGE_CACHE_TTL_SECONDS = 90 * 24 * 60 * 60; // 90 days
 export const COVER_ART_NOT_FOUND_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 /** Browser cache policy for immutable cover-art responses. */
 export const COVER_ART_IMAGE_CACHE_CONTROL = `public, max-age=${COVER_ART_IMAGE_CACHE_TTL_SECONDS}, immutable`;
+/** Browser cache policy for an album id, whose cover can change. */
+export const ALBUM_COVER_CACHE_CONTROL = "public, max-age=3600";
 
 /**
  * Builds cover-art CORS headers from the same origin allowlist enforced by the
@@ -131,15 +133,15 @@ export const sendAudiobookCover = async (
 const sendResizedNativeCoverResponse = (
     req: ExpressRequest,
     res: ExpressResponse,
-    etag: string,
-    contentType: string | null,
-    buffer: Buffer,
+    cacheControl: string,
+    image: { etag: string; contentType: string | null; buffer: Buffer },
 ): void => {
+    const { etag, contentType, buffer } = image;
     if (contentType) {
         res.setHeader("Content-Type", contentType);
     }
     applyCoverArtCorsHeaders(res, req.headers.origin as string | undefined);
-    res.setHeader("Cache-Control", COVER_ART_IMAGE_CACHE_CONTROL);
+    res.setHeader("Cache-Control", cacheControl);
     res.setHeader("Vary", "Accept");
     res.setHeader("ETag", etag);
     res.send(buffer);
@@ -158,6 +160,7 @@ export const trySendResizedNativeCover = async (
     req: ExpressRequest,
     res: ExpressResponse,
     cachePath: string,
+    cacheControl = COVER_ART_IMAGE_CACHE_CONTROL,
 ): Promise<boolean> => {
     const requestedSize = snapCoverArtSize(req.query.size);
     if (!requestedSize) {
@@ -182,13 +185,11 @@ export const trySendResizedNativeCover = async (
                     res.status(304).end();
                     return true;
                 }
-                sendResizedNativeCoverResponse(
-                    req,
-                    res,
-                    cachedData.etag,
-                    cachedData.contentType ?? null,
-                    Buffer.from(cachedData.data, "base64"),
-                );
+                sendResizedNativeCoverResponse(req, res, cacheControl, {
+                    etag: cachedData.etag,
+                    contentType: cachedData.contentType ?? null,
+                    buffer: Buffer.from(cachedData.data, "base64"),
+                });
                 return true;
             }
         } catch (cacheError) {
@@ -230,13 +231,11 @@ export const trySendResizedNativeCover = async (
             return true;
         }
 
-        sendResizedNativeCoverResponse(
-            req,
-            res,
+        sendResizedNativeCoverResponse(req, res, cacheControl, {
             etag,
-            resizeResult.contentType,
-            resizeResult.buffer,
-        );
+            contentType: resizeResult.contentType,
+            buffer: resizeResult.buffer,
+        });
         return true;
     } catch (error) {
         logger.warn(

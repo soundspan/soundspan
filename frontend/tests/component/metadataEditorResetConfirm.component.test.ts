@@ -22,6 +22,8 @@ mock.module("@/lib/api", {
             updateArtistMetadata: async () => ({}),
             updateAlbumMetadata: async () => ({}),
             updateTrackMetadata: async () => ({}),
+            getCoverArtUrl: (url: string) =>
+                `/api/library/cover-art?url=${encodeURIComponent(url)}`,
         },
     },
 });
@@ -36,7 +38,10 @@ mock.module("sonner", { namedExports: { toast } });
 mock.module("@/components/ui/MusicBrainzLookup", {
     namedExports: { MusicBrainzLookup: () => null },
 });
-mock.module("next/image", { defaultExport: () => null });
+mock.module("next/image", {
+    defaultExport: ({ src, alt }: { src: string; alt: string }) =>
+        React.createElement("img", { src, alt }),
+});
 mock.module("@/lib/logger", {
     namedExports: {
         frontendLogger: {
@@ -84,7 +89,7 @@ function findLastExactButton(text: string): HTMLButtonElement {
     return button;
 }
 
-async function mountEditor() {
+async function mountEditor(heroUrl?: string) {
     const { MetadataEditor } = await import("../../components/MetadataEditor");
     const { createRoot } = await import("react-dom/client");
     const onSave = mock.fn();
@@ -99,6 +104,7 @@ async function mountEditor() {
                 id: "artist-1",
                 currentData: {
                     name: "Name",
+                    heroUrl,
                     _hasUserOverrides: true,
                 },
                 onSave,
@@ -154,4 +160,16 @@ test("cancelling reset confirmation does not reset artist metadata", async (t) =
     await click(findLastExactButton("Cancel"));
 
     assert.equal(resetArtistMetadata.mock.callCount(), 0);
+});
+
+test("previews an external picture through the server", async (t) => {
+    const harness = await mountEditor("https://pictures.example/artist.jpg");
+    t.after(harness.unmount);
+
+    await click(document.querySelectorAll("button")[0]);
+
+    assert.equal(
+        document.querySelector('img[alt="Preview"]')?.getAttribute("src"),
+        "/api/library/cover-art?url=https%3A%2F%2Fpictures.example%2Fartist.jpg",
+    );
 });

@@ -75,16 +75,22 @@ The frontend sends a nonce-based Content Security Policy on every Next-served do
 The production policy is:
 
 ```text
-default-src 'self'; script-src 'self' 'nonce-{PER_REQUEST_NONCE}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+default-src 'self'; script-src 'self' 'nonce-{PER_REQUEST_NONCE}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: https://*.dzcdn.net; connect-src 'self' ws: wss:; worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ```
 
 The frontend generates a new unpredictable nonce for each request. Next applies it to framework, page, and inline runtime scripts. This avoids `script-src 'unsafe-inline'`. Development mode adds `script-src 'unsafe-eval'` because the Next development runtime requires it. `style-src 'unsafe-inline'` remains necessary for framework and application inline styles.
 
 Nonce propagation requires dynamic rendering, so Next static optimization, ISR, and default CDN document caching are disabled. Static assets remain cacheable. The policy contains no deployment hostname. Browser API, cover-art, provider-thumbnail, playback, and Listen Together requests use same-origin frontend proxy paths by default. Enforcing CSP does not support a separately originated `NEXT_PUBLIC_API_URL`; use `NEXT_PUBLIC_API_PATH_MODE=proxy` or the default unset configuration before enforcement.
 
-Music saved in the browser plays from `blob:` URLs. `media-src` and `img-src` allow them, and `connect-src` does not. The player therefore never requests a saved file with fetch. The service worker stores the offline page together with its policy header, so the policy also applies without a connection.
+Music saved in the browser plays from `blob:` URLs. `media-src` and `img-src` allow them, and `connect-src` does not. The player therefore never requests a saved file with fetch. `media-src` also allows `https://*.dzcdn.net`, because the browser plays the 30-second Deezer previews of missing playlist songs directly from Deezer. The service worker stores the offline page together with its policy header, so the policy also applies without a connection.
 
-The policy defaults to `Content-Security-Policy-Report-Only`. Use this rollout sequence:
+The policy defaults to `Content-Security-Policy-Report-Only`, so the browser logs violations and blocks nothing. Enforcement is optional. It stops scripts that soundspan did not send, which matters most when people can reach soundspan from the internet. Keep the default if one of these applies, because enforcement breaks it:
+
+- The browser calls the API on another origin (`NEXT_PUBLIC_API_URL`).
+- Another site shows soundspan in a frame, such as a dashboard.
+- A proxy or CDN adds its own scripts to pages, such as analytics.
+
+To enforce the policy, use this rollout sequence:
 
 1. Leave `CSP_ENFORCE` unset or set it to `false`.
 2. Review browser console violations during normal playback, Listen Together, offline/PWA use, unauthenticated share pages, and administrator workflows.

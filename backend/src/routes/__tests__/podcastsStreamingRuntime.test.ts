@@ -2064,8 +2064,13 @@ describe("podcast progress and artwork", () => {
         });
 
         const redirectRes = createRes();
-        await coverHandler(req, redirectRes);
-        expect(redirectRes.redirectedTo).toBe("https://img/remote-pod.jpg");
+        await coverHandler(
+            { ...req, query: { token: "listener" } },
+            redirectRes,
+        );
+        expect(redirectRes.redirectedTo).toBe(
+            "/api/library/cover-art?url=https%3A%2F%2Fimg%2Fremote-pod.jpg&token=listener",
+        );
 
         const missingRes = createRes();
         await coverHandler(req, missingRes);
@@ -2089,7 +2094,7 @@ describe("podcast progress and artwork", () => {
         expect(epMissingRes.body).toEqual({ error: "Episode not found" });
     });
 
-    it("redirects episode cover lookups to remote images when no local cache exists", async () => {
+    it("redirects episode cover lookups to the cover-art proxy when no local cache exists", async () => {
         prisma.podcastEpisode.findUnique.mockResolvedValueOnce({
             localCoverPath: null,
             imageUrl: "https://img/remote-episode-cover.jpg",
@@ -2097,6 +2102,7 @@ describe("podcast progress and artwork", () => {
 
         const req = {
             params: { episodeId: "ep-redirect" },
+            query: { size: "300", token: "listener" },
             headers: {},
         } as any;
         const res = createRes();
@@ -2104,7 +2110,9 @@ describe("podcast progress and artwork", () => {
         await episodeCoverHandler(req, res);
 
         expect(res.statusCode).toBe(200);
-        expect(res.redirectedTo).toBe("https://img/remote-episode-cover.jpg");
+        expect(res.redirectedTo).toBe(
+            "/api/library/cover-art?url=https%3A%2F%2Fimg%2Fremote-episode-cover.jpg&size=300&token=listener",
+        );
     });
 
     it("returns cover-not-found when an episode has no local or remote cover image", async () => {

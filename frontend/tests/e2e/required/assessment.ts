@@ -78,6 +78,14 @@ export const requiredJourneys = [
         ],
     ],
     [
+        "required/contentPolicy.journey.ts",
+        "Content policy",
+        [
+            "external artwork loads through the server under the enforced policy",
+            "a missing playlist song plays its Deezer preview under the enforced policy",
+        ],
+    ],
+    [
         "playerLayout.spec.ts",
         "Player layout",
         [

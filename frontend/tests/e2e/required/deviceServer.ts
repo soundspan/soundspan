@@ -135,7 +135,6 @@ export class DeviceServer {
         response.end(bytes ?? JSON.stringify(json ?? null));
     }
 
-    /** Enforces the content policy that Next only reports by default. */
     private proxy(request: IncomingMessage, response: ServerResponse): void {
         const upstream = forward(
             {
@@ -146,11 +145,7 @@ export class DeviceServer {
                 headers: request.headers,
             },
             (answer) => {
-                const headers = { ...answer.headers };
-                const policy = headers["content-security-policy-report-only"];
-                delete headers["content-security-policy-report-only"];
-                if (policy) headers["content-security-policy"] = policy;
-                response.writeHead(answer.statusCode ?? 502, headers);
+                response.writeHead(answer.statusCode ?? 502, answer.headers);
                 answer.pipe(response);
             },
         );
