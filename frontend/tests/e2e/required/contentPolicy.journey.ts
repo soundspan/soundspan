@@ -134,7 +134,8 @@ test("external artwork loads through the server under the enforced policy", asyn
     await page.getByRole("button", { name: "Open overlay player" }).click();
     await page.getByRole("button", { name: "Related", exact: true }).click();
     await expectPicture(page, "Related artist");
-    await page.goto(
+    await openEnforced(
+        page,
         "/search?q=" +
             encodeURIComponent("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
     );

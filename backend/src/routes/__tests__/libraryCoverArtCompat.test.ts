@@ -1585,7 +1585,11 @@ describe("library cover-art proxy compatibility", () => {
         expect(res.redirect).not.toHaveBeenCalled();
         expect(res.sendFile).toHaveBeenCalledWith(
             "albums/album-native.jpg",
-            expect.anything(),
+            expect.objectContaining({
+                headers: expect.objectContaining({
+                    "Cache-Control": "public, max-age=3600",
+                }),
+            }),
         );
         existsSpy.mockRestore();
         expect(mockCoverArtClearNotFoundCache).not.toHaveBeenCalled();
@@ -1625,8 +1629,57 @@ describe("library cover-art proxy compatibility", () => {
             }),
         );
         expect(res.body).toEqual(Buffer.from("remote-cover"));
+        expect(res.headers["Cache-Control"]).toBe("public, max-age=3600");
         expect(mockCoverArtClearNotFoundCache).not.toHaveBeenCalled();
         expect(mockResolveAlbumCover).not.toHaveBeenCalled();
+    });
+
+    it("restores the missing native file of an album id and serves it without a redirect", async () => {
+        const album = {
+            id: "album-restored",
+            location: "LIBRARY",
+            title: "Restored Album",
+            coverUrl: "native:albums/album-restored.jpg",
+            artist: { name: "Restored Artist" },
+        };
+        let isStored = false;
+        const existsSpy = jest
+            .spyOn(fs, "existsSync")
+            .mockImplementation(() => isStored);
+        mockAlbumFindUnique.mockReset();
+        mockAlbumUpdate.mockReset();
+        mockAlbumFindUnique.mockResolvedValue(album);
+        mockResolveAlbumCover.mockResolvedValue({
+            url: "https://images.example/restored.jpg",
+            source: "deezer",
+        });
+        mockDownloadAndStoreImage.mockImplementationOnce(async () => {
+            isStored = true;
+            return album.coverUrl;
+        });
+        const res = createRes();
+
+        await coverArtHandler(
+            { query: {}, params: { id: album.id }, headers: {} } as any,
+            res,
+        );
+
+        expect(res.redirect).not.toHaveBeenCalled();
+        expect(res.sendFile).toHaveBeenCalledWith(
+            "albums/album-restored.jpg",
+            expect.anything(),
+        );
+
+        isStored = false;
+        mockDownloadAndStoreImage.mockResolvedValue(null);
+        mockResolveAlbumCover.mockResolvedValue(null);
+        const missing = createRes();
+        await coverArtHandler(
+            { query: {}, params: { id: album.id }, headers: {} } as any,
+            missing,
+        );
+        expect(missing.statusCode).toBe(404);
+        existsSpy.mockRestore();
     });
 
     it("serves the remote cover of a missing native file through this server", async () => {
