@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Discovery works without Last.fm.** Similar artists, Trending Now and Popular Artists come from Deezer, which needs no key. Recommended For You, artist pages, Discover Weekly and artist mixes use those similar artists. An API key whose owner has Last.fm Pro still puts Last.fm first. See [Music data sources](docs/INTEGRATIONS.md#music-data-sources).
+- **Discovery works without Last.fm.** Similar artists, Trending Now and Popular Artists come from Deezer, which needs no key. Recommended For You, artist pages and artist mixes use those similar artists. An API key whose owner has Last.fm Pro still puts Last.fm first. See [Music data sources](docs/INTEGRATIONS.md#music-data-sources).
 - Search shows Soulseek files in their own section below the songs. They took the place of library songs on the `All` tab.
 - `GET /api/recommendations/for-you` returns suggestions instead of library artist rows: `id` is a suggestion id, `reason` and `reasonArtist` explain the pick, and `coverPending` marks a picture that nobody has looked up yet. `heroUrl` and `albumCount` are gone. The largest `limit` is 20.
 - `Add song to library` for TIDAL songs uses a durable queue. Waiting songs survive a restart, there is no limit of 25 waiting songs, and only the new file is scanned.

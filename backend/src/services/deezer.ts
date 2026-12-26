@@ -15,6 +15,8 @@ import { rateLimiter } from "./rateLimiter";
  */
 
 const DEEZER_API = "https://api.deezer.com";
+/** Deezer reports a used-up quota with this code in a normal reply. */
+const QUOTA_ERROR_CODE = 4;
 
 export interface DeezerTrack {
     deezerId: string;
@@ -47,7 +49,13 @@ class DeezerService {
         url: string,
         config?: AxiosRequestConfig,
     ): Promise<AxiosResponse> {
-        return rateLimiter.execute("deezer", () => axios.get(url, config));
+        return rateLimiter.execute("deezer", async () => {
+            const response = await axios.get(url, config);
+            // The limiter backs off when it reads "rate limit".
+            if (response?.data?.error?.code === QUOTA_ERROR_CODE)
+                throw new Error("Deezer rate limit reached");
+            return response;
+        });
     }
 
     private buildAlbumTitleVariants(albumName: string): string[] {
@@ -522,8 +530,8 @@ class DeezerService {
     }
 
     /**
-     * Read one list of the catalog. Deezer reports a used-up quota as a normal
-     * reply without rows, so a reply without rows is a failure.
+     * Read one list of the catalog. A reply without rows is a failure, because
+     * an empty result still names an empty list.
      */
     async readList(
         path: string,

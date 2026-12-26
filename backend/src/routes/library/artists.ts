@@ -6,6 +6,7 @@ import {
 } from "../../middleware/auth";
 import { asyncHandler } from "../../middleware/asyncHandler";
 import { lastFmService } from "../../services/lastfm";
+import { buildSimilarArtistCards } from "../../services/similarArtistCards";
 import { getSimilarArtists } from "../../services/musicData/similarArtists";
 import { prisma, Prisma } from "../../utils/db";
 import { redisClient } from "../../utils/redis";
@@ -982,92 +983,9 @@ export async function handleGetArtist(
                 `[Artist] Using ${enrichedSimilar.length} similar artists from enriched JSON`,
             );
 
-            // First, batch lookup which similar artists exist in our library
-            const similarNames = enrichedSimilar
-                .slice(0, 10)
-                .map((s) => s.name.toLowerCase());
-            const similarMbids = enrichedSimilar
-                .slice(0, 10)
-                .map((s) => s.mbid)
-                .filter(Boolean) as string[];
-
-            // Find library artists matching by name or mbid
-            const libraryMatches = await prisma.artist.findMany({
-                where: {
-                    OR: [
-                        { normalizedName: { in: similarNames } },
-                        ...(similarMbids.length > 0
-                            ? [{ mbid: { in: similarMbids } }]
-                            : []),
-                    ],
-                },
-                select: {
-                    id: true,
-                    name: true,
-                    normalizedName: true,
-                    mbid: true,
-                    heroUrl: true,
-                    _count: {
-                        select: {
-                            albums: {
-                                where: {
-                                    location: "LIBRARY",
-                                    tracks: { some: TRACK_VISIBLE_WHERE },
-                                },
-                            },
-                        },
-                    },
-                },
-            });
-
-            // Create lookup maps for quick matching
-            const libraryByName = new Map(
-                libraryMatches.map((a) => [
-                    a.normalizedName?.toLowerCase() || a.name.toLowerCase(),
-                    a,
-                ]),
+            similarArtists = await buildSimilarArtistCards(
+                enrichedSimilar.slice(0, 10),
             );
-            const libraryByMbid = new Map(
-                libraryMatches.filter((a) => a.mbid).map((a) => [a.mbid!, a]),
-            );
-
-            // Fetch missing images in parallel through the canonical facade.
-            const similarWithImages = await Promise.all(
-                enrichedSimilar.slice(0, 10).map(async (s) => {
-                    // Check if this artist is in our library
-                    const libraryArtist =
-                        (s.mbid && libraryByMbid.get(s.mbid)) ||
-                        libraryByName.get(s.name.toLowerCase());
-
-                    let image = libraryArtist?.heroUrl || null;
-
-                    // Persisted library images remain the first choice.
-                    if (!image) {
-                        try {
-                            const resolved = await resolveArtistImage({
-                                artistName: s.name,
-                                mbid: s.mbid,
-                            });
-                            image = resolved?.url ?? null;
-                        } catch (err) {
-                            // Image resolution failed, leave null.
-                        }
-                    }
-
-                    return {
-                        id: libraryArtist?.id || s.name,
-                        name: s.name,
-                        mbid: s.mbid || null,
-                        coverArt: image,
-                        albumCount: 0, // Would require MusicBrainz lookup - skip for performance
-                        ownedAlbumCount: libraryArtist?._count?.albums || 0,
-                        weight: s.match,
-                        inLibrary: !!libraryArtist,
-                    };
-                }),
-            );
-
-            similarArtists = similarWithImages;
         } else if (hasCachedRows(cachedSimilar)) {
             similarArtists = JSON.parse(cachedSimilar);
             logger.debug(
@@ -1081,95 +999,9 @@ export async function handleGetArtist(
                 const validMbid = isRealArtistMbid(effectiveMbid)
                     ? effectiveMbid
                     : "";
-                const lastfmSimilar = await getSimilarArtists(
-                    validMbid,
-                    artist.name,
-                    10,
+                similarArtists = await buildSimilarArtistCards(
+                    await getSimilarArtists(validMbid, artist.name, 10),
                 );
-
-                // Batch lookup which similar artists exist in our library
-                const similarNames = lastfmSimilar.map((s: any) =>
-                    s.name.toLowerCase(),
-                );
-                const similarMbids = lastfmSimilar
-                    .map((s: any) => s.mbid)
-                    .filter(Boolean) as string[];
-
-                const libraryMatches = await prisma.artist.findMany({
-                    where: {
-                        OR: [
-                            { normalizedName: { in: similarNames } },
-                            ...(similarMbids.length > 0
-                                ? [{ mbid: { in: similarMbids } }]
-                                : []),
-                        ],
-                    },
-                    select: {
-                        id: true,
-                        name: true,
-                        normalizedName: true,
-                        mbid: true,
-                        heroUrl: true,
-                        _count: {
-                            select: {
-                                albums: {
-                                    where: {
-                                        location: "LIBRARY",
-                                        tracks: { some: TRACK_VISIBLE_WHERE },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                });
-
-                const libraryByName = new Map(
-                    libraryMatches.map((a) => [
-                        a.normalizedName?.toLowerCase() || a.name.toLowerCase(),
-                        a,
-                    ]),
-                );
-                const libraryByMbid = new Map(
-                    libraryMatches
-                        .filter((a) => a.mbid)
-                        .map((a) => [a.mbid!, a]),
-                );
-
-                // Fetch missing images in parallel through the canonical facade.
-                const similarWithImages = await Promise.all(
-                    lastfmSimilar.map(async (s: any) => {
-                        const libraryArtist =
-                            (s.mbid && libraryByMbid.get(s.mbid)) ||
-                            libraryByName.get(s.name.toLowerCase());
-
-                        let image = libraryArtist?.heroUrl || null;
-
-                        if (!image) {
-                            try {
-                                const resolved = await resolveArtistImage({
-                                    artistName: s.name,
-                                    mbid: s.mbid || null,
-                                });
-                                image = resolved?.url ?? null;
-                            } catch (err) {
-                                // Image resolution failed, leave null.
-                            }
-                        }
-
-                        return {
-                            id: libraryArtist?.id || s.name,
-                            name: s.name,
-                            mbid: s.mbid || null,
-                            coverArt: image,
-                            albumCount: 0,
-                            ownedAlbumCount: libraryArtist?._count?.albums || 0,
-                            weight: s.match,
-                            inLibrary: !!libraryArtist,
-                        };
-                    }),
-                );
-
-                similarArtists = similarWithImages;
 
                 // Cache for 24 hours. An empty list can stem from an outage.
                 if (similarArtists.length > 0)

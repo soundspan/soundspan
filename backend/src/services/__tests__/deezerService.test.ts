@@ -1001,6 +1001,17 @@ describe("deezerService", () => {
                 limit: 50,
                 index: 0,
             }),
+        ).rejects.toThrow("Deezer rate limit reached");
+        // The limiter has to see the failure to slow down.
+        await expect(
+            (rateLimiter.execute as jest.Mock).mock.results[0].value,
+        ).rejects.toThrow("rate limit");
+    });
+
+    it("treats a catalog reply without a list as a failure", async () => {
+        mockAxiosGet.mockResolvedValueOnce({ data: {} });
+        await expect(
+            deezerService.readList("/chart/0/tracks", { limit: 5 }),
         ).rejects.toThrow("Deezer returned no result list");
     });
 });
