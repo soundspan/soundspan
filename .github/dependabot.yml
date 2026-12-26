@@ -129,6 +129,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # The All-in-One image shares the analyzer's Python 3.14 and its Essentia
+    # wheel. Move both interpreters together, with new locks.
+    ignore:
+      - dependency-name: python
     groups:
       minor-and-patch:
         update-types:

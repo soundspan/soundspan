@@ -159,15 +159,19 @@ vibe data stay as they are.
 Redis 8 rewrites its data in a format that Redis 7 cannot read. An earlier AIO
 version then logs `exited: redis` and does not become healthy.
 
-WARNING: This procedure deletes the Redis data. Queued background jobs and cached
-data are lost. Your database and music files are not in this folder.
+WARNING: This procedure deletes the Redis data. You lose queued background jobs,
+scrobbles that were not sent yet, live Listen Together sessions, unfinished
+sign-ins and cached data. Your database and music files are not in this folder.
 
-1. Read the upgrade notes of the newer version for database changes. Restore a
-   backup if they ask for it.
-2. Stop the container with `docker compose -f docker-compose.aio.yml down`.
-3. Delete the folder `redis` in the data volume:
+This procedure does not undo database changes. If the newer version changed the
+database, you need a backup from before the upgrade and a fresh installation of the
+earlier version. Follow the [restore guide](BACKUP_AND_RESTORE.md#before-you-start)
+instead.
+
+1. Stop the container with `docker compose -f docker-compose.aio.yml down`.
+2. Delete the folder `redis` in the data volume:
    `docker compose -f docker-compose.aio.yml run --rm --entrypoint rm soundspan -rf /data/redis`
-4. Set the earlier version and start the container.
+3. Set the earlier version and start the container.
 
 ## 2.10.0: your music files, and discovery without Last.fm Pro
 
