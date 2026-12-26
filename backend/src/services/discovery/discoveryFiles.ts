@@ -5,12 +5,17 @@
  */
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
+import { asPlainObject } from "../../utils/plainObject";
 import {
     LidarrHttpError,
     type LidarrHttpClient,
 } from "../lidarr/lidarrHttpClient";
 
 const log = logger.child("DiscoveryFiles");
+
+function isNotFound(error: unknown): boolean {
+    return error instanceof LidarrHttpError && error.status === 404;
+}
 
 interface TrackFile {
     id: number;
@@ -59,22 +64,45 @@ async function findDownloadStart({
     return job?.createdAt ?? null;
 }
 
-/** Whether somebody liked the album or requested it for the library. */
-async function isWanted({
+/**
+ * Release group ids of the album. The scanner invents one for files without a
+ * tag, but requests use the id that the download job had.
+ */
+async function findReleaseGroups({
     rgMbid,
     lidarrAlbumId,
-}: DiscoveryAlbumFilesQuery): Promise<boolean> {
+}: DiscoveryAlbumFilesQuery): Promise<string[]> {
+    const jobs = await prisma.downloadJob.findMany({
+        where: { lidarrAlbumId, discoveryBatchId: { not: null } },
+        select: { targetMbid: true, metadata: true },
+    });
+    const known = jobs.flatMap(({ targetMbid, metadata }) => {
+        const { lidarrMbid } = asPlainObject(metadata);
+        return typeof lidarrMbid === "string"
+            ? [targetMbid, lidarrMbid]
+            : [targetMbid];
+    });
+    return [...new Set([rgMbid, ...known])];
+}
+
+/** Whether somebody liked the album or requested it for the library. */
+async function isWanted(album: DiscoveryAlbumFilesQuery): Promise<boolean> {
+    const { lidarrAlbumId } = album;
+    const releaseGroups = await findReleaseGroups(album);
     const claims = await Promise.all([
         prisma.downloadJob.findFirst({
             where: {
                 discoveryBatchId: null,
                 // A new request has no Lidarr album yet.
-                OR: [{ lidarrAlbumId }, { targetMbid: rgMbid }],
+                OR: [{ lidarrAlbumId }, { targetMbid: { in: releaseGroups } }],
             },
             select: { id: true },
         }),
         prisma.musicRequest.findFirst({
-            where: { rgMbid, status: { notIn: ["denied", "cancelled"] } },
+            where: {
+                rgMbid: { in: releaseGroups },
+                status: { notIn: ["denied", "cancelled"] },
+            },
             select: { id: true },
         }),
         prisma.discoveryAlbum.findFirst({
@@ -83,6 +111,22 @@ async function isWanted({
         }),
     ]);
     return claims.some((claim) => claim !== null);
+}
+
+/** Files of an album in Lidarr. An album that is gone has none. */
+async function listTrackFiles(
+    client: LidarrHttpClient,
+    albumId: number,
+): Promise<TrackFile[]> {
+    try {
+        const { data } = await client.get<TrackFile[]>("/api/v1/trackFile", {
+            params: { albumId },
+        });
+        return data;
+    } catch (error) {
+        if (isNotFound(error)) return [];
+        throw error;
+    }
 }
 
 /**
@@ -94,9 +138,7 @@ export async function findDiscoveryFiles(
     album: DiscoveryAlbumFilesQuery,
 ): Promise<number[] | null> {
     if (await isWanted(album)) return null;
-    const { data: files } = await client.get<TrackFile[]>("/api/v1/trackFile", {
-        params: { albumId: album.lidarrAlbumId },
-    });
+    const files = await listTrackFiles(client, album.lidarrAlbumId);
     if (files.length === 0) return [];
     const start = await findDownloadStart(album);
     if (!start) return null;
@@ -105,6 +147,16 @@ export async function findDiscoveryFiles(
             dateAdded !== undefined && Date.parse(dateAdded) > start.getTime(),
     );
     return allDownloaded ? files.map((file) => file.id) : null;
+}
+
+async function hasAlbum(client: LidarrHttpClient, id: number) {
+    try {
+        await client.get(`/api/v1/album/${id}`);
+        return true;
+    } catch (error) {
+        if (isNotFound(error)) return false;
+        throw error;
+    }
 }
 
 /** Run a Lidarr delete that may find its target already gone. */
@@ -116,7 +168,7 @@ async function deleteIfPresent(
     try {
         await client.delete(path, { params });
     } catch (error) {
-        if (error instanceof LidarrHttpError && error.status === 404) return;
+        if (isNotFound(error)) return;
         throw error;
     }
 }
@@ -132,6 +184,8 @@ export async function removeDiscoveryFiles(
     fileIds: readonly number[],
 ): Promise<boolean> {
     try {
+        // An interrupted cleanup can have removed the album already.
+        if (!(await hasAlbum(client, lidarrAlbumId))) return true;
         // A monitored album without files would be downloaded again.
         await client.put("/api/v1/album/monitor", {
             albumIds: [lidarrAlbumId],

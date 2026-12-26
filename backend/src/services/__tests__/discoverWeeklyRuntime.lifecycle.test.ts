@@ -453,9 +453,13 @@ describe("discover weekly runtime behavior", () => {
         (prisma.discoveryBatch.findUnique as jest.Mock).mockResolvedValueOnce({
             id: "batch-clean",
             jobs: [
-                { id: "job-1", metadata: { downloadId: "dl-1" } },
-                // Matched later by title, so it can belong to somebody else.
-                { id: "job-2", lidarrRef: "dl-2" },
+                {
+                    id: "job-1",
+                    status: "failed",
+                    metadata: { ownDownloadId: "dl-1" },
+                },
+                // Matched by title, so it can belong to somebody else.
+                { id: "job-2", status: "failed", lidarrRef: "dl-2" },
             ],
         });
         const settingsModule = require("../../utils/systemSettings");

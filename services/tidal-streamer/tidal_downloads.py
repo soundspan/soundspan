@@ -276,7 +276,8 @@ def _download_track_sync(
     if filed.existing_file is not None:
         log.info("Keeping the library file for track_id=%s", track_id)
     relative_file = filed.path.relative_to(destination_root)
-    return _build_download_result(track, album, stream, track_id, filed.path, relative_file)
+    result = _build_download_result(track, album, stream, track_id, filed.path, relative_file)
+    return {**result, "existing_file": filed.existing_file}
 
 
 # Maximum decoded manifest size we're willing to parse (1 MiB).

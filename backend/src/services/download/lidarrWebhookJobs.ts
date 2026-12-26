@@ -25,8 +25,6 @@ const candidateFields = {
     discoveryBatchId: true,
 } as const satisfies Prisma.DownloadJobSelect;
 type Candidate = Pick<DownloadJob, keyof typeof candidateFields>;
-/** Marks a job for a transfer that Lidarr started without a request. */
-const AUTO_GRAB_SOURCE = "lidarr-auto-grab";
 const DUPLICATE_STATUSES = [...ACTIVE_DOWNLOAD_JOB_STATUSES, "completed"];
 
 function matchNames(jobs: Candidate[], input: AlbumFields) {
@@ -48,9 +46,12 @@ function matchMbid(jobs: Candidate[], albumMbid?: string) {
     );
 }
 
-function matchGrab(jobs: Candidate[], event: Grab) {
+type GrabMatch = { job: Candidate; certain: boolean };
+
+/** Find the job of a grab. A partial name match can be another album. */
+function matchGrab(jobs: Candidate[], event: Grab): GrabMatch | undefined {
     const mbid = matchMbid(jobs, event.albumMbid);
-    if (mbid) return mbid;
+    if (mbid) return { job: mbid, certain: true };
     if (event.lidarrAlbumId > 0) {
         const album = jobs.find(
             (job) =>
@@ -58,9 +59,12 @@ function matchGrab(jobs: Candidate[], event: Grab) {
                 asPlainObject(job.metadata).lidarrAlbumId ===
                     event.lidarrAlbumId,
         );
-        if (album) return album;
+        if (album) return { job: album, certain: true };
     }
-    return matchNames(jobs, event);
+    const job = matchNames(jobs, event);
+    return (
+        job && { job, certain: hasAlbumNames(job.metadata, albumNames(event)) }
+    );
 }
 
 function matchCompletion(jobs: Candidate[], event: Transfer) {
@@ -106,7 +110,12 @@ async function duplicateAlbum(tx: Tx, event: Grab): Promise<boolean> {
     return !!(await namedDownload(tx, event, { status }));
 }
 
-async function attachGrab(tx: Tx, job: Candidate, event: Grab, now: Date) {
+async function attachGrab(
+    tx: Tx,
+    { job, certain }: GrabMatch,
+    event: Grab,
+    now: Date,
+) {
     await tx.downloadJob.update({
         where: { id: job.id },
         data: {
@@ -117,6 +126,7 @@ async function attachGrab(tx: Tx, job: Candidate, event: Grab, now: Date) {
             metadata: {
                 ...asPlainObject(job.metadata),
                 downloadId: event.downloadId,
+                ownDownloadId: certain ? event.downloadId : null,
                 lidarrMbid: event.albumMbid,
                 grabbedAt: now.toISOString(),
             },
@@ -150,7 +160,7 @@ async function trackAutoGrab(tx: Tx, event: Grab, now: Date): Promise<Match> {
                 albumTitle,
                 downloadId,
                 grabbedAt: now.toISOString(),
-                source: AUTO_GRAB_SOURCE,
+                source: "lidarr-auto-grab",
             },
         },
         select: { id: true },
@@ -170,19 +180,20 @@ function byTransfer(downloadId: string): Prisma.DownloadJobWhereInput {
 
 /**
  * Whether soundspan requested a transfer. Lidarr also downloads what people
- * request there, and removing such a transfer would delete their data. Only a
- * grab binds a transfer to a job. `lidarrRef` and `completedDownloadId` can hold
- * a transfer that was matched later by album or title.
+ * request there, and removing such a transfer would delete their data. So the
+ * job must still run, and a grab must have matched it exactly. A torrent that
+ * somebody loads again later has the same id as before.
  */
 export async function isOwnTransfer(
     tx: Tx,
     downloadId: string | undefined,
 ): Promise<boolean> {
     if (!downloadId) return false;
-    const jobs = await tx.downloadJob.findMany({
+    const job = await tx.downloadJob.findFirst({
         where: {
+            status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
             OR: [
-                { metadata: { path: ["downloadId"], equals: downloadId } },
+                { metadata: { path: ["ownDownloadId"], equals: downloadId } },
                 {
                     metadata: {
                         path: ["previousDownloadIds"],
@@ -191,11 +202,9 @@ export async function isOwnTransfer(
                 },
             ],
         },
-        select: { metadata: true },
+        select: { id: true },
     });
-    return jobs.some(
-        ({ metadata }) => asPlainObject(metadata).source !== AUTO_GRAB_SOURCE,
-    );
+    return job !== null;
 }
 
 /** Bind a grab once. Preserve an inferred origin when no eligible job matches. */
@@ -209,9 +218,10 @@ export async function recordLidarrGrab(
         select: { id: true },
     });
     if (existing) return { matched: true, jobId: existing.id };
-    const job = matchGrab(await activeCandidates(tx, true), event);
-    if (job && hasProviderProcessor(job.metadata)) return { matched: false };
-    if (job) return attachGrab(tx, job, event, now);
+    const match = matchGrab(await activeCandidates(tx, true), event);
+    if (match && hasProviderProcessor(match.job.metadata))
+        return { matched: false };
+    if (match) return attachGrab(tx, match, event, now);
     return trackAutoGrab(tx, event, now);
 }
 
@@ -322,9 +332,7 @@ function failureMetadata(
     reason: string,
     now: Date,
 ) {
-    // A job that matched only by album does not own the transfer. Somebody can
-    // have started it in Lidarr.
-    const owned = metadata.downloadId === downloadId;
+    const owned = metadata.ownDownloadId === downloadId;
     const entries = metadata.previousDownloadIds;
     const history = Array.isArray(entries)
         ? entries.filter((entry): entry is string => typeof entry === "string")

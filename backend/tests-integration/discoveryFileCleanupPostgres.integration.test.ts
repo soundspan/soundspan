@@ -2,7 +2,11 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Prisma } from "@prisma/client";
 import type { Client } from "pg";
-import { isOwnTransfer } from "../src/services/download/lidarrWebhookJobs";
+import {
+    isOwnTransfer,
+    recordLidarrFailure,
+    recordLidarrGrab,
+} from "../src/services/download/lidarrWebhookJobs";
 import { DiscoveryAlbumLifecycle } from "../src/services/discovery/discoveryAlbumLifecycle";
 import { prisma } from "../src/utils/db";
 import {
@@ -29,6 +33,7 @@ class FakeLidarr {
     writes: string[] = [];
     /** Path that answers with a server error. */
     broken = "";
+    hasAlbum = true;
     private server!: Server;
 
     async start(): Promise<string> {
@@ -43,7 +48,8 @@ class FakeLidarr {
                     `${request.method} ${pathname}${flag ? ` deleteFiles=${flag}` : ""}`,
                 );
             }
-            response.statusCode = pathname === this.broken ? 500 : 200;
+            const status = this.hasAlbum ? 200 : 404;
+            response.statusCode = pathname === this.broken ? 500 : status;
             response.setHeader("content-type", "application/json");
             response.end(
                 JSON.stringify(request.method === "GET" ? this.files : {}),
@@ -86,6 +92,7 @@ describeWithPostgres("files of a rejected discovery album", () => {
     beforeEach(async () => {
         lidarr.writes = [];
         lidarr.broken = "";
+        lidarr.hasAlbum = true;
         lidarr.files = [
             { id: 1, dateAdded: AFTER },
             { id: 2, dateAdded: AFTER },
@@ -392,6 +399,39 @@ describeWithPostgres("files of a rejected discovery album", () => {
         });
     });
 
+    it("ends a cleanup whose album Lidarr has already removed", async () => {
+        await addDownload("alice");
+        const album = await addDiscovery("alice", null);
+        await prisma.artist.deleteMany();
+        lidarr.hasAlbum = false;
+
+        await expect(
+            lifecycle.deleteRejectedAlbum(album, settings),
+        ).resolves.toBe(true);
+        expect(lidarr.writes).toEqual([]);
+        await expect(state()).resolves.toEqual({
+            album: null,
+            rows: ["alice:DELETED"],
+        });
+    });
+
+    it("finds a request under the id that the download had", async () => {
+        await addDownload("alice");
+        await addRequest("pending");
+        await prisma.album.update({
+            where: { id: "album" },
+            data: { rgMbid: "temp-1" },
+        });
+        const album = await addDiscovery("alice", "album", {
+            rgMbid: "temp-1",
+        });
+
+        await lifecycle.deleteRejectedAlbum(album, settings);
+
+        expect(lidarr.writes).toEqual([]);
+        expect((await state()).album).toBe("LIBRARY");
+    });
+
     it("keeps the files of an album that left the catalog without proof", async () => {
         await prisma.artist.deleteMany();
         const album = await addDiscovery("alice", null);
@@ -401,37 +441,67 @@ describeWithPostgres("files of a rejected discovery album", () => {
         expect(lidarr.writes).toEqual([]);
     });
 
+    const event = {
+        downloadId: "dl",
+        albumMbid: "rg-other",
+        artistName: "Artist",
+        albumTitle: "Album",
+        lidarrAlbumId: 999,
+    };
+    const requested = {
+        userId: "alice",
+        subject: "Artist - Album",
+        type: "album",
+        targetMbid: "rg",
+        status: "processing",
+        metadata: { artistName: "Artist", albumTitle: "Album" },
+    };
+
     it.each([
-        ["the current transfer", { metadata: { downloadId: "dl" } }, true],
-        ["a transfer that was matched by title", { lidarrRef: "dl" }, false],
-        [
-            "a transfer that only completed it",
-            { metadata: { downloadId: "own", completedDownloadId: "dl" } },
-            false,
-        ],
-        [
-            "an earlier transfer",
-            { metadata: { previousDownloadIds: ["old", "dl"] } },
-            true,
-        ],
-        [
-            "a grab of Lidarr",
-            { metadata: { downloadId: "dl", source: "lidarr-auto-grab" } },
-            false,
-        ],
-        ["another transfer", { metadata: { downloadId: "other" } }, false],
-    ])("recognizes a job for %s", async (_case, fields, expected) => {
-        await prisma.downloadJob.create({
-            data: {
-                userId: "alice",
-                subject: "Artist - Album",
-                type: "album",
-                targetMbid: "rg",
-                status: "completed",
-                ...fields,
-            },
-        });
-        await expect(isOwnTransfer(prisma, "dl")).resolves.toBe(expected);
+        ["by release group", { albumMbid: "rg", albumTitle: "Other" }, true],
+        ["by both names", {}, true],
+        ["only by a part of the title", { albumTitle: "Alb" }, false],
+    ])("owns a transfer that a grab matched %s", async (_case, grab, own) => {
+        await prisma.downloadJob.create({ data: requested });
+
+        const match = await recordLidarrGrab(
+            prisma,
+            { ...event, ...grab },
+            new Date(),
+        );
+
+        expect(match.matched).toBe(true);
+        await expect(isOwnTransfer(prisma, "dl")).resolves.toBe(own);
+        await expect(isOwnTransfer(prisma, "other")).resolves.toBe(false);
         await expect(isOwnTransfer(prisma, undefined)).resolves.toBe(false);
+    });
+
+    it("gives up a transfer when the job ends", async () => {
+        const job = await prisma.downloadJob.create({ data: requested });
+        await recordLidarrGrab(prisma, event, new Date());
+        await recordLidarrFailure(
+            prisma,
+            { downloadId: "dl" },
+            "import failed",
+            new Date(),
+        );
+        await expect(isOwnTransfer(prisma, "dl")).resolves.toBe(true);
+
+        await prisma.downloadJob.update({
+            where: { id: job.id },
+            data: { status: "completed" },
+        });
+        await expect(isOwnTransfer(prisma, "dl")).resolves.toBe(false);
+    });
+
+    it.each([
+        ["Lidarr started", { downloadId: "dl", source: "lidarr-auto-grab" }],
+        ["only completed the job", { completedDownloadId: "dl" }],
+        ["another album job failed on", { previousDownloadIds: ["x"] }],
+    ])("does not own a transfer that %s", async (_case, metadata) => {
+        await prisma.downloadJob.create({
+            data: { ...requested, lidarrRef: "dl", metadata },
+        });
+        await expect(isOwnTransfer(prisma, "dl")).resolves.toBe(false);
     });
 });

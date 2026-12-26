@@ -2,7 +2,7 @@ import {
     AcquisitionError,
     AcquisitionErrorType,
     cleanStuckDownloads,
-    mockFindDownloadJobs,
+    mockFindOwnTransfer,
     getQueue,
     getQueueCount,
     getRecentCompletedDownloads,
@@ -1464,16 +1464,10 @@ describe("lidarr service behavior", () => {
         );
     });
 
-    it.each([
-        ["no soundspan job", []],
-        [
-            "a job for a grab of Lidarr",
-            [{ metadata: { source: "lidarr-auto-grab" } }],
-        ],
-    ])("keeps queued downloads with %s", async (_name, jobs) => {
+    it("keeps queued downloads that soundspan did not request", async () => {
         const client = createClientMock();
         primeServiceWithClient(client);
-        mockFindDownloadJobs.mockResolvedValue(jobs);
+        mockFindOwnTransfer.mockResolvedValue(null);
         const queue = {
             data: {
                 records: [
@@ -1529,8 +1523,8 @@ describe("lidarr service behavior", () => {
             data: { records: params.page === 1 ? foreign : [own] },
         }));
         client.delete.mockResolvedValue({ data: undefined });
-        mockFindDownloadJobs.mockImplementation(async ({ where }) =>
-            JSON.stringify(where).includes('"own"') ? [{ metadata: {} }] : [],
+        mockFindOwnTransfer.mockImplementation(async ({ where }) =>
+            JSON.stringify(where).includes('"own"') ? { id: "job" } : null,
         );
 
         await expect(lidarrService.clearFailedQueue()).resolves.toEqual({

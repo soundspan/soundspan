@@ -10,7 +10,7 @@ jest.mock("../../config", () => ({
 
 jest.mock("../../utils/db", () => ({
     prisma: {
-        downloadJob: { findMany: jest.fn(async () => [{ metadata: {} }]) },
+        downloadJob: { findFirst: jest.fn(async () => ({ id: "job" })) },
     },
 }));
 

@@ -34,13 +34,15 @@ export class LidarrCleanupService extends RecommendationStrategiesService {
                 return;
             }
 
-            // A grab binds a download to a job. `lidarrRef` can also hold one
-            // that was matched later by title.
+            // `lidarrRef` can also hold a download that was matched by title.
             const ourDownloadIds = new Set<string>();
             for (const job of batch.jobs) {
-                const { downloadId } = asPlainObject(job.metadata);
-                if (typeof downloadId === "string")
-                    ourDownloadIds.add(downloadId);
+                const { ownDownloadId } = asPlainObject(job.metadata);
+                if (
+                    job.status !== "completed" &&
+                    typeof ownDownloadId === "string"
+                )
+                    ourDownloadIds.add(ownDownloadId);
             }
 
             if (ourDownloadIds.size === 0) {

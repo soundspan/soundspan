@@ -360,6 +360,7 @@ async def test_admin_downloads_keep_a_curated_file_and_their_response_shape(
         "file_path": str(stored),
         "relative_path": "Artist/Album/Track.m4a",
         "file_size": 7,
+        "existing_file": "other_file",
     }
 
     stored.write_bytes(b"curated")
