@@ -17,9 +17,13 @@ here for anything newer.
 
 ## The short version for most installs
 
-**Upgrading from 2.8.0 to 2.9.0?** No manual steps are required with the
-default settings. Soundspan runs six database migrations on startup. Read
-[what changes for scrobbling](#290-plays-are-counted-when-heard-and-web-plays-scrobble).
+**Upgrading from 2.9.0 to 2.10.0?** No manual steps are required with the
+default settings. Soundspan runs six database migrations on startup. Update the
+TIDAL and YouTube Music sidecar images too. Read
+[what changes for your files](#2100-your-music-files-and-discovery-without-lastfm-pro).
+
+**Upgrading from 2.8.0?** Also read
+[what changed for scrobbling in 2.9.0](#290-plays-are-counted-when-heard-and-web-plays-scrobble).
 
 **Upgrading from 2.7.x or earlier?** You also cross the 2.8.0 migration, which
 supports files over 2 GiB. No manual SQL is required with the default
@@ -32,7 +36,7 @@ Save a backup from **Admin → Backup** or copy the data volume while the
 container is stopped. Keep the existing volume.
 
 1. Stop the container with `docker compose -f docker-compose.aio.yml down`.
-2. If you pin the image version, set `VERSION=2.9.0` in your Compose `.env` file.
+2. If you pin the image version, set `VERSION=2.10.0` in your Compose `.env` file.
 3. Pull the image with `docker compose -f docker-compose.aio.yml pull`.
 4. Start the container with `docker compose -f docker-compose.aio.yml up -d`.
 5. Wait for startup to finish before checking your library and playback.
@@ -114,6 +118,7 @@ version cannot restore a backup that includes this migration.
 
 | Upgrading across | Action needed? |
 | ---------------- | -------------- |
+| [**2.10.0**](#2100-your-music-files-and-discovery-without-lastfm-pro) | Usually none. Update soon: this release stops soundspan from deleting or replacing music files that it did not create. Six database migrations run at startup. Stop all old instances and workers first, and update the TIDAL and YouTube Music sidecar images too. |
 | [**2.9.0**](#290-plays-are-counted-when-heard-and-web-plays-scrobble) | Usually none. Six database migrations run at startup. Library songs played in the web player now reach connected Last.fm and ListenBrainz accounts. Stop all old instances first, or some plays can count twice. Reload open player tabs. From a version before 2.8.0, also follow the 2.8.0 row. |
 | [**2.8.0**](#recording-size-migration) | Automatic migration at startup. Back up first. Allow downtime and disk space for table rewrites. Stop old workers before upgrading. |
 | **2.7.5** | From 2.7.3 or the withdrawn 2.7.4, update the chart or all image pins to 2.7.5. Restart and reload open player tabs. No database migration or settings change is required. |
@@ -139,28 +144,60 @@ Anything not listed: drop-in.
 
 ---
 
-## Unreleased: single songs and sidecar images
+## 2.10.0: your music files, and discovery without Last.fm Pro
 
-One database migration adds columns for saved songs. It runs automatically at
-startup and is safe to apply while old instances still run.
+**Update soon.** Earlier versions could delete or replace files in your music
+folder that soundspan did not create. The
+[release notes](release-notes/RELEASE_NOTES_2.10.0.md#your-music-files) list the
+situations.
 
-Update the TIDAL and YouTube Music sidecar images together with the backend.
-An older sidecar cannot save songs that users play, and the request says that the
-sidecar needs an update. An older TIDAL sidecar also cannot seek in Hi-Res songs.
-Songs are saved only after an admin turns on
-[Save songs users play](INTEGRATIONS.md#saving-songs-users-play).
+1. Back up your database and your music folder. The built-in backup does not
+   contain music files.
+2. Stop all old instances, workers and analyzers. Without Last.fm Pro, an old
+   worker that still runs after the migration clears stored similar artists.
+3. Update all images together, also the TIDAL and YouTube Music sidecars. An
+   older sidecar can still replace files in your music folder. It also cannot
+   save songs that users play, or seek in Hi-Res songs.
+4. Start the new version.
 
-TIDAL songs that were still waiting in the old in-memory queue are dropped by the
-restart, as with any earlier restart. Choose `Add song to library` again.
+### Files that soundspan did not create
 
-## Unreleased: database migrations, containers and API clients
+Deletions and downloads behave differently in some places:
 
-Six database migrations run at startup. They add columns and tables, and mark
-some artists for another lookup. They remove no data.
+- Deleting an artist removes the files of its tracks, not the folder. Artwork,
+  playlists, and files that are new or changed since the last scan stay on disk.
+  Lidarr stops managing the artist and keeps its files too. If soundspan cannot
+  write to the music folder, delete the files yourself, or the next scan adds
+  them again.
+- A TIDAL download keeps a file that is already there. To get a song in another
+  quality, delete it in soundspan and download it again.
+- soundspan removes a failed download from the Lidarr queue only when it belongs
+  to one of its running requests. Remove the others in Lidarr.
+- With `DISCOVERY_MODE=legacy`, albums that Discover Weekly downloaded before the
+  upgrade become library albums at the next run, because nothing proves who
+  added their files. Delete the ones you do not want.
+
+### Music data without Last.fm Pro
+
+Last.fm sends data only to API keys whose owner has a Pro subscription. You do
+not need to act. soundspan uses Deezer and ListenBrainz when Last.fm refuses the
+key, or when you have none. Scrobbling keeps working with a free key. See
+[Music data sources](INTEGRATIONS.md#music-data-sources).
+
+After the upgrade, the worker looks up artists again that have no similar artists
+or genres. This takes a while for a large library. Stored data is not removed.
+
+If you filter outgoing traffic, allow `api.deezer.com` and
+`api.listenbrainz.org` for the backend and the worker.
+
+### Database migrations, containers and API clients
+
+Six database migrations run at startup. They add columns, tables and indexes, and
+mark some artists for another lookup. They remove no data.
 
 A separate worker waits up to 15 minutes for the migrations of its release, and
 then stops with an error. If you set `RUN_DB_MIGRATIONS_ON_STARTUP=false`, run
-`npm run db:migrate` from the upgraded backend before you start the worker.
+`npm run db:migrate` from the upgraded backend before you start the services.
 
 The split Compose containers run as `SOUNDSPAN_UID` and `SOUNDSPAN_GID`, `1000`
 by default, and join group `0`. You do not need to act when you keep the
@@ -171,48 +208,13 @@ defaults. Before you change the IDs, change the owner of the volumes: see
 If you build the analyzer or All-in-One image yourself, the build needs `ghcr.io`
 instead of `essentia.upf.edu`.
 
+TIDAL songs that were still waiting in the old in-memory queue are dropped by the
+restart, as with any earlier restart. Choose `Add song to library` again.
+
 **If you use an API client:** `GET /api/recommendations/for-you` returns
 suggestions without `heroUrl` and `albumCount`, and `id` is not an artist id.
 `GET /api/requests` and `GET /api/requests/mine` list songs that were saved from
 plays only with `origin=play`.
-
-## Unreleased: music data without Last.fm Pro
-
-Last.fm sends data only to API keys whose owner has a Pro subscription. You do
-not need to act. soundspan uses Deezer and ListenBrainz when Last.fm refuses the
-key, or when you have none. Scrobbling keeps working with a free key. See
-[Music data sources](INTEGRATIONS.md#music-data-sources).
-
-One database migration marks artists without similar artists or genres for
-another lookup. The worker then fills them in the background. This takes a while
-for a large library that never had Last.fm data. Stored data is not removed.
-
-**Stop all old backend workers before you start the new version** when you run
-separate or several backend workers. An old worker that still runs after the
-migration clears the similar artists of the artists that wait for a lookup, if
-your Last.fm key has no Pro subscription. `docker compose down` before the
-upgrade is enough. On Kubernetes, scale the worker to 0 first.
-
-If you filter outgoing traffic, allow `api.deezer.com` and
-`api.listenbrainz.org` for the backend and the worker.
-
-## Unreleased: soundspan keeps files that it did not create
-
-Update the TIDAL and YouTube Music sidecar images together with the backend. An
-older sidecar can still replace files in your music folder. You do not need to do
-more. Deletions and downloads behave differently in some places:
-
-- Deleting an artist removes the files of its tracks, not the folder. Artwork,
-  playlists, and files that are new or changed since the last scan stay on disk. Lidarr stops managing
-  the artist and keeps its files too. If soundspan cannot write to the music
-  folder, delete the files yourself, or the next scan adds them again.
-- A TIDAL download keeps a file that is already there. To get a song in another
-  quality, delete it in soundspan and download it again.
-- Failed downloads that somebody started in Lidarr itself stay in the Lidarr
-  queue. Remove them in Lidarr.
-- With `DISCOVERY_MODE=legacy`, albums that Discover Weekly downloaded before the
-  upgrade become library albums at the next run, because nothing proves who
-  added their files. Delete the ones you do not want.
 
 ## 2.9.0: plays are counted when heard, and web plays scrobble
 
