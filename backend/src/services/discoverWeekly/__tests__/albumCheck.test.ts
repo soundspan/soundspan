@@ -23,6 +23,15 @@ describe("checkAlbum", () => {
             }),
         ],
         ["an EP", credit("Björk", { "primary-type": "EP" })],
+        [
+            "an album that names the artist second",
+            credit("", {
+                "artist-credit": [
+                    { artist: { id: "first", name: "Dirty Projectors" } },
+                    { artist: { id: "mbid", name: "Björk" } },
+                ],
+            }),
+        ],
     ])("accepts %s and reads the artist id", async (_, reply) => {
         mockReleaseGroup.mockResolvedValue(reply);
         await expect(checkAlbum("rg", "Björk")).resolves.toEqual({

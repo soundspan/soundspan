@@ -53,18 +53,20 @@ export async function checkAlbum(
         );
         if (!reply.success) return { isUsable: true };
         const { data } = reply;
-        const [{ name, artist }] = data["artist-credit"];
         const wanted = normalizeForExactKey(artistName);
-        const isSameArtist = [name ?? "", artist.name].some(
-            (known) => normalizeForExactKey(known) === wanted,
+        // An album of several artists counts for each of them.
+        const credit = data["artist-credit"].find(({ name, artist }) =>
+            [name ?? "", artist.name].some(
+                (known) => normalizeForExactKey(known) === wanted,
+            ),
         );
         const kinds = [
             data["primary-type"] ?? "",
             ...(data["secondary-types"] ?? []),
         ];
-        const isUsable =
-            isSameArtist && !kinds.some((kind) => OTHER_KINDS.has(kind));
-        return isUsable ? { isUsable, artistMbid: artist.id } : { isUsable };
+        if (!credit || kinds.some((kind) => OTHER_KINDS.has(kind)))
+            return { isUsable: false };
+        return { isUsable: true, artistMbid: credit.artist.id };
     } catch (error) {
         logger.warn("Album lookup failed", { albumMbid, error });
         return { isUsable: true };
