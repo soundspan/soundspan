@@ -23,15 +23,14 @@ interface QueueItem {
     size?: number;
 }
 
+/** A healthy download is also `importPending` for a moment, so that is no failure. */
 function isFailedQueueItem(item: QueueItem): boolean {
     return (
         item.status === "warning" ||
         item.status === "failed" ||
         item.trackedDownloadStatus === "warning" ||
         item.trackedDownloadStatus === "error" ||
-        item.trackedDownloadState === "importPending" ||
-        item.trackedDownloadState === "importFailed" ||
-        Boolean(item.statusMessages?.length)
+        item.trackedDownloadState === "importFailed"
     );
 }
 

@@ -1504,6 +1504,32 @@ describe("lidarr service behavior", () => {
         expect(client.post).not.toHaveBeenCalled();
     });
 
+    it("keeps an own download that waits for its import", async () => {
+        const client = createClientMock();
+        primeServiceWithClient(client);
+        client.get.mockResolvedValue({
+            data: {
+                records: [
+                    {
+                        id: 6,
+                        downloadId: "own",
+                        title: "Healthy",
+                        status: "completed",
+                        trackedDownloadStatus: "ok",
+                        trackedDownloadState: "importPending",
+                        statusMessages: [{ title: "Healthy", messages: [] }],
+                    },
+                ],
+            },
+        });
+
+        await expect(lidarrService.clearFailedQueue()).resolves.toEqual({
+            removed: 0,
+            errors: [],
+        });
+        expect(client.delete).not.toHaveBeenCalled();
+    });
+
     it("finds own downloads behind a page of other requesters", async () => {
         const client = createClientMock();
         primeServiceWithClient(client);
