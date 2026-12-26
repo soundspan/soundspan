@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import { logger } from "../utils/logger";
 import { lastFmService } from "../services/lastfm";
+import { getSimilarArtists } from "../services/musicData/similarArtists";
 import { musicBrainzService } from "../services/musicbrainz";
 import { resolveAlbumCover } from "../services/metadata/albumCoverResolver";
 import { resolveArtistImage } from "../services/metadata/artistImageResolver";
@@ -25,6 +26,7 @@ const router = Router();
 
 // Cache TTL for discovery content (shorter since it's not owned)
 const DISCOVERY_CACHE_TTL = 24 * 60 * 60; // 24 hours
+const INCOMPLETE_CACHE_TTL = 10 * 60; // 10 minutes
 
 const parseBooleanQueryParam = (
     value: unknown,
@@ -576,13 +578,17 @@ router.get<{ nameOrMbid: string }>(
                 }
             }
 
-            // Get similar artists from Last.fm and fetch images
+            // Get similar artists and fetch images
             let similarArtists: any[] = [];
             if (includeSimilarArtists) {
                 // NORMALIZATION: lastFmInfo.similar.artist could be a single object or array
-                const similarArtistsRaw = normalizeToArray(
+                const lastFmSimilar = normalizeToArray(
                     lastFmInfo?.similar?.artist,
                 );
+                const similarArtistsRaw =
+                    lastFmSimilar.length > 0
+                        ? lastFmSimilar
+                        : await getSimilarArtists(mbid || "", artistName, 10);
                 similarArtists = await Promise.all(
                     similarArtistsRaw.slice(0, 10).map(async (artist: any) => {
                         const resolvedImage = await resolveArtistImage({
@@ -636,11 +642,13 @@ router.get<{ nameOrMbid: string }>(
                 similarArtists,
             };
 
-            // Cache discovery response for 24 hours
+            // Missing parts can stem from an outage, so they are soon tried again
+            const isComplete =
+                !includeSimilarArtists || similarArtists.length > 0;
             try {
                 await redisClient.setEx(
                     cacheKey,
-                    DISCOVERY_CACHE_TTL,
+                    isComplete ? DISCOVERY_CACHE_TTL : INCOMPLETE_CACHE_TTL,
                     JSON.stringify(response),
                 );
                 logger.debug(`[Discovery] Cached artist: ${artistName}`);
