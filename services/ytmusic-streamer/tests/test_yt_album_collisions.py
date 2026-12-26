@@ -117,9 +117,10 @@ def test_file_that_appears_before_the_install_is_kept(
 ) -> None:
     import ytmusic_album_downloads as downloads
 
+    from services.common.library_publish import publish_without_replacing as publish
+
     app = _configure_fake_download(monkeypatch)
     planned = tmp_path / "Artist" / "Album" / "01. Intro_ Part 1.mp3"
-    publish = downloads.publish_without_replacing
     raced: list[Path] = []
 
     def publish_after_an_import(staged: Path, target: Path, **options: Any) -> None:

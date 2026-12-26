@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import logging
 import os
+import shutil
 import stat
 from pathlib import Path
 from typing import Any
@@ -176,7 +177,7 @@ def test_failed_copy_removes_only_the_incomplete_library_file(
             target.write_bytes(b"imported")
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
-    monkeypatch.setattr(library_publish.shutil, "copyfileobj", fail)
+    monkeypatch.setattr(shutil, "copyfileobj", fail)
 
     with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
         publish_without_replacing(_staged(tmp_path), target, allow_copy=True)

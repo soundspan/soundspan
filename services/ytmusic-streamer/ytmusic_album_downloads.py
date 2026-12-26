@@ -220,10 +220,11 @@ def _install_album_track(
     with _album_track_install_lock:
         for _ in range(_INSTALL_ATTEMPTS):
             final_path = _resolve_album_track_path(planned_path, destination_root, video_id)
-            # The destination lookup can block on the shared music volume.
+            already_there = final_path.is_file()
+            # Both lookups can block on the shared music volume.
             if _album_tasks.cancelled(job):
                 raise CancelledError
-            if not final_path.is_file():
+            if not already_there:
                 try:
                     publish_without_replacing(tmp_path, final_path, allow_copy=True)
                 except FileExistsError:

@@ -91,6 +91,7 @@ describeWithPostgres("files of a rejected discovery album", () => {
             { id: 2, dateAdded: AFTER },
         ];
         await prisma.discoveryAlbum.deleteMany();
+        await prisma.musicRequest.deleteMany();
         await prisma.downloadJob.deleteMany();
         await prisma.discoveryBatch.deleteMany();
         await prisma.ownedAlbum.deleteMany();
@@ -163,6 +164,18 @@ describeWithPostgres("files of a rejected discovery album", () => {
         });
     }
 
+    function addRequest(status: string) {
+        return prisma.musicRequest.create({
+            data: {
+                userId: "bob",
+                artistName: "Artist",
+                albumTitle: "Album",
+                rgMbid: "rg",
+                status,
+            },
+        });
+    }
+
     async function state() {
         const album = await prisma.album.findUnique({ where: { id: "album" } });
         const rows = await prisma.discoveryAlbum.findMany({
@@ -219,6 +232,23 @@ describeWithPostgres("files of a rejected discovery album", () => {
                 });
             },
         ],
+        ...["pending", "approved", "fulfilled"].map(
+            (status): [string, () => Promise<unknown>] => [
+                `bob has a ${status} request for it`,
+                async () => {
+                    await addDownload("alice");
+                    await addRequest(status);
+                },
+            ],
+        ),
+        [
+            "a new request waits and Lidarr has no file",
+            async () => {
+                await addDownload("alice");
+                await addRequest("pending");
+                lidarr.files = [];
+            },
+        ],
         [
             "a new request has no Lidarr album yet",
             async () => {
@@ -265,6 +295,16 @@ describeWithPostgres("files of a rejected discovery album", () => {
         await expect(
             prisma.ownedAlbum.findFirst({ select: { source: true } }),
         ).resolves.toEqual({ source: "native_scan" });
+    });
+
+    it("does not count a denied request", async () => {
+        await addDownload("alice");
+        await addRequest("denied");
+        const album = await addDiscovery("alice", "album");
+
+        await lifecycle.deleteRejectedAlbum(album, settings);
+
+        expect(lidarr.writes).toEqual(REMOVED);
     });
 
     it.each(["album", null])(
@@ -362,7 +402,13 @@ describeWithPostgres("files of a rejected discovery album", () => {
     });
 
     it.each([
-        ["the current transfer", { lidarrRef: "dl" }, true],
+        ["the current transfer", { metadata: { downloadId: "dl" } }, true],
+        ["a transfer that was matched by title", { lidarrRef: "dl" }, false],
+        [
+            "a transfer that only completed it",
+            { metadata: { downloadId: "own", completedDownloadId: "dl" } },
+            false,
+        ],
         [
             "an earlier transfer",
             { metadata: { previousDownloadIds: ["old", "dl"] } },
@@ -370,10 +416,10 @@ describeWithPostgres("files of a rejected discovery album", () => {
         ],
         [
             "a grab of Lidarr",
-            { lidarrRef: "dl", metadata: { source: "lidarr-auto-grab" } },
+            { metadata: { downloadId: "dl", source: "lidarr-auto-grab" } },
             false,
         ],
-        ["another transfer", { lidarrRef: "other" }, false],
+        ["another transfer", { metadata: { downloadId: "other" } }, false],
     ])("recognizes a job for %s", async (_case, fields, expected) => {
         await prisma.downloadJob.create({
             data: {

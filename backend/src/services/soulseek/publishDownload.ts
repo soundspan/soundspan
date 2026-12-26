@@ -1,20 +1,45 @@
-import { constants, promises as fs } from "node:fs";
+import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import { fileErrorCode } from "../songUpgrade/privateFiles";
 
 const MAX_NAMES = 20;
 
+/** Copy to a name that must be free, and remove the copy when it is incomplete. */
+async function copyExclusively(staged: string, target: string): Promise<void> {
+    const output = await fs.open(target, "wx");
+    try {
+        await output.writeFile(createReadStream(staged));
+        await output.sync();
+    } catch (error) {
+        // Another program can have put its own file there meanwhile.
+        const [created, current] = await Promise.all([
+            output.stat(),
+            fs.lstat(target).catch(() => null),
+        ]);
+        if (current?.ino === created.ino && current.dev === created.dev)
+            await fs.unlink(target);
+        throw error;
+    } finally {
+        await output.close();
+    }
+}
+
 /** Give a staged file a new name. False when another file has the name. */
-async function linkOrCopy(staged: string, target: string): Promise<boolean> {
+async function linkOrCopy(
+    staged: string,
+    target: string,
+    signal?: AbortSignal,
+): Promise<boolean> {
     try {
         await fs.link(staged, target);
         return true;
     } catch (error) {
         if (fileErrorCode(error) === "EEXIST") return false;
     }
+    signal?.throwIfAborted();
     try {
-        // Some shares have no hard links. This copy also fails on a taken name.
-        await fs.copyFile(staged, target, constants.COPYFILE_EXCL);
+        // Some shares have no hard links.
+        await copyExclusively(staged, target);
         return true;
     } catch (error) {
         if (fileErrorCode(error) === "EEXIST") return false;
@@ -44,11 +69,11 @@ export async function publishDownload(
     signal?: AbortSignal,
 ): Promise<string> {
     const { size } = await fs.stat(staged);
-    signal?.throwIfAborted();
     for (let attempt = 1; attempt <= MAX_NAMES; attempt++) {
+        signal?.throwIfAborted();
         const candidate = nameFor(target, attempt);
         if (
-            (await linkOrCopy(staged, candidate)) ||
+            (await linkOrCopy(staged, candidate, signal)) ||
             (await hasSize(candidate, size))
         ) {
             await fs.unlink(staged);

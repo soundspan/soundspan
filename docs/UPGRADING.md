@@ -174,7 +174,9 @@ If you filter outgoing traffic, allow `api.deezer.com` and
 
 ## Unreleased: soundspan keeps files that it did not create
 
-You do not need to act. Deletions and downloads behave differently in some places:
+Update the TIDAL and YouTube Music sidecar images together with the backend. An
+older sidecar can still replace files in your music folder. You do not need to do
+more. Deletions and downloads behave differently in some places:
 
 - Deleting an artist removes the files of its tracks, not the folder. Artwork,
   playlists, and files that are new or changed since the last scan stay on disk. Lidarr stops managing

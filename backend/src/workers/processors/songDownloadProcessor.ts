@@ -66,7 +66,7 @@ async function runSongDownload(job: DownloadJob): Promise<void> {
         });
     // An attempt interrupted after its download must not fetch the song again.
     const recorded = readRecordedSongFile(job.metadata);
-    // Only a download that an admin started may refresh an existing file.
+    // Jobs of older releases have no mark. An admin started all of them.
     const automatic = asPlainObject(job.metadata).automatic !== false;
     const file = recorded ?? (await downloadLibraryFile(target, automatic));
     if (!recorded) await saveSongProgress(job, { ...file });

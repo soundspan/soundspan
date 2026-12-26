@@ -64,7 +64,7 @@ async function isWanted({
     rgMbid,
     lidarrAlbumId,
 }: DiscoveryAlbumFilesQuery): Promise<boolean> {
-    const [request, liked] = await Promise.all([
+    const claims = await Promise.all([
         prisma.downloadJob.findFirst({
             where: {
                 discoveryBatchId: null,
@@ -73,12 +73,16 @@ async function isWanted({
             },
             select: { id: true },
         }),
+        prisma.musicRequest.findFirst({
+            where: { rgMbid, status: { notIn: ["denied", "cancelled"] } },
+            select: { id: true },
+        }),
         prisma.discoveryAlbum.findFirst({
             where: { lidarrAlbumId, status: { in: ["LIKED", "MOVED"] } },
             select: { id: true },
         }),
     ]);
-    return request !== null || liked !== null;
+    return claims.some((claim) => claim !== null);
 }
 
 /**
@@ -89,12 +93,13 @@ export async function findDiscoveryFiles(
     client: LidarrHttpClient,
     album: DiscoveryAlbumFilesQuery,
 ): Promise<number[] | null> {
+    if (await isWanted(album)) return null;
     const { data: files } = await client.get<TrackFile[]>("/api/v1/trackFile", {
         params: { albumId: album.lidarrAlbumId },
     });
     if (files.length === 0) return [];
     const start = await findDownloadStart(album);
-    if (!start || (await isWanted(album))) return null;
+    if (!start) return null;
     const allDownloaded = files.every(
         ({ dateAdded }) =>
             dateAdded !== undefined && Date.parse(dateAdded) > start.getTime(),

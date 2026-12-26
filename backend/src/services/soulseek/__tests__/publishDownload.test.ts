@@ -89,16 +89,47 @@ describe("publishDownload", () => {
         });
     });
 
-    it("reports a full disk and leaves no library file", async () => {
+    it("stops when the batch is cancelled while a name is taken", async () => {
+        await fs.writeFile(target, "my own recording");
+        const controller = new AbortController();
+        const link = fs.link;
+        jest.spyOn(fs, "link").mockImplementation(async (from, to) => {
+            controller.abort(new Error("stop"));
+            await link(from, to);
+        });
+
+        await expect(
+            publishDownload(staged, target, controller.signal),
+        ).rejects.toThrow("stop");
+        await expect(contents()).resolves.toEqual({
+            "Song.flac": "my own recording",
+            "Song.flac.part": "download",
+        });
+    });
+
+    it.each([
+        ["removes its own incomplete copy", false],
+        ["keeps a file that replaced the incomplete copy", true],
+    ])("%s", async (_name, replaced) => {
         refuseLinks("EPERM");
-        jest.spyOn(fs, "copyFile").mockRejectedValue(
-            Object.assign(new Error("disk full"), { code: "ENOSPC" }),
-        );
+        const open = fs.open;
+        jest.spyOn(fs, "open").mockImplementation(async (...args) => {
+            const handle = await open(...args);
+            jest.spyOn(handle, "sync").mockImplementation(async () => {
+                if (replaced) {
+                    await fs.rm(target);
+                    await fs.writeFile(target, "imported");
+                }
+                throw new Error("disk full");
+            });
+            return handle;
+        });
 
         await expect(publishDownload(staged, target)).rejects.toThrow(
             "disk full",
         );
         await expect(contents()).resolves.toEqual({
+            ...(replaced && { "Song.flac": "imported" }),
             "Song.flac.part": "download",
         });
     });

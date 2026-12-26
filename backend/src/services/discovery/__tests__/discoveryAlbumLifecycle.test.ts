@@ -30,6 +30,8 @@ jest.mock("../../../utils/db", () => ({
         track: {
             deleteMany: jest.fn(),
         },
+        downloadJob: { findFirst: jest.fn(async () => null) },
+        musicRequest: { findFirst: jest.fn(async () => null) },
         discoveryTrack: {
             deleteMany: jest.fn(),
         },

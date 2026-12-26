@@ -1,5 +1,6 @@
 import axios from "axios";
 import { logger } from "../../utils/logger";
+import { asPlainObject } from "../../utils/plainObject";
 import { getSystemSettings } from "../../utils/systemSettings";
 import { discoveryBatchLogger } from "../discovery";
 import { lidarrService } from "../lidarr";
@@ -33,12 +34,13 @@ export class LidarrCleanupService extends RecommendationStrategiesService {
                 return;
             }
 
-            // Get all download IDs from our batch jobs
+            // A grab binds a download to a job. `lidarrRef` can also hold one
+            // that was matched later by title.
             const ourDownloadIds = new Set<string>();
             for (const job of batch.jobs) {
-                if (job.lidarrRef) {
-                    ourDownloadIds.add(job.lidarrRef);
-                }
+                const { downloadId } = asPlainObject(job.metadata);
+                if (typeof downloadId === "string")
+                    ourDownloadIds.add(downloadId);
             }
 
             if (ourDownloadIds.size === 0) {

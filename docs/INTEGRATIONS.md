@@ -110,7 +110,8 @@ soundspan can connect directly to Soulseek for discovery/download flows.
 - Each backend process runs up to 64 batch searches at a time and queues up to 2,000 more. Interactive searches have a separate queue. A full queue returns a failure for the affected track. A queued search can wait up to 64 minutes. After admission, the two-minute deadline includes both login and retry time.
 - Disconnecting Soulseek or shutting down the process stops batch intake, removes waiting searches and cancels batch transfers. The client collects active search replies until its timer ends. These searches keep their slots until they finish. Soundspan ignores late results.
 - If a batch gets no files and a search reaches its queue limit or deadline, Activity asks you to retry. A Spotify import retry does not start a fallback download in this case.
-- Each batch attempt uses a separate partial file. Soundspan cancels timed-out transfers and removes partial files after cancellation or failure, including writes that finish late. Completed files stay in the library.
+- A download never replaces a file. If the name is taken by a file of another size, the download gets a numbered name such as `Song (2).flac`.
+- Each download attempt uses a separate partial file. Soundspan cancels timed-out transfers and removes partial files after cancellation or failure, including writes that finish late. Completed files stay in the library.
 - Discovery results include filename, size, bitrate, and parsed metadata
 - Download progress appears in Activity Panel
 - Quality/availability depends on peer uptime and speed

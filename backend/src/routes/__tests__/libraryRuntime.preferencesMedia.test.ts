@@ -1486,7 +1486,19 @@ describe("library catalog list runtime coverage", () => {
         artistFsSpy.mockRestore();
     });
 
+    const SCANNED = {
+        fileSize: 5n,
+        fileModified: new Date("2026-01-01T00:00:00.000Z"),
+        removedAt: null,
+    };
+    const unchangedStats = () =>
+        jest.spyOn(fs, "statSync").mockReturnValue({
+            size: 5,
+            mtime: SCANNED.fileModified,
+        } as fs.Stats);
+
     it("deletes track file when it exists on disk before database delete", async () => {
+        const statSpy = unchangedStats();
         mockGetSystemSettings.mockResolvedValueOnce({
             libraryDeletionEnabled: true,
         });
@@ -1494,6 +1506,7 @@ describe("library catalog list runtime coverage", () => {
             id: "track-delete-1",
             title: "Delete Me",
             filePath: "Artist-One/Track.flac",
+            ...SCANNED,
             albumId: "album-observed",
         });
         mockTrackDelete.mockResolvedValueOnce({
@@ -1531,6 +1544,7 @@ describe("library catalog list runtime coverage", () => {
 
         existsSpy.mockRestore();
         unlinkSpy.mockRestore();
+        statSpy.mockRestore();
     });
 
     it("skips absolute and dot-segment track paths while deleting their database rows", async () => {
@@ -1591,6 +1605,7 @@ describe("library catalog list runtime coverage", () => {
     });
 
     it("continues track deletion when file removal fails", async () => {
+        const statSpy = unchangedStats();
         mockGetSystemSettings.mockResolvedValueOnce({
             libraryDeletionEnabled: true,
         });
@@ -1598,6 +1613,7 @@ describe("library catalog list runtime coverage", () => {
             id: "track-delete-2",
             title: "Delete Me with Locked File",
             filePath: "Locked/Track.flac",
+            ...SCANNED,
         });
         const existsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(true);
         const unlinkSpy = jest
@@ -1622,6 +1638,7 @@ describe("library catalog list runtime coverage", () => {
 
         existsSpy.mockRestore();
         unlinkSpy.mockRestore();
+        statSpy.mockRestore();
     });
 
     it("returns 500 when track deletion fails after permission checks", async () => {
@@ -1695,6 +1712,7 @@ describe("library catalog list runtime coverage", () => {
     });
 
     it("deletes only the files of the artist's own tracks", async () => {
+        const statSpy = unchangedStats();
         mockGetSystemSettings.mockResolvedValueOnce({
             libraryDeletionEnabled: true,
         });
@@ -1703,8 +1721,20 @@ describe("library catalog list runtime coverage", () => {
             name: "Singles",
             mbid: "mbid-files",
             albums: [
-                { tracks: [{ filePath: "Singles/Artist/Album/one.flac" }] },
-                { tracks: [{ filePath: "two.flac" }, { filePath: null }] },
+                {
+                    tracks: [
+                        {
+                            filePath: "Singles/Artist/Album/one.flac",
+                            ...SCANNED,
+                        },
+                    ],
+                },
+                {
+                    tracks: [
+                        { filePath: "two.flac", ...SCANNED },
+                        { filePath: null },
+                    ],
+                },
             ],
         });
         mockLidarrDeleteArtist.mockResolvedValueOnce({
@@ -1738,6 +1768,7 @@ describe("library catalog list runtime coverage", () => {
         unlinkSpy.mockRestore();
         readdirSpy.mockRestore();
         rmSpy.mockRestore();
+        statSpy.mockRestore();
     });
 
     it("handles Lidarr outcomes while still deleting artist", async () => {
@@ -1810,6 +1841,7 @@ describe("library catalog list runtime coverage", () => {
     });
 
     it("deletes physical album files and cleans empty album folders", async () => {
+        const statSpy = unchangedStats();
         mockGetSystemSettings.mockResolvedValueOnce({
             libraryDeletionEnabled: true,
         });
@@ -1819,7 +1851,12 @@ describe("library catalog list runtime coverage", () => {
             title: "Deletion Album",
             location: "LIBRARY",
             artist: { name: "Delete Artist" },
-            tracks: [{ filePath: "Delete Artist/Deletion Album/track.flac" }],
+            tracks: [
+                {
+                    filePath: "Delete Artist/Deletion Album/track.flac",
+                    ...SCANNED,
+                },
+            ],
         });
         const existsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(true);
         const unlinkSpy = jest
@@ -1862,6 +1899,7 @@ describe("library catalog list runtime coverage", () => {
         unlinkSpy.mockRestore();
         readdirSpy.mockRestore();
         rmdirSpy.mockRestore();
+        statSpy.mockRestore();
     });
 
     it("handles cover-art URL validation, cache branches, and proxied fetch outcomes", async () => {

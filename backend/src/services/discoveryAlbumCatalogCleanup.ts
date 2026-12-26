@@ -93,6 +93,16 @@ async function deleteDiscoveryTracks(
     });
 }
 
+interface CatalogDeleteOptions {
+    /** The files belong to somebody, so the album stays. */
+    keepAlbum?: boolean;
+    /**
+     * Files must be deleted after the commit. The row stays ACTIVE until the
+     * caller has done that, so an interrupted cleanup is found again.
+     */
+    filesPending?: boolean;
+}
+
 /**
  * Claims the linked eligible discovery rows and deletes the catalog album. A
  * retry may reclaim DELETED; any linked LIKED or MOVED row retains content.
@@ -103,7 +113,7 @@ async function deleteDiscoveryTracks(
 export async function deleteDiscoveryAlbumCatalogEntry(
     discoveryIdentity: DiscoveryCatalogIdentity,
     now: Date = new Date(),
-    { keepAlbum = false }: { keepAlbum?: boolean } = {},
+    { keepAlbum = false, filesPending = false }: CatalogDeleteOptions = {},
 ): Promise<DiscoveryAlbumCatalogDeleteResult> {
     const cutoff = providerTrackRetentionCutoff(
         now,
@@ -158,6 +168,12 @@ export async function deleteDiscoveryAlbumCatalogEntry(
                     }
                     const linkedIds = rows.map((row) => row.id);
                     await claimDiscoveryRows(transaction, linkedIds);
+                    if (filesPending) {
+                        await transaction.discoveryAlbum.update({
+                            where: { id: discoveryIdentity.id },
+                            data: { status: "ACTIVE" },
+                        });
+                    }
                     if (!resolution.catalogAlbum) return "absent";
 
                     const unlinkedLikedRgMbids =

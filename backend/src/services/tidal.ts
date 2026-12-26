@@ -525,8 +525,8 @@ class TidalService {
 
     /**
      * Download a single track directly to /music, using the user's configured
-     * file template. This refreshes an existing file, so only a download that
-     * an admin started may use it.
+     * file template. It keeps an existing file. It also works on filesystems
+     * without a safe way to publish, so only an admin's download may use it.
      */
     async downloadTrack(trackId: number): Promise<SongFile> {
         return this.requestWithSingleRefresh(async (creds) => {

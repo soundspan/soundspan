@@ -170,7 +170,9 @@ function byTransfer(downloadId: string): Prisma.DownloadJobWhereInput {
 
 /**
  * Whether soundspan requested a transfer. Lidarr also downloads what people
- * request there, and removing such a transfer would delete their data.
+ * request there, and removing such a transfer would delete their data. Only a
+ * grab binds a transfer to a job. `lidarrRef` and `completedDownloadId` can hold
+ * a transfer that was matched later by album or title.
  */
 export async function isOwnTransfer(
     tx: Tx,
@@ -180,7 +182,7 @@ export async function isOwnTransfer(
     const jobs = await tx.downloadJob.findMany({
         where: {
             OR: [
-                byTransfer(downloadId),
+                { metadata: { path: ["downloadId"], equals: downloadId } },
                 {
                     metadata: {
                         path: ["previousDownloadIds"],
@@ -315,18 +317,14 @@ function increment(value: unknown, initial: number): number {
 }
 
 function failureMetadata(
-    {
-        metadata: stored,
-        lidarrRef,
-    }: Pick<DownloadJob, "metadata" | "lidarrRef">,
+    metadata: Record<string, unknown>,
     downloadId: string,
     reason: string,
     now: Date,
 ) {
-    const metadata = asPlainObject(stored);
     // A job that matched only by album does not own the transfer. Somebody can
     // have started it in Lidarr.
-    const owned = [lidarrRef, metadata.downloadId].includes(downloadId);
+    const owned = metadata.downloadId === downloadId;
     const entries = metadata.previousDownloadIds;
     const history = Array.isArray(entries)
         ? entries.filter((entry): entry is string => typeof entry === "string")
@@ -388,7 +386,7 @@ export async function recordLidarrFailure(
         where: { id: job.id },
         data: {
             lidarrRef: null,
-            metadata: failureMetadata(job, event.downloadId, reason, now),
+            metadata: failureMetadata(metadata, event.downloadId, reason, now),
         },
     });
     return { kind: "retry", jobId: job.id } as const;

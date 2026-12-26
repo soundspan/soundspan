@@ -23,6 +23,19 @@ describe("deleteTrackFiles", () => {
         fs.writeFileSync(file, "audio");
     }
 
+    /** A track as the scanner recorded it when its file had this content. */
+    function track(filePath: string | null, fields = {}) {
+        const file = path.join(mockConfig.music.musicPath, filePath ?? "");
+        const stats = fs.statSync(file, { throwIfNoEntry: false });
+        return {
+            filePath,
+            fileSize: BigInt(stats?.size ?? 0),
+            fileModified: stats?.mtime ?? new Date(0),
+            removedAt: null,
+            ...fields,
+        };
+    }
+
     function tree(): string[] {
         return fs
             .readdirSync(root, { recursive: true, encoding: "utf8" })
@@ -37,9 +50,7 @@ describe("deleteTrackFiles", () => {
             add(`music/${shared}/Other/Album/two.flac`);
 
             expect(
-                deleteTrackFiles([
-                    { filePath: `${shared}/Artist/Album/one.flac` },
-                ]),
+                deleteTrackFiles([track(`${shared}/Artist/Album/one.flac`)]),
             ).toBe(1);
 
             expect(tree()).toEqual([
@@ -61,10 +72,10 @@ describe("deleteTrackFiles", () => {
 
         expect(
             deleteTrackFiles([
-                { filePath: "Artist/Album/one.flac" },
-                { filePath: "Artist/Album/two.flac" },
-                { filePath: "Artist/Album/gone.flac" },
-                { filePath: null },
+                track("Artist/Album/one.flac"),
+                track("Artist/Album/two.flac"),
+                track("Artist/Album/gone.flac"),
+                track(null),
             ]),
         ).toBe(2);
 
@@ -75,7 +86,7 @@ describe("deleteTrackFiles", () => {
         add("music/Artist/Album/one.flac");
         add("music/Artist/Album/cover.jpg");
 
-        deleteTrackFiles([{ filePath: "Artist/Album/one.flac" }]);
+        deleteTrackFiles([track("Artist/Album/one.flac")]);
 
         expect(tree()).toContain("music/Artist/Album/cover.jpg");
     });
@@ -85,31 +96,39 @@ describe("deleteTrackFiles", () => {
 
         expect(
             deleteTrackFiles([
-                { filePath: "Artist/one.flac", removedAt: new Date() },
+                track("Artist/one.flac", { removedAt: new Date() }),
             ]),
         ).toBe(0);
         expect(tree()).toContain("music/Artist/one.flac");
     });
 
-    it("keeps a file that changed after the last scan", () => {
-        add("music/Artist/one.flac");
-        add("music/Artist/two.flac");
+    it.each([
+        ["another size", "a longer recording", 0],
+        ["the same size", "other", 60_000],
+    ])(
+        "keeps a file that was replaced by one of %s",
+        (_case, content, laterMs) => {
+            add("music/Artist/one.flac");
+            add("music/Artist/two.flac");
+            const tracks = [track("Artist/one.flac"), track("Artist/two.flac")];
+            const file = path.join(root, "music/Artist/one.flac");
+            fs.writeFileSync(file, content);
+            const changed = new Date(
+                tracks[0].fileModified.getTime() + laterMs,
+            );
+            fs.utimesSync(file, changed, changed);
 
-        expect(
-            deleteTrackFiles([
-                { filePath: "Artist/one.flac", fileSize: 999n },
-                { filePath: "Artist/two.flac", fileSize: 5n },
-            ]),
-        ).toBe(1);
-        expect(tree()).toContain("music/Artist/one.flac");
-        expect(tree()).not.toContain("music/Artist/two.flac");
-    });
+            expect(deleteTrackFiles(tracks)).toBe(1);
+            expect(tree()).toContain("music/Artist/one.flac");
+            expect(tree()).not.toContain("music/Artist/two.flac");
+        },
+    );
 
     it("does not take a backslash in a name for a folder", () => {
         add("music/Artist/A/B.flac");
         add("music/Artist/A\\B.flac");
 
-        expect(deleteTrackFiles([{ filePath: "Artist/A\\B.flac" }])).toBe(1);
+        expect(deleteTrackFiles([track("Artist/A\\B.flac")])).toBe(1);
         expect(tree()).toContain("music/Artist/A/B.flac");
     });
 
@@ -119,9 +138,9 @@ describe("deleteTrackFiles", () => {
 
         expect(
             deleteTrackFiles([
-                { filePath: "../outside.flac" },
-                { filePath: "Artist/../../outside.flac" },
-                { filePath: outside },
+                track("../outside.flac"),
+                track("Artist/../../outside.flac"),
+                track(outside),
             ]),
         ).toBe(0);
         expect(fs.existsSync(outside)).toBe(true);

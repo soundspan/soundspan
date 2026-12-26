@@ -452,7 +452,11 @@ describe("discover weekly runtime behavior", () => {
         const { prisma, axiosMock } = setupDiscoverWeeklyMocks();
         (prisma.discoveryBatch.findUnique as jest.Mock).mockResolvedValueOnce({
             id: "batch-clean",
-            jobs: [{ id: "job-1", lidarrRef: "dl-1" }],
+            jobs: [
+                { id: "job-1", metadata: { downloadId: "dl-1" } },
+                // Matched later by title, so it can belong to somebody else.
+                { id: "job-2", lidarrRef: "dl-2" },
+            ],
         });
         const settingsModule = require("../../utils/systemSettings");
         (settingsModule.getSystemSettings as jest.Mock).mockResolvedValueOnce({
@@ -470,6 +474,13 @@ describe("discover weekly runtime behavior", () => {
                         status: "warning",
                         trackedDownloadState: "importFailed",
                     },
+                    {
+                        id: 11,
+                        title: "Album Two",
+                        downloadId: "dl-2",
+                        status: "warning",
+                        trackedDownloadState: "importFailed",
+                    },
                 ],
             },
         });
@@ -480,6 +491,7 @@ describe("discover weekly runtime behavior", () => {
             "batch-clean",
         );
 
+        expect(axiosMock.delete).toHaveBeenCalledTimes(1);
         expect(axiosMock.delete).toHaveBeenCalledWith(
             "http://lidarr/api/v1/queue/10",
             expect.objectContaining({
