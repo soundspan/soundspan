@@ -3,6 +3,7 @@ import { logger } from "../../utils/logger";
 import { getSystemSettings } from "../../utils/systemSettings";
 import { discoveryBatchLogger } from "../discovery";
 import { lidarrService } from "../lidarr";
+import { hasLibraryMusic, isDownloadingElsewhere } from "./artistInUse";
 import { RecommendationStrategiesService } from "./recommendationStrategies";
 import { discoverWeeklyPrisma } from "./state";
 
@@ -112,11 +113,12 @@ export class LidarrCleanupService extends RecommendationStrategiesService {
     /**
      * Cleanup artists from Lidarr that failed during discovery
      * Only removes artists that:
+     * - Have the discovery tag, so discovery added them
      * - Had ALL their downloads fail in this batch
-     * - Don't have any other music in the user's library
+     * - Don't have any other music in the library or from discovery
      *
-     * NOTE: With tag-based tracking, we simply remove artists with the discovery tag
-     * who don't have successful downloads. The tag is the source of truth.
+     * Files are never deleted. Nothing of a failed download was imported, so
+     * files of such an artist would belong to somebody.
      */
     protected async cleanupFailedArtists(batchId: string): Promise<void> {
         logger.debug(
@@ -130,14 +132,15 @@ export class LidarrCleanupService extends RecommendationStrategiesService {
 
         if (!batch) return;
 
-        // Build set of artists with successful downloads in this batch
+        // Build sets of artists with and without successful downloads in this batch
         const successfulArtistMbids = new Set<string>();
+        const batchArtistMbids = new Set<string>();
         for (const job of batch.jobs) {
+            const metadata = job.metadata as any;
+            if (!metadata?.artistMbid) continue;
+            batchArtistMbids.add(metadata.artistMbid);
             if (job.status === "completed") {
-                const metadata = job.metadata as any;
-                if (metadata?.artistMbid) {
-                    successfulArtistMbids.add(metadata.artistMbid);
-                }
+                successfulArtistMbids.add(metadata.artistMbid);
             }
         }
 
@@ -185,19 +188,24 @@ export class LidarrCleanupService extends RecommendationStrategiesService {
                 continue;
             }
 
-            // Keep if artist has ACTIVE discovery albums from other weeks
+            // Another batch can still download albums of the other artists
+            if (!batchArtistMbids.has(artistMbid)) {
+                kept++;
+                continue;
+            }
+
+            // Keep if artist has ACTIVE discovery albums, also of another user
             const hasActiveOther =
                 await discoverWeeklyPrisma.discoveryAlbum.findFirst({
-                    where: {
-                        artistMbid,
-                        status: "ACTIVE",
-                        weekStartDate: { not: batch.weekStart },
-                    },
+                    where: { artistMbid, status: "ACTIVE" },
                 });
 
-            if (hasActiveOther) {
+            if (
+                hasActiveOther ||
+                (await isDownloadingElsewhere(batchId, artistMbid))
+            ) {
                 logger.debug(
-                    `   Keeping ${artistName} - has active albums from other batches`,
+                    `   Keeping ${artistName} - another batch uses it`,
                 );
                 kept++;
                 continue;
@@ -205,9 +213,23 @@ export class LidarrCleanupService extends RecommendationStrategiesService {
 
             // Artist has discovery tag, no successful downloads, no liked albums = remove
             try {
+                // A failed check keeps the artist.
+                if (
+                    await hasLibraryMusic({
+                        mbid: artistMbid,
+                        name: artistName,
+                    })
+                ) {
+                    logger.debug(
+                        `   Keeping ${artistName} - has library music (removing tag)`,
+                    );
+                    kept++;
+                    await lidarrService.removeDiscoveryTagByMbid(artistMbid);
+                    continue;
+                }
                 const result = await lidarrService.deleteArtistById(
                     lidarrArtist.id,
-                    true,
+                    false,
                 );
                 if (result.success) {
                     logger.debug(` Removed: ${artistName}`);
@@ -303,20 +325,14 @@ export class LidarrCleanupService extends RecommendationStrategiesService {
                 // Check if artist has any remaining albums in Lidarr
                 const albums = await lidarrService.getArtistAlbums(artistMbid);
 
-                // Check if artist has native library content (real user library)
-                const hasNativeOwnedAlbums =
-                    await discoverWeeklyPrisma.ownedAlbum.findFirst({
-                        where: {
-                            artist: { mbid: artistMbid },
-                            source: "native_scan",
-                        },
-                    });
-
-                if (!albums || (albums.length === 0 && !hasNativeOwnedAlbums)) {
+                if (
+                    albums?.length === 0 &&
+                    !(await hasLibraryMusic({ mbid: artistMbid }))
+                ) {
                     // No albums left, remove artist
                     const result = await lidarrService.deleteArtist(
                         artistMbid,
-                        true,
+                        false,
                     );
                     if (result.success) {
                         logger.debug(` Removed empty artist: ${artistMbid}`);

@@ -760,6 +760,11 @@ describe("discover weekly runtime behavior", () => {
                     status: "failed",
                     metadata: { artistMbid: "artist-active-other" },
                 },
+                {
+                    id: "job-failed-too",
+                    status: "failed",
+                    metadata: { artistMbid: "artist-delete-error" },
+                },
             ],
         });
         (lidarrService.getDiscoveryArtists as jest.Mock).mockResolvedValueOnce([
@@ -798,7 +803,12 @@ describe("discover weekly runtime behavior", () => {
             ),
         ).resolves.toBeUndefined();
 
-        expect(lidarrService.deleteArtistById).toHaveBeenCalledWith(22, true);
+        expect(lidarrService.deleteArtistById).toHaveBeenCalledTimes(1);
+        expect(lidarrService.deleteArtistById).toHaveBeenCalledWith(22, false);
+        // Albums of the same week count as well.
+        expect(prisma.discoveryAlbum.findFirst).toHaveBeenCalledWith({
+            where: { artistMbid: "artist-active-other", status: "ACTIVE" },
+        });
         expect(discoveryBatchLogger.info).toHaveBeenCalledWith(
             "batch-cleanup-edges",
             expect.stringContaining("failed artists removed"),

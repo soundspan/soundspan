@@ -64,6 +64,7 @@ export function setupDiscoverWeeklyMocks() {
             update: jest.fn(async () => undefined),
         },
         downloadJob: {
+            findFirst: jest.fn(async () => null),
             findMany: jest.fn(async () => []),
             update: jest.fn(async () => undefined),
             updateMany: jest.fn(async () => ({ count: 0 })),

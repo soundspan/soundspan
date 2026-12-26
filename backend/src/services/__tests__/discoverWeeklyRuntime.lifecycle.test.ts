@@ -526,6 +526,11 @@ describe("discover weekly runtime behavior", () => {
                 artistName: "Failed Artist",
                 foreignArtistId: "artist-failed",
             },
+            {
+                id: 4,
+                artistName: "Artist Of Another Batch",
+                foreignArtistId: "artist-elsewhere",
+            },
         ]);
         (prisma.discoveryAlbum.findFirst as jest.Mock).mockImplementation(
             async (query: any) => {
@@ -548,12 +553,63 @@ describe("discover weekly runtime behavior", () => {
         expect(lidarrService.removeDiscoveryTagByMbid).toHaveBeenCalledWith(
             "artist-liked",
         );
-        expect(lidarrService.deleteArtistById).toHaveBeenCalledWith(3, true);
+        // Only the failed artist of this batch goes, and never its files.
+        expect(lidarrService.deleteArtistById).toHaveBeenCalledTimes(1);
+        expect(lidarrService.deleteArtistById).toHaveBeenCalledWith(3, false);
         expect(discoveryBatchLogger.info).toHaveBeenCalledWith(
             "batch-artists",
             expect.stringContaining("failed artists removed"),
         );
     });
+
+    type Lookup = () => Promise<{ id: string } | null>;
+    const nothing: Lookup = async () => null;
+    const row: Lookup = async () => ({ id: "row" });
+    const outage: Lookup = () => Promise.reject(new Error("database down"));
+
+    it.each([
+        ["with library music", row, nothing],
+        ["that another batch downloads", nothing, row],
+        ["when the library cannot be checked", outage, nothing],
+    ])(
+        "never deletes an artist %s from Lidarr",
+        async (_case, lookUp, findJob = async () => null) => {
+            const { prisma, lidarrService } = setupDiscoverWeeklyMocks();
+            (prisma.downloadJob.findFirst as jest.Mock).mockImplementation(
+                findJob,
+            );
+            (prisma.discoveryBatch.findUnique as jest.Mock).mockResolvedValue({
+                id: "batch-owned",
+                weekStart: new Date("2026-02-16T00:00:00.000Z"),
+                jobs: [
+                    {
+                        id: "job-failed",
+                        status: "failed",
+                        metadata: { artistMbid: "artist-owned" },
+                    },
+                ],
+            });
+            (lidarrService.getDiscoveryArtists as jest.Mock).mockResolvedValue([
+                {
+                    id: 7,
+                    artistName: "Owned Artist",
+                    foreignArtistId: "artist-owned",
+                },
+            ]);
+            (prisma.discoveryAlbum.findFirst as jest.Mock).mockResolvedValue(
+                null,
+            );
+            (prisma.artist.findFirst as jest.Mock).mockImplementation(lookUp);
+
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const { discoverWeeklyService } = require("../discoverWeekly");
+            await (discoverWeeklyService as any).cleanupFailedArtists(
+                "batch-owned",
+            );
+
+            expect(lidarrService.deleteArtistById).not.toHaveBeenCalled();
+        },
+    );
 
     it("checks artist presence in library by mbid and by name", async () => {
         const { prisma } = setupDiscoverWeeklyMocks();
@@ -1003,7 +1059,7 @@ describe("discover weekly runtime behavior", () => {
         );
         expect(lidarrService.deleteArtist).toHaveBeenCalledWith(
             "artist-extra",
-            true,
+            false,
         );
     });
 
