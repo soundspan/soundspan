@@ -61,6 +61,16 @@ New Releases For You and Release Radar share the modules in `backend/src/service
 
 `backend/src/workers/processors/releaseLookupProcessor.ts` runs one lookup. It stops at the first failed query, because MusicBrainz answers every client with an error while it is busy. The next job continues with the artists that waited longest.
 
+## Trending Now
+
+`backend/src/services/listenerDiscovery/trendingSongs.ts` serves the global chart in the order that fits one listener. It reads stored rows only.
+
+- `chartSongs.ts` keeps the chart in `ChartSong` for all listeners. Only the worker calls it. Last.fm names the songs, and Deezer adds the album, length, ISRC and cover of songs that are new in the chart.
+- `trendingPolicy.ts` holds the pure rules: which rows count, how well an artist fits, and the order of one day. `seedNeighbors.ts` reads the stored similar artists for it and for Recommended For You.
+- `libraryCopies.ts` finds the songs that the listener dislikes under any copy, and the copy in the library or on a linked server that can play now. The browser looks up streaming copies when the row comes near the viewport.
+
+`backend/src/workers/processors/trendingChartProcessor.ts` runs every six hours for at most five minutes. A failed request keeps the stored chart, which is shown for up to seven days.
+
 ## Personal station
 
 `backend/src/services/personalStation/personalStation.ts` serves the next batch. `stationPool.ts` coordinates the reads in `stationLibrary.ts`, `stationProviders.ts`, `stationHistory.ts`, `stationDislikes.ts` and `recordingLinks.ts`. `stationRanker.ts`, `stationBaseline.ts`, `stationCandidates.ts` and `recordingIdentity.ts` are pure. [The design](../../../docs/designs/personal-station.md) lists the pool, the ranking, the relaxation order and the rollout thresholds.

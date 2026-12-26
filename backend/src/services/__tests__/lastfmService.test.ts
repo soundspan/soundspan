@@ -709,6 +709,25 @@ describe("lastFmService", () => {
         expect(mockRedisGet).not.toHaveBeenCalled();
     });
 
+    it("reads the raw song chart and reports a reply without one", async () => {
+        const song = { name: "Song", artist: { name: "Artist" } };
+        mockHttpGet.mockResolvedValueOnce({
+            data: { tracks: { track: [song] } },
+        });
+        await expect(lastFmService.getChartTracks(200)).resolves.toEqual([
+            song,
+        ]);
+        expect(mockHttpGet.mock.calls[0][1].params).toMatchObject({
+            method: "chart.getTopTracks",
+            limit: 200,
+        });
+
+        mockHttpGet.mockResolvedValueOnce({ data: { error: 29 } });
+        await expect(lastFmService.getChartTracks(200)).rejects.toThrow(
+            "Last.fm chart returned no songs",
+        );
+    });
+
     it("uses fanart, deezer, and Last.fm image fallbacks for top chart artists", async () => {
         mockRedisGet.mockResolvedValueOnce(null);
 

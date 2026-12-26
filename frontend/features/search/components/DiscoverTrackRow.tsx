@@ -1,11 +1,13 @@
 import { memo } from "react";
 import Image from "next/image";
 import { Music, Play } from "lucide-react";
+import { PeerBadge } from "@/components/ui/PeerBadge";
 import { RemoteSourceBadges } from "@/components/ui/RemoteSourceBadges";
 import { TrackOverflowMenu } from "@/components/ui/TrackOverflowMenu";
 import { api } from "@/lib/api";
 import { formatTime } from "@/utils/formatTime";
 import {
+    isPlayableRow,
     streamingSources,
     toDiscoverPlaybackTrack,
 } from "../discoverTrackPlayback";
@@ -57,7 +59,7 @@ function RowCover({
     );
 }
 
-/** One external song in the search results. */
+/** One song of an external list. The library can have it too. */
 export const DiscoverTrackRow = memo(function DiscoverTrackRow({
     track,
     rowKey,
@@ -65,7 +67,8 @@ export const DiscoverTrackRow = memo(function DiscoverTrackRow({
     match,
     onActivate,
 }: DiscoverTrackRowProps) {
-    const playable = match !== null;
+    const playable = isPlayableRow(track, match);
+    const { libraryTrack } = track;
     const activate = () => onActivate(track, rowKey, match);
 
     return (
@@ -85,7 +88,7 @@ export const DiscoverTrackRow = memo(function DiscoverTrackRow({
             aria-label={
                 playable
                     ? `Play ${track.name} by ${track.artist ?? ""}`
-                    : `Go to ${track.artist ?? "artist"}`
+                    : `${track.name}: go to ${track.artist ?? "artist"}`
             }
         >
             <RowCover track={track} playable={playable} />
@@ -95,6 +98,12 @@ export const DiscoverTrackRow = memo(function DiscoverTrackRow({
                     <RemoteSourceBadges
                         sources={streamingSources(track, match)}
                     />
+                    {libraryTrack?.peer && (
+                        <PeerBadge
+                            peerName={libraryTrack.peer.name}
+                            online={libraryTrack.peer.online}
+                        />
+                    )}
                 </p>
                 <p className="text-xs text-gray-400 truncate">
                     {track.artist}
@@ -114,19 +123,21 @@ export const DiscoverTrackRow = memo(function DiscoverTrackRow({
                 ) : null}
                 <TrackOverflowMenu
                     track={toDiscoverPlaybackTrack(track, rowKey, match)}
-                    isShareable={false}
+                    isShareable={libraryTrack !== undefined}
                     showPlayNext={playable}
                     showAddToQueue={playable}
                     showAddToPlaylist={playable}
-                    showMatchVibe={false}
-                    showVibeMap={false}
+                    showMatchVibe={libraryTrack !== undefined}
+                    showVibeMap={libraryTrack !== undefined}
                     // First, because a late match adds playback items below.
                     extraItemsBefore={
-                        <ExternalSongActions
-                            rowKey={rowKey}
-                            track={track}
-                            match={match}
-                        />
+                        libraryTrack ? null : (
+                            <ExternalSongActions
+                                rowKey={rowKey}
+                                track={track}
+                                match={match}
+                            />
+                        )
                     }
                 />
             </div>

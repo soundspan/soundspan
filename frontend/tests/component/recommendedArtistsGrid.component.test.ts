@@ -206,6 +206,20 @@ test("looks up a missing picture only once the card comes near", async () => {
     );
 });
 
+test("hiding an artist and undoing it refresh Trending Now", async () => {
+    const key = ["recommendations", "trending"];
+    const isStale = () => client.getQueryState(key)?.isInvalidated;
+    const host = await render([suggestion()]);
+    client.setQueryData(key, { songs: [] });
+    await clickHide(host);
+    assert.equal(isStale(), true);
+    client.setQueryData(key, { songs: [] });
+    const [, options] = toastSuccess.mock.calls[0].arguments;
+    await React.act(async () => options.action.onClick());
+    await settle();
+    assert.equal(isStale(), true);
+});
+
 test("hides an artist and undoes it from the toast", async () => {
     const host = await render([suggestion(), suggestion({ id: "s2" })]);
     await clickHide(host);

@@ -103,7 +103,7 @@ export function useHideRelease() {
         hide: ({ albumMbid }) => api.hideRelease(albumMbid),
         unhide: ({ albumMbid }) => api.unhideRelease(albumMbid),
         nameOf: ({ title }) => title,
-        listKey: queryKeys.releaseLists(),
+        listKeys: [queryKeys.releaseLists()],
         remove: removeFromLists,
     });
 }

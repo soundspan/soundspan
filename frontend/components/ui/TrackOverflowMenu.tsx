@@ -295,7 +295,7 @@ export function TrackOverflowMenu({
                     type="button"
                     onClick={handleToggle}
                     className={cn(
-                        "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 rounded-full p-2 transition-colors",
+                        "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 rounded-full p-2 transition-colors",
                         isOpen
                             ? "bg-[#2a2a2a] text-white"
                             : "text-gray-400 hover:bg-[#2a2a2a] hover:text-white",

@@ -24,7 +24,8 @@ export function useHideSuggestion() {
         hide: ({ id }) => api.hideSuggestion(id),
         unhide: ({ id }) => api.unhideSuggestion(id),
         nameOf: ({ name }) => name,
-        listKey: queryKeys.forYou(),
+        // Trending Now leaves out hidden artists too.
+        listKeys: [queryKeys.forYou(), queryKeys.trendingSongs()],
         remove: (client, { id }) => removeFromShelf(client, id),
     });
 }

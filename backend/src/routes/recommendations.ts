@@ -10,6 +10,10 @@ import {
     listNewReleases,
     MAX_NEW_RELEASES,
 } from "../services/listenerDiscovery/newReleases";
+import {
+    listTrendingSongs,
+    MAX_TRENDING_SONGS,
+} from "../services/listenerDiscovery/trendingSongs";
 import { loadTrackRecommendations } from "../services/trackRecommendations";
 import { logger } from "../utils/logger";
 import { prismaErrorSummary } from "../utils/prismaErrors";
@@ -240,6 +244,81 @@ async function handleNewReleases(req: Request, res: Response) {
     res.json(await listNewReleases(req.user!.id, limit));
 }
 router.get("/releases", asyncHandler(handleNewReleases));
+
+/**
+ * @openapi
+ * /api/recommendations/trending:
+ *   get:
+ *     summary: Get the global song chart in the order that fits the caller
+ *     description: >
+ *       Songs of artists that the caller plays, or of similar ones, come first
+ *       in an order that changes once a day. The others follow in chart order.
+ *       Disliked songs and artists, and artists that the caller hid, are left
+ *       out. The request reads stored data only and never contacts a provider.
+ *     tags: [Recommendations]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           default: 20
+ *           minimum: 1
+ *           maximum: 20
+ *         description: Maximum number of songs to return
+ *     responses:
+ *       200:
+ *         description: >
+ *           Songs of the chart. The list is empty until the server has a
+ *           Last.fm key and has read the chart.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [songs]
+ *               properties:
+ *                 songs:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     required: [id, title, artist, album, durationSec, isrc, coverUrl, libraryTrack]
+ *                     properties:
+ *                       id:
+ *                         type: string
+ *                       title:
+ *                         type: string
+ *                       artist:
+ *                         type: string
+ *                       album:
+ *                         type: string
+ *                         nullable: true
+ *                       durationSec:
+ *                         type: integer
+ *                         nullable: true
+ *                       isrc:
+ *                         type: string
+ *                         nullable: true
+ *                       coverUrl:
+ *                         type: string
+ *                         nullable: true
+ *                       libraryTrack:
+ *                         type: object
+ *                         nullable: true
+ *                         description: The copy in the library or on a linked server, ready to play
+ *       401:
+ *         description: Not authenticated
+ */
+async function handleTrending(req: Request, res: Response) {
+    const limit = parseBoundedInt(
+        req.query.limit,
+        MAX_TRENDING_SONGS,
+        1,
+        MAX_TRENDING_SONGS,
+    );
+    res.json({ songs: await listTrendingSongs(req.user!.id, limit) });
+}
+router.get("/trending", asyncHandler(handleTrending));
 
 /**
  * @openapi

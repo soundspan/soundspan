@@ -1,3 +1,4 @@
+import type { Track } from "@/lib/audio-state-context";
 import type { StreamingCopy } from "@/lib/searchMatchStore";
 import type { Track as LibraryBrowseTrack } from "@/features/library/types";
 import type { SongFacts } from "./songIdentity";
@@ -134,6 +135,8 @@ export interface DiscoverResult {
     youtubeVideoId?: string;
     /** What each service calls its copy. A row can show another catalog's facts. */
     copies?: { tidal?: StreamingCopy; youtube?: StreamingCopy };
+    /** Set when the library or a linked server has this song. It plays first. */
+    libraryTrack?: Track;
 }
 
 export interface AliasInfo {

@@ -4,13 +4,13 @@
  */
 import { isValidMbid } from "../../utils/musicIds";
 import { isPlainObject } from "../../utils/plainObject";
-import { getSeededRandom } from "../artistSlotAllocation";
 import {
     artistKey,
     type TasteProfile,
 } from "../listenerTaste/tasteProfilePolicy";
 import { filterLibraryArtistReleaseGroups } from "../metadata/discographyFiltering";
 import type { MusicBrainzReleaseGroupSearchResult } from "../musicbrainz";
+import { seededShare } from "./seededShare";
 import { REST_DAYS, restShare } from "./suggestionPolicy";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -189,18 +189,6 @@ export interface ReleaseDraw {
     userId: string;
     day: Date;
     size: number;
-}
-
-/**
- * A stable number above 0 and up to 1 for a seed. The mixing steps (the
- * finalizer of MurmurHash3) spread seeds that differ in the date only.
- */
-function seededShare(seed: string): number {
-    let bits = getSeededRandom(seed);
-    bits = Math.imul(bits ^ (bits >>> 16), 0x85ebca6b);
-    bits = Math.imul(bits ^ (bits >>> 13), 0xc2b2ae35);
-    bits ^= bits >>> 16;
-    return ((bits >>> 0) + 1) / 2 ** 32;
 }
 
 /**

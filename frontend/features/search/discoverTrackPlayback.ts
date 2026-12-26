@@ -1,4 +1,6 @@
+import type { Track } from "@/lib/audio-state-context";
 import type { StreamingService } from "@/lib/api/settings";
+import { getArtistRouteParam } from "@/utils/artistRoute";
 import { resolvePreferenceTrackId } from "@/lib/trackRef";
 import type { RemoteBadgeSource } from "@/components/ui/RemoteSourceBadges";
 import type { SearchProviderMatch } from "@/lib/searchMatchStore";
@@ -32,16 +34,36 @@ export function ownStreamingMatch(
 
 const SERVICE_OF = { tidal: "tidal", youtube: "ytmusic" } as const;
 
+/** Report whether a row plays in place. Other rows open the artist page. */
+export function isPlayableRow(
+    track: DiscoverResult,
+    match: SearchProviderMatch | null,
+): boolean {
+    return track.libraryTrack !== undefined || match !== null;
+}
+
+/** Link to the artist of an external song. Null when the song names none. */
+export function discoverArtistHref(track: DiscoverResult): string | null {
+    if (!track.artist) return null;
+    const routeParam =
+        getArtistRouteParam(
+            { name: track.artist },
+            { preferLibraryId: false },
+        ) || encodeURIComponent(track.artist);
+    return `/artist/${routeParam}`;
+}
+
 /**
  * Describe a song for text matching. It asks only the services that come before
- * the one that the search found it on. Null when there are none, or when the
- * song has no artist.
+ * the one that the search found it on. Null when there are none, when the song
+ * has no artist, or when the library has it.
  */
 export function toMatchTarget(
     track: DiscoverResult,
     key: string,
     order: readonly StreamingService[],
 ): SearchMatchTarget | null {
+    if (track.libraryTrack) return null;
     const own = ownStreamingMatch(track, order);
     const services = own
         ? order.slice(0, order.indexOf(SERVICE_OF[own.source]))
@@ -70,14 +92,16 @@ export function streamingSources(
 }
 
 /**
- * Build the player track for a song, with its streaming copy when it has one.
+ * Build the player track for a song: the library's own track, or the streaming
+ * copy when the song has one.
  * Playlists save these facts for every listener, so they must be the copy's.
  */
 export function toDiscoverPlaybackTrack(
     track: DiscoverResult,
     key: string,
     match: SearchProviderMatch | null,
-) {
+): Track {
+    if (track.libraryTrack) return track.libraryTrack;
     const shown = {
         title: track.name,
         artist: track.artist ?? "",

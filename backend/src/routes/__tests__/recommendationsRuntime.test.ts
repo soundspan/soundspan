@@ -58,6 +58,12 @@ jest.mock("../../services/listenerDiscovery/newReleases", () => ({
     listNewReleases: (...args: unknown[]) => mockListReleases(...args),
 }));
 
+const mockListTrending = jest.fn();
+jest.mock("../../services/listenerDiscovery/trendingSongs", () => ({
+    MAX_TRENDING_SONGS: 20,
+    listTrendingSongs: (...args: unknown[]) => mockListTrending(...args),
+}));
+
 import router from "../recommendations";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
@@ -192,6 +198,19 @@ describe("recommendations routes runtime", () => {
         await getGetHandler("/releases")(req, res);
         expect(mockListReleases).toHaveBeenCalledWith("u1", expected);
         expect(res.body).toEqual(shelf);
+    });
+
+    it.each([
+        [undefined, 20],
+        ["0", 1],
+        ["900", 20],
+    ])("with limit %s asks for %i trending songs", async (limit, expected) => {
+        mockListTrending.mockResolvedValue([{ id: "song" }]);
+        const res = createRes();
+        const req = { user: { id: "u1" }, query: { limit } } as any;
+        await getGetHandler("/trending")(req, res);
+        expect(mockListTrending).toHaveBeenCalledWith("u1", expected);
+        expect(res.body).toEqual({ songs: [{ id: "song" }] });
     });
 
     it("validates seedArtistId for /recommendations", async () => {

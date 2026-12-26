@@ -1139,6 +1139,21 @@ class LastFmService {
         }
     }
 
+    /** Read the raw songs of the global chart in order. Failures propagate. */
+    async getChartTracks(limit: number): Promise<unknown[]> {
+        await this.ensureInitialized();
+        const data = await this.request({
+            method: "chart.getTopTracks",
+            api_key: this.apiKey,
+            format: "json",
+            limit,
+        });
+        // Last.fm reports some failures in a normal reply without the list.
+        if (!data?.tracks?.track)
+            throw new Error("Last.fm chart returned no songs");
+        return normalizeToArray(data.tracks.track);
+    }
+
     /**
      * Get popular artists from Last.fm charts
      */

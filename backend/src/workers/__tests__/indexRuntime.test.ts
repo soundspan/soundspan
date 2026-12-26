@@ -238,6 +238,9 @@ function mockMaintenanceProcessors() {
     jest.doMock("../processors/listenerSuggestionsProcessor", () => ({
         processListenerSuggestions,
     }));
+    jest.doMock("../processors/trendingChartProcessor", () => ({
+        processTrendingChart: jest.fn(async () => true),
+    }));
     jest.doMock("../processors/releaseLookupProcessor", () => ({
         processReleaseLookup: jest.fn(async () => 0),
     }));
@@ -688,6 +691,16 @@ describe("workers runtime behavior", () => {
             {
                 jobId: "scheduler:release-lookups:startup",
                 delay: 10 * 60_000,
+                removeOnComplete: true,
+                removeOnFail: 10,
+            },
+        );
+        expect(mocks.schedulerMaintenanceQueue.add).toHaveBeenCalledWith(
+            "trending-chart",
+            { mode: "repeat" },
+            {
+                jobId: "scheduler:trending-chart:repeat",
+                repeat: { every: 6 * 60 * 60_000 },
                 removeOnComplete: true,
                 removeOnFail: 10,
             },

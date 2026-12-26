@@ -48,6 +48,8 @@ export const SCHEDULER_JOB_IDS = {
     listenerSuggestionsRepeat: "scheduler:listener-suggestions:repeat",
     releaseLookupsStartup: "scheduler:release-lookups:startup",
     releaseLookupsRepeat: "scheduler:release-lookups:repeat",
+    trendingChartStartup: "scheduler:trending-chart:startup",
+    trendingChartRepeat: "scheduler:trending-chart:repeat",
 } as const;
 
 type SchedulerRegistration = {
@@ -382,11 +384,16 @@ export function buildSchedulerJobs(): SchedulerRegistration[] {
                 removeOnFail: 10,
             },
         },
-        // Queueing the lookups is quick, so it goes before the long job.
+        // Queueing the lookups is quick, so it goes before the long jobs.
         ...listenerJobs(
             SCHEDULER_JOB_TYPES.releaseLookups,
             SCHEDULER_JOB_IDS.releaseLookupsStartup,
             SCHEDULER_JOB_IDS.releaseLookupsRepeat,
+        ),
+        ...listenerJobs(
+            SCHEDULER_JOB_TYPES.trendingChart,
+            SCHEDULER_JOB_IDS.trendingChartStartup,
+            SCHEDULER_JOB_IDS.trendingChartRepeat,
         ),
         ...listenerJobs(
             SCHEDULER_JOB_TYPES.listenerSuggestions,

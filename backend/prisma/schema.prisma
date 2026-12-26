@@ -222,6 +222,25 @@ model ListenerRelease {
   @@index([shownOn])
 }
 
+/// A song of the current global chart. Shared by all listeners.
+model ChartSong {
+  /// Normalized artist and title
+  songKey        String    @id
+  /// Position in the chart, starting at 1
+  rank           Int
+  title          String
+  artistName     String
+  artistMbid     String?
+  album          String?
+  durationSec    Int?
+  isrc           String?
+  coverUrl       String?
+  /// When the chart last listed the song
+  listedAt       DateTime
+  /// When Deezer last answered for the album, length, ISRC and cover
+  factsCheckedAt DateTime?
+}
+
 model InviteCode {
   id        String            @id @default(cuid())
   code      String            @unique

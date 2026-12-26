@@ -5,8 +5,8 @@ import {
     MOBILE_QUICK_LINKS,
 } from "../../components/layout/socialNavigation";
 
-test("sidebar navigation has 7 items", () => {
-    assert.equal(SIDEBAR_NAVIGATION.length, 7);
+test("sidebar navigation has 8 items", () => {
+    assert.equal(SIDEBAR_NAVIGATION.length, 8);
 });
 
 test("sidebar navigation starts with Home then Explore", () => {
@@ -40,6 +40,13 @@ test("mobile quick links start with Home then Explore", () => {
     assert.equal(MOBILE_QUICK_LINKS[0].href, "/");
     assert.equal(MOBILE_QUICK_LINKS[1].name, "Explore");
     assert.equal(MOBILE_QUICK_LINKS[1].href, "/explore");
+});
+
+test("both menus reach Release Radar right after Explore", () => {
+    for (const links of [SIDEBAR_NAVIGATION, MOBILE_QUICK_LINKS]) {
+        assert.equal(links[2].name, "Release Radar");
+        assert.equal(links[2].href, "/releases");
+    }
 });
 
 test("mobile quick links include Listen Together", () => {

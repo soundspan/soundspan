@@ -12,7 +12,7 @@ interface HideWithUndoOptions<T> {
     unhide: (item: T) => Promise<unknown>;
     nameOf: (item: T) => string;
     /** Every list that can hold the item. */
-    listKey: QueryKey;
+    listKeys: readonly QueryKey[];
     /** Take the item out of the loaded lists at once. */
     remove: (client: QueryClient, item: T) => void;
 }
@@ -25,15 +25,20 @@ export function useHideWithUndo<T>({
     hide,
     unhide,
     nameOf,
-    listKey,
+    listKeys,
     remove,
 }: HideWithUndoOptions<T>) {
     const client = useQueryClient();
     // A list that was read before the change must not arrive after it.
-    const dropReads = () => client.cancelQueries({ queryKey: listKey });
+    const dropReads = () =>
+        Promise.all(
+            listKeys.map((queryKey) => client.cancelQueries({ queryKey })),
+        );
     const refresh = async () => {
         await dropReads();
-        await client.invalidateQueries({ queryKey: listKey });
+        await Promise.all(
+            listKeys.map((queryKey) => client.invalidateQueries({ queryKey })),
+        );
     };
     const undo = useMutation({
         mutationFn: unhide,

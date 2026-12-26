@@ -50,6 +50,7 @@ Start-here guide for `frontend/features/search`.
 | `hooks/useLoadMoreOnScroll.ts` | hooks |
 | `hooks/useProviderPages.ts` | hooks |
 | `hooks/useSearchData.ts` | hooks |
+| `hooks/useStreamingMatches.ts` | streaming copy of each external song, shared with Trending Now on Explore |
 | `hooks/useSearchTrackMatches.ts` | hooks |
 | `hooks/useSoulseekSearch.ts` | hooks |
 | `hooks/useYouTubePlaylist.ts` | hooks |

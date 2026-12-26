@@ -4,16 +4,17 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Virtuoso, type ListRange } from "react-virtuoso";
 import { useAudioControls } from "@/lib/audio-controls-context";
-import { useFeatures } from "@/lib/features-context";
 import { isAndroidTV } from "@/lib/tv-utils";
-import { getArtistRouteParam } from "@/utils/artistRoute";
 import {
-    ownStreamingMatch,
+    discoverArtistHref,
+    isPlayableRow,
     toDiscoverPlaybackTrack,
-    toMatchTarget,
 } from "../discoverTrackPlayback";
 import type { SearchProviderMatch } from "@/lib/searchMatchStore";
-import { useSearchTrackMatches } from "../hooks/useSearchTrackMatches";
+import {
+    type DiscoverRow,
+    useStreamingMatches,
+} from "../hooks/useStreamingMatches";
 import type { DiscoverResult } from "../types";
 import { DiscoverTrackRow } from "./DiscoverTrackRow";
 
@@ -27,16 +28,6 @@ interface DiscoverTracksListProps {
     limit?: number | null;
     /** Mount only the rows near the screen. For lists that grow on scroll. */
     windowed?: boolean;
-}
-
-function getTrackArtistHref(track: DiscoverResult): string | null {
-    if (!track.artist) return null;
-    const routeParam =
-        getArtistRouteParam(
-            { name: track.artist },
-            { preferLibraryId: false },
-        ) || encodeURIComponent(track.artist);
-    return `/artist/${routeParam}`;
 }
 
 function rowKey(track: DiscoverResult, index: number): string {
@@ -57,27 +48,19 @@ function useVisibleRange() {
     return { range, onRangeChange: setScrolledTo };
 }
 
-/** Resolve the streaming copy of a row. A match comes from a preferred service. */
-function useRowMatches(tracks: DiscoverResult[], range: ListRange | null) {
-    const { streamingServiceOrder } = useFeatures();
-    const targets = useMemo(() => {
+/** The rows on screen, or all rows without a range. */
+function useRowsInRange(
+    tracks: DiscoverResult[],
+    range: ListRange | null,
+): DiscoverRow[] {
+    return useMemo(() => {
         const first = range?.startIndex ?? 0;
         const last = range?.endIndex ?? tracks.length - 1;
-        return tracks.slice(first, last + 1).flatMap((track, offset) => {
-            const target = toMatchTarget(
-                track,
-                rowKey(track, first + offset),
-                streamingServiceOrder,
-            );
-            return target ? [target] : [];
-        });
-    }, [tracks, range, streamingServiceOrder]);
-    const { matchOf } = useSearchTrackMatches(targets);
-    return (track: DiscoverResult, key: string) => {
-        const target = toMatchTarget(track, key, streamingServiceOrder);
-        const match = target && matchOf(target);
-        return match ?? ownStreamingMatch(track, streamingServiceOrder);
-    };
+        return tracks.slice(first, last + 1).map((track, offset) => ({
+            track,
+            key: rowKey(track, first + offset),
+        }));
+    }, [tracks, range]);
 }
 
 /**
@@ -106,7 +89,9 @@ export function DiscoverTracksList({
         () => (limit === null ? tracks : tracks.slice(0, limit)),
         [tracks, limit],
     );
-    const matchOf = useRowMatches(visibleTracks, isWindowed ? range : null);
+    const matchOf = useStreamingMatches(
+        useRowsInRange(visibleTracks, isWindowed ? range : null),
+    );
 
     const handleActivate = useCallback(
         (
@@ -114,11 +99,11 @@ export function DiscoverTracksList({
             key: string,
             match: SearchProviderMatch | null,
         ) => {
-            if (match) {
+            if (isPlayableRow(track, match)) {
                 playTracks([toDiscoverPlaybackTrack(track, key, match)], 0);
                 return;
             }
-            const artistHref = getTrackArtistHref(track);
+            const artistHref = discoverArtistHref(track);
             if (artistHref) router.push(artistHref);
         },
         [playTracks, router],

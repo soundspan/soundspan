@@ -11,6 +11,7 @@ import { decodeFederationIdentity } from "../../utils/federationDedup";
 import { isRealArtistMbid, isValidMbid } from "../../utils/musicIds";
 import { stripDelimitedSegments } from "../../utils/stripDelimitedSegments";
 import { artistKey } from "../listenerTaste/tasteProfilePolicy";
+import { encodeForPeers, inBothCases } from "./libraryIdentity";
 
 /** The identity of a release. */
 export interface ReleaseIdentity {
@@ -28,8 +29,6 @@ const IN_LIBRARY = {
     tracks: { some: { removedAt: null, ...TRACK_BROWSE_WHERE } },
 } satisfies Prisma.AlbumWhereInput;
 
-/** The federation jobs serve no more peers either. */
-const MAX_PEERS = 500;
 const IDENTITIES_PER_QUERY = 5_000;
 
 const HAS_SYNTHETIC_ID = {
@@ -96,24 +95,12 @@ function canBe(album: AlbumRow, release: ReleaseIdentity): boolean {
     return isSameArtist(album, release);
 }
 
-/** File tags can write an id in upper case, and the database compares exactly. */
-const inBothCases = (ids: readonly string[]): string[] => [
-    ...new Set(ids.flatMap((id) => [id, id.toUpperCase()])),
-];
-
 /**
  * Albums of peers that carry one of the ids in the encoded form, which
  * `decodeFederationIdentity` reads. Their artist can have another name here.
  */
 async function findEncodedAlbums(rgMbids: readonly string[]) {
-    const peers = await prisma.federationPeer.findMany({
-        select: { id: true },
-        take: MAX_PEERS,
-    });
-    const encoded = rgMbids.map((id) => Buffer.from(id).toString("base64url"));
-    const identities = peers.flatMap(({ id }) =>
-        encoded.map((value) => `federation:${id}:${value}`),
-    );
+    const identities = await encodeForPeers(rgMbids);
     const found: string[] = [];
     for (const batch of chunkArray(identities, IDENTITIES_PER_QUERY)) {
         const rows = await prisma.album.findMany({

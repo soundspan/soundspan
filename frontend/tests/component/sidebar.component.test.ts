@@ -191,6 +191,7 @@ test("keeps prefetch enabled for primary sidebar navigation links", async () => 
 
     const navHrefs = [
         "/explore",
+        "/releases",
         "/library",
         "/listen-together",
         "/audiobooks",

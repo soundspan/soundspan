@@ -122,6 +122,21 @@ function endsInDashLabel(text: string): boolean {
     return lastOf([" - ", " – ", " — "]) > lastOf(["(", ")", "[", "]"]);
 }
 
+const WITH_LABEL = /([([])with ([^()[\]]+)(?=[)\]])/gi;
+// With one of these words, "(with A)" names an arrangement.
+const ARRANGEMENT =
+    /\b(?:strings|orchestras?|orchestral|philharmonic|symphony|ensemble|choir|chorus|band|section|piano|keys|organ|synths?|guitars?|ukulele|banjo|harp|violins?|cellos?|flute|horns?|brass|trumpet|sax(?:ophone)?|bass|drums|percussion|beats|reverb|echo|effects|rain|sounds?|backing|audience|vocals?|lyrics|intro|outro|dialogue|commentary|interview)\b/i;
+
+/** Write "(with A)" as a guest credit, unless it names another recording. */
+function creditWithGuest(title: string): string {
+    return title.replace(WITH_LABEL, (label, bracket: string, text: string) => {
+        const words = text.replace(/\blittle mix\b/gi, "");
+        return ARRANGEMENT.test(words) || OTHER_VERSION.test(words)
+            ? label
+            : `${bracket}feat. ${text}`;
+    });
+}
+
 /** Put a guest credit of the plain text into brackets, up to the next label. */
 function bracketGuest(title: string): string {
     const found = title.search(PLAIN_GUEST);
@@ -153,7 +168,8 @@ function readLabels(title: string, hasVersion: boolean): SongTitle {
         return ` ${kept.join(" ")} `;
     };
     const spaced = title.trim().split(/\s+/).join(" ");
-    const [name, ...tails] = bracketGuest(spaced).split(LABELS);
+    const credited = bracketGuest(creditWithGuest(spaced));
+    const [name, ...tails] = credited.split(LABELS);
     const plain = [name];
     const rest = tails.map((part) => {
         if (/^[([]/.test(part)) return readLabel(part.slice(1, -1));

@@ -64,6 +64,7 @@ jest.mock("../../../utils/redis", () => ({
 
 import { BudgetExpiredError } from "../../../utils/withTimeout";
 import { searchCatalog, type CatalogSearchRequest } from "../catalogSearch";
+import { findDeezerSong } from "../deezerCatalog";
 
 function request(
     provider: CatalogSearchRequest["provider"],
@@ -612,5 +613,16 @@ describe("caching and time limits", () => {
         await expect(searchCatalog(request("deezer"))).resolves.toMatchObject({
             items: [{ id: "deezer:1" }],
         });
+    });
+});
+
+it("finds one known song on Deezer with a plain text search", async () => {
+    mockDeezerSearch.mockResolvedValueOnce([deezerRow(1)]);
+    await expect(findDeezerSong("Radiohead", "Creep")).resolves.toEqual([
+        expect.objectContaining({ title: "Song 1", isrc: "GBAYE9700105" }),
+    ]);
+    expect(mockDeezerSearch).toHaveBeenCalledWith("track", "Radiohead Creep", {
+        limit: 10,
+        index: 0,
     });
 });

@@ -1,7 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { songTitleKey, songVersionKey } = require("../dist/index.js");
+const {
+    readSongTitle,
+    songTitleKey,
+    songVersionKey,
+} = require("../dist/index.js");
 
 const same = [
     ["T.N.T.", "TNT"],
@@ -174,4 +178,35 @@ test("concerts with a guest stay apart in every spelling", () => {
             assertApart((city) => `Hurt (Live) [${guest}${place}${city}]`);
             assertApart((city) => `Hurt (${guest}${place}${city}) [Live]`);
         }
+});
+
+test("a guest credited as (with A) names the same song", () => {
+    const key = songTitleKey("luther");
+    for (const title of [
+        "luther (with SZA)",
+        "luther [With SZA & B]",
+        "luther (with Little Mix)",
+    ])
+        assert.equal(songTitleKey(title), key);
+    assert.equal(
+        songTitleKey("Song (with B) [Live]"),
+        songTitleKey("Song (Live)"),
+    );
+    // An arrangement is another recording, and a title can have the word.
+    for (const title of [
+        "luther (with Strings)",
+        "luther (with the London Symphony Orchestra)",
+        "luther (With Lyrics)",
+        "luther (with Acoustic Guitar)",
+        "luther (with Live Audience)",
+        "luther (with Horns)",
+        "luther [with Saxophone]",
+        "luther (with Reverb)",
+        "luther (with Instrumental Backing)",
+    ])
+        assert.notEqual(songTitleKey(title), key);
+    assert.equal(
+        readSongTitle("With or Without You").name,
+        "With or Without You",
+    );
 });

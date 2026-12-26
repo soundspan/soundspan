@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
+    Calendar,
     Compass,
     Download,
     Heart,
@@ -98,6 +99,7 @@ export function MobileSidebar({
     const quickLinkIcons: Record<string, typeof Compass> = {
         "/": Home,
         "/explore": Compass,
+        "/releases": Calendar,
         "/discover": Compass,
         "/import": Download,
         "/playlist/my-liked": Heart,

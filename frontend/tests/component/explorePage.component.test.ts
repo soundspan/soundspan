@@ -31,7 +31,7 @@ const state = {
     newReleases: [{ albumMbid: "release-1" }],
     homeShelves: [{ title: "shelf-1" }],
     charts: { songs: [{ videoId: "v1", title: "Song 1" }] },
-    popularArtists: [{ id: "artist-3" }],
+    trending: [{ id: "song-1" }],
     moodCategories: [{ title: "Chill" }],
     genreCategories: [{ title: "Rock" }],
 };
@@ -60,7 +60,7 @@ mock.module("@/features/explore/hooks/useExploreData", {
             newReleases: state.newReleases,
             homeShelves: state.homeShelves,
             charts: state.charts,
-            popularArtists: state.popularArtists,
+            trending: state.trending,
             quickStartStations: [],
             genreStations: [],
             decadeStations: [],
@@ -140,8 +140,8 @@ mock.module("@/features/releases/components/ReleaseCollection", {
     namedExports: { ReleaseCollection: marker("release-collection") },
 });
 
-mock.module("@/features/home/components/PopularArtistsGrid", {
-    namedExports: { PopularArtistsGrid: marker("popular-artists-grid") },
+mock.module("@/features/explore/components/TrendingSongs", {
+    namedExports: { TrendingSongs: marker("trending-songs") },
 });
 
 mock.module("@/features/home/components/FeaturedPlaylistsGrid", {
@@ -216,7 +216,7 @@ beforeEach(() => {
     state.newReleases = [{ albumMbid: "release-1" }];
     state.homeShelves = [{ title: "shelf-1" }];
     state.charts = { songs: [{ videoId: "v1", title: "Song 1" }] };
-    state.popularArtists = [{ id: "artist-3" }];
+    state.trending = [{ id: "song-1" }];
     state.moodCategories = [{ title: "Chill" }];
     state.genreCategories = [{ title: "Rock" }];
 });
@@ -242,8 +242,9 @@ test("explore page renders all sections when data is populated", async () => {
     assert.match(html, /recommended-artists-grid/);
     assert.match(html, /data-href="\/releases">New Releases For You/);
     assert.match(html, /release-collection/);
-    assert.match(html, /Popular Artists/);
-    assert.match(html, /popular-artists-grid/);
+    assert.match(html, /Trending Now/);
+    assert.match(html, /trending-songs/);
+    assert.doesNotMatch(html, /Popular Artists/);
 });
 
 test("explore page shows degraded-results notice only after a query failure", async () => {
@@ -272,12 +273,12 @@ test("explore page hides new releases when empty", async () => {
     assert.doesNotMatch(html, /New Releases For You/);
 });
 
-test("explore page hides popular artists section when empty", async () => {
-    state.popularArtists = [];
+test("explore page hides Trending Now when it is empty", async () => {
+    state.trending = [];
     const ExplorePage = (await import("../../app/explore/page")).default;
     const html = renderToStaticMarkup(React.createElement(ExplorePage));
 
-    assert.doesNotMatch(html, /Popular Artists/);
+    assert.doesNotMatch(html, /Trending Now/);
 });
 
 test("explore page renders sections in correct order", async () => {
@@ -287,7 +288,7 @@ test("explore page renders sections in correct order", async () => {
     const madeForYouIdx = html.indexOf("made-for-you-section");
     const quickStartIdx = html.indexOf("Quick Start");
     const providerTabIdx = html.indexOf("provider-tab-section");
-    const popularIdx = html.indexOf("Popular Artists");
+    const trendingIdx = html.indexOf("Trending Now");
     const recommendedIdx = html.indexOf("Recommended For You");
 
     assert.ok(madeForYouIdx < quickStartIdx, "Made For You before Quick Start");
@@ -296,13 +297,10 @@ test("explore page renders sections in correct order", async () => {
         "Quick Start before Provider Tabs",
     );
     assert.ok(
-        providerTabIdx < popularIdx,
-        "Provider Tabs before Popular Artists",
+        providerTabIdx < trendingIdx,
+        "Provider Tabs before Trending Now",
     );
-    assert.ok(
-        popularIdx < recommendedIdx,
-        "Popular Artists before Recommended",
-    );
+    assert.ok(trendingIdx < recommendedIdx, "Trending Now before Recommended");
 });
 
 test("explore page does not render legacy tab navigation", async () => {
