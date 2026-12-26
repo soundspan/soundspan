@@ -46,8 +46,9 @@ interface CatalogSelection {
 /**
  * Builds the genre catalog query. Spellings that differ only by case share one
  * row and keep the most used spelling as the label. Local genres sort first.
- * Two kinds of tag are left out: artist names used as tags, as in the library
- * genre list, and tags longer than a listener can save.
+ * Three kinds of tag are left out: artist names used as tags, as in the library
+ * genre list, tags longer than a listener can save, and the marks of
+ * `utils/moodTagMarkers.ts`, which start with an underscore.
  */
 export function buildGenreCatalogQuery({
     label,
@@ -88,6 +89,7 @@ export function buildGenreCatalogQuery({
             SELECT label, SUM(tracks) AS tracks, BOOL_OR(is_local) AS is_local
             FROM trimmed
             WHERE label <> '' AND LENGTH(label) <= ${MAX_GENRE_LENGTH}
+              AND LEFT(label, 1) <> '_'
               AND ${label}
             GROUP BY label
         ), genres AS (

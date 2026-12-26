@@ -147,6 +147,8 @@ export function hasApiErrorCode(error: unknown, code: string): boolean {
 export interface ServiceTestResult {
     success?: boolean;
     version?: string;
+    /** The Last.fm key works, but its owner has no Pro subscription. */
+    needsPro?: boolean;
     error?: string;
 }
 

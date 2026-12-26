@@ -289,6 +289,7 @@ describe("enrichmentFailureService", () => {
                 entityId: "track-reopened",
                 errorMessage: "failed again",
             });
+            expect(rerecorded.retryCount).toBe(1);
 
             expect(rerecorded).toEqual(
                 expect.objectContaining({
@@ -798,6 +799,7 @@ describe("enrichmentFailureService", () => {
                 { id: "t-empty", entityType: "track", entityId: "t-4" },
                 { id: "t-null", entityType: "track", entityId: "t-5" },
                 { id: "t-missing", entityType: "track", entityId: "t-6" },
+                { id: "t-gave-up", entityType: "track", entityId: "t-7" },
             ]);
             prisma.track.findMany.mockResolvedValueOnce([
                 { id: "t-1", lastfmTags: ["dreamy"], removedAt: null },
@@ -805,6 +807,7 @@ describe("enrichmentFailureService", () => {
                 { id: "t-3", lastfmTags: ["_not_found"], removedAt: null },
                 { id: "t-4", lastfmTags: [], removedAt: null },
                 { id: "t-5", lastfmTags: null, removedAt: null },
+                { id: "t-7", lastfmTags: ["_lookup_failed"], removedAt: null },
             ]);
             prisma.enrichmentFailure.updateMany.mockResolvedValueOnce({
                 count: 4,
@@ -815,7 +818,9 @@ describe("enrichmentFailureService", () => {
 
             expect(prisma.track.findMany).toHaveBeenCalledWith({
                 where: {
-                    id: { in: ["t-1", "t-2", "t-3", "t-4", "t-5", "t-6"] },
+                    id: {
+                        in: ["t-1", "t-2", "t-3", "t-4", "t-5", "t-6", "t-7"],
+                    },
                 },
                 select: { id: true, lastfmTags: true, removedAt: true },
             });
@@ -833,7 +838,7 @@ describe("enrichmentFailureService", () => {
                     }),
                 }),
             );
-            expect(result).toEqual({ resolved: 4, checked: 6 });
+            expect(result).toEqual({ resolved: 4, checked: 7 });
         });
 
         it("resolves artist failures when artists completed or disappeared", async () => {

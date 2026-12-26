@@ -37,6 +37,7 @@ jest.mock("../../utils/logger", () => ({
     },
 }));
 
+import { LastFmAccessError } from "../lastfmAccess";
 import { resolveAlbumForExternalTrack } from "../trackAlbumResolution";
 
 const input = {
@@ -298,6 +299,16 @@ describe("resolveAlbumForExternalTrack", () => {
         expect(mockGetTrackInfo).toHaveBeenCalled();
         expect(mockGetTrackAlbum).toHaveBeenCalled();
         expect(mockRedisSetEx).not.toHaveBeenCalled();
+    });
+
+    it("caches a miss while Last.fm refuses the key", async () => {
+        mockGetTrackInfo.mockRejectedValueOnce(new LastFmAccessError("no"));
+
+        await expect(resolveAlbumForExternalTrack(input)).resolves.toEqual({
+            status: "miss",
+        });
+
+        expect(mockRedisSetEx).toHaveBeenCalled();
     });
 
     it("stops the ladder when the overall budget expires", async () => {

@@ -7,6 +7,7 @@
 
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
+import { LOOKUP_FAILED_TAG } from "../utils/moodTagMarkers";
 
 const DEFAULT_RECONCILIATION_BATCH_SIZE = 500;
 
@@ -136,7 +137,8 @@ async function findTrackFailuresToResolve(
             if (
                 track.removedAt === null &&
                 (!Array.isArray(track.lastfmTags) ||
-                    track.lastfmTags.length === 0)
+                    track.lastfmTags.length === 0 ||
+                    track.lastfmTags.includes(LOOKUP_FAILED_TAG))
             ) {
                 unfinishedIds.add(track.id);
             }
@@ -265,11 +267,10 @@ class EnrichmentFailureService {
         });
 
         if (existing) {
-            // Update existing failure - cap retry count at maxRetries to prevent unbounded increment
-            const newRetryCount = Math.min(
-                existing.retryCount + 1,
-                existing.maxRetries,
-            );
+            // Cap the count at maxRetries. A resolved failure starts over.
+            const newRetryCount = existing.resolved
+                ? 1
+                : Math.min(existing.retryCount + 1, existing.maxRetries);
 
             return (await client.enrichmentFailure.update({
                 where: { id: existing.id },

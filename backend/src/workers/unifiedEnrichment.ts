@@ -15,6 +15,7 @@ import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
 import { enrichSimilarArtist } from "./artistEnrichment";
 import { lastFmService } from "../services/lastfm";
+import { LastFmAccessError } from "../services/lastfmAccess";
 import type Redis from "ioredis";
 import { toErrorMessage } from "../utils/errors";
 import {
@@ -25,6 +26,7 @@ import { discardIORedis } from "../utils/ioredisShutdown";
 import { createIORedisClient } from "../utils/ioredis";
 import { config } from "../config";
 import { enrichmentStateService } from "../services/enrichmentState";
+import { hasMoodTags } from "../utils/moodTagMarkers";
 import { EnrichmentConflict } from "../services/enrichmentCommit";
 import { enrichmentFailureService } from "../services/enrichmentFailureService";
 import { audioAnalysisCleanupService } from "../services/audioAnalysisCleanup";
@@ -39,7 +41,7 @@ import {
 } from "./enrichmentCompletion";
 import pLimit from "p-limit";
 import { enqueueReservedWork } from "./enrichmentQueue";
-import { filterMoodTags } from "./enrichmentMoodTags";
+import { enrichTrackMoodTags, recordTrackTagFailure } from "./trackMoodTags";
 import { withTimeout } from "./enrichmentTimeout";
 import { EnrichmentCycleControl } from "./enrichmentCycleState";
 import {
@@ -343,13 +345,16 @@ export async function runFullEnrichment(options?: {
         data: { enrichmentStatus: "pending" },
     });
 
+    const canReadTags = await lastFmService.verifyReadAccess();
     await prisma.track.updateMany({
         where: ENRICHABLE_TRACK_WHERE,
         data: {
-            lastfmTags: [],
+            ...(canReadTags && { lastfmTags: [] }),
             analysisStatus: "pending",
         },
     });
+    // Every song gets all its attempts again.
+    if (canReadTags) await enrichmentFailureService.clearAllFailures("track");
 
     if (forceVibeRebuild) {
         await invalidateVibeAnalysis(
@@ -396,15 +401,21 @@ export async function resetArtistsOnly(): Promise<{ count: number }> {
 
 /**
  * Reset only mood tags (keeps artist metadata and audio analysis intact)
- * Used when user wants to re-fetch Last.fm mood tags without touching other enrichment
+ * Used when user wants to re-fetch Last.fm mood tags without touching other enrichment.
+ * Throws a LastFmAccessError when Last.fm could not send the tags again.
  */
 export async function resetMoodTagsOnly(): Promise<{ count: number }> {
+    if (!(await lastFmService.verifyReadAccess()))
+        throw new LastFmAccessError("Last.fm cannot send mood tags");
     log.debug("Resetting ONLY mood tags...");
 
     const result = await prisma.track.updateMany({
         where: ENRICHABLE_TRACK_WHERE,
         data: { lastfmTags: [] },
     });
+
+    // Every song gets all its attempts again.
+    await enrichmentFailureService.clearAllFailures("track");
 
     log.debug(`Reset mood tags for ${result.count} tracks`);
     return { count: result.count };
@@ -806,6 +817,10 @@ async function enrichTrackTagsBatch(): Promise<number> {
         `[Track Tags] Processing ${tracks.length} tracks (concurrency: ${concurrency})...`,
     );
 
+    // The key or its rights can have changed since this process last asked.
+    // Songs looked up with outdated knowledge would count as unknown.
+    await lastFmService.verifyReadAccess();
+
     // Use p-limit to control concurrency
     const limit = pLimit(concurrency);
 
@@ -825,43 +840,13 @@ async function enrichTrackTagsBatch(): Promise<number> {
                 });
 
                 try {
-                    const artistName = track.album.artist.name;
-
-                    // Add timeout to prevent hanging on rate-limited requests
-                    const trackInfo = await withTimeout(
-                        lastFmService.getTrackInfo(artistName, track.title),
-                        30000, // 30 second max per track
-                        `Timeout enriching track: ${track.title}`,
-                    );
-
-                    if (trackInfo?.toptags?.tag) {
-                        const allTags = trackInfo.toptags.tag.map(
-                            (t: any) => t.name,
+                    const tags = await enrichTrackMoodTags(track);
+                    if (hasMoodTags(tags)) {
+                        log.debug(
+                            `   ✓ ${track.title}: [${tags
+                                .slice(0, 3)
+                                .join(", ")}...]`,
                         );
-                        const moodTags = filterMoodTags(allTags);
-
-                        await prisma.track.update({
-                            where: { id: track.id },
-                            data: {
-                                lastfmTags:
-                                    moodTags.length > 0
-                                        ? moodTags
-                                        : ["_no_mood_tags"],
-                            },
-                        });
-
-                        if (moodTags.length > 0) {
-                            log.debug(
-                                `   ✓ ${track.title}: [${moodTags
-                                    .slice(0, 3)
-                                    .join(", ")}...]`,
-                            );
-                        }
-                    } else {
-                        await prisma.track.update({
-                            where: { id: track.id },
-                            data: { lastfmTags: ["_not_found"] },
-                        });
                     }
 
                     // Small delay between requests
@@ -876,20 +861,7 @@ async function enrichTrackTagsBatch(): Promise<number> {
                         error: error?.message || String(error),
                     });
 
-                    // Record failure
-                    await enrichmentFailureService.recordFailure({
-                        entityType: "track",
-                        entityId: track.id,
-                        entityName: `${track.album.artist.name} - ${track.title}`,
-                        errorMessage: error?.message || String(error),
-                        errorCode: error?.message?.includes("Timeout")
-                            ? "TIMEOUT_ERROR"
-                            : "LASTFM_ERROR",
-                        metadata: {
-                            albumId: track.albumId,
-                            filePath: track.filePath,
-                        },
-                    });
+                    await recordTrackTagFailure(track, error);
                     throw error;
                 }
             }),

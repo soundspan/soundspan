@@ -3,6 +3,7 @@ import { redisClient } from "../../utils/redis";
 import { coalesceInFlightByKey } from "../../utils/singleflight";
 import { withinBudget } from "../../utils/withTimeout";
 import { lastFmService } from "../lastfm";
+import { LastFmAccessError } from "../lastfmAccess";
 import { normalizeCacheQuery } from "../search";
 import { isYtMusicEnabled } from "../youtubeMusicCredentials";
 import {
@@ -114,16 +115,29 @@ async function loadCached(
     });
 }
 
+/** Null when Last.fm refuses the key. The first call after a restart finds out. */
+async function loadLastFmPage(
+    request: CatalogSearchRequest,
+): Promise<Page | null> {
+    try {
+        return await loadCached(cacheKey(request, "all"), () =>
+            request.type === "songs"
+                ? loadLastFmSongs(request)
+                : loadLastFmArtists(request),
+        );
+    } catch (error) {
+        if (error instanceof LastFmAccessError) return null;
+        throw error;
+    }
+}
+
 async function searchLastFm(
     request: CatalogSearchRequest,
 ): Promise<Page | null> {
-    if (!(await lastFmService.isConfigured())) return null;
+    if (!(await lastFmService.hasReadAccess())) return null;
     if (request.type === "albums") return NO_RESULTS;
-    const page = await loadCached(cacheKey(request, "all"), () =>
-        request.type === "songs"
-            ? loadLastFmSongs(request)
-            : loadLastFmArtists(request),
-    );
+    const page = await loadLastFmPage(request);
+    if (!page) return null;
     // The cached page can come from another spelling of the same search.
     return page.alias
         ? { ...page, alias: { ...page.alias, original: request.query } }

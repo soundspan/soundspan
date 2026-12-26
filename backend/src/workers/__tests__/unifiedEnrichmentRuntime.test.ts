@@ -175,6 +175,7 @@ function serviceFixtures() {
         cleanupStaleProcessing: jest.fn(async () => ({ reset: 0 })),
     };
     const lastFmService = {
+        verifyReadAccess: jest.fn(async () => true),
         getTrackInfo: jest.fn(async () => null),
     };
     const enrichSimilarArtist = jest.fn(async () => undefined);
@@ -1053,6 +1054,61 @@ describe("enrichment phases and reruns", () => {
         expect(result).toEqual({ count: 8 });
     });
 
+    it("keeps stored mood tags when Last.fm cannot send them again", async () => {
+        const { prisma, claimRedisPrimary, lastFmService } =
+            setupUnifiedEnrichmentMocks();
+        (claimRedisPrimary.set as jest.Mock).mockResolvedValue("OK");
+        (lastFmService.verifyReadAccess as jest.Mock).mockResolvedValue(false);
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const enrichment = require("../unifiedEnrichment");
+        await expect(enrichment.reRunMoodTagsOnly()).rejects.toThrow(
+            "Last.fm cannot send mood tags",
+        );
+        expect(prisma.track.updateMany).not.toHaveBeenCalled();
+
+        await enrichment.runFullEnrichment();
+        expect(prisma.track.updateMany).toHaveBeenCalledWith({
+            where: { origin: "LOCAL", removedAt: null },
+            data: { analysisStatus: "pending" },
+        });
+    });
+
+    it("checks a refused key again before it looks up songs", async () => {
+        const { prisma, claimRedisPrimary, lastFmService } =
+            setupUnifiedEnrichmentMocks();
+        (claimRedisPrimary.set as jest.Mock).mockResolvedValue("OK");
+        const order: string[] = [];
+        (lastFmService.verifyReadAccess as jest.Mock).mockImplementation(
+            async () => Boolean(order.push("verify")),
+        );
+        (lastFmService.getTrackInfo as jest.Mock).mockImplementation(
+            async () => {
+                order.push("song");
+                return null;
+            },
+        );
+        (prisma.track.findMany as jest.Mock).mockImplementation(
+            async (query?: any) =>
+                query?.include?.album
+                    ? [
+                          {
+                              id: "new",
+                              title: "New",
+                              album: { artist: { name: "Artist" } },
+                          },
+                      ]
+                    : [],
+        );
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const enrichment = require("../unifiedEnrichment");
+        await enrichment.reRunMoodTagsOnly();
+
+        // Once before the tags are cleared, once before the lookups.
+        expect(order).toEqual(["verify", "verify", "song"]);
+    });
+
     it("runs a claimed full enrichment cycle without crashing when no pending artist/track rows exist", async () => {
         const {
             claimRedisPrimary,
@@ -1425,6 +1481,52 @@ describe("enrichment phases and reruns", () => {
             }),
         );
     });
+
+    it.each([
+        [2, false],
+        [3, true],
+    ])(
+        "after %i failed tag lookups, gives up on the song: %s",
+        async (retryCount, givesUp) => {
+            const {
+                prisma,
+                lastFmService,
+                enrichmentFailureService,
+                claimRedisPrimary,
+            } = setupUnifiedEnrichmentMocks();
+            (claimRedisPrimary.set as jest.Mock).mockResolvedValue("OK");
+            (prisma.track.findMany as jest.Mock).mockImplementation(
+                async (query?: any) =>
+                    query?.include?.album
+                        ? [
+                              {
+                                  id: "stuck",
+                                  title: "Stuck",
+                                  album: { artist: { name: "Artist" } },
+                              },
+                          ]
+                        : [],
+            );
+            (lastFmService.getTrackInfo as jest.Mock).mockRejectedValue(
+                new Error("down"),
+            );
+            (
+                enrichmentFailureService.recordFailure as jest.Mock
+            ).mockResolvedValue({ retryCount, maxRetries: 3 });
+
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const enrichment = require("../unifiedEnrichment");
+            await enrichment.runFullEnrichment();
+
+            expect(enrichmentFailureService.recordFailure).toHaveBeenCalled();
+            const done = {
+                where: { id: "stuck" },
+                data: { lastfmTags: ["_lookup_failed"] },
+            };
+            if (givesUp) expect(prisma.track.update).toHaveBeenCalledWith(done);
+            else expect(prisma.track.update).not.toHaveBeenCalled();
+        },
+    );
 
     it("times out stalled Last.fm track lookups and records timeout failures", async () => {
         jest.useFakeTimers();
@@ -2226,36 +2328,49 @@ describe("enrichment completion and recovery", () => {
         });
     });
 
-    it("marks tracks as _not_found when Last.fm returns no tag payload", async () => {
-        const { claimRedisPrimary, prisma, getFeatures } =
-            setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        getFeatures.mockResolvedValue({ vibeEmbeddings: false });
-        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockImplementation(
-            async (query?: any) => {
-                if (query?.include?.album) {
-                    return [
-                        {
-                            id: "track-not-found",
-                            title: "Track Not Found",
-                            album: { artist: { name: "Artist Not Found" } },
-                        },
-                    ];
-                }
-                return [];
-            },
-        );
+    it.each(["knows no such song", "refuses the key"])(
+        "marks tracks as _not_found when Last.fm %s",
+        async (answer) => {
+            const { claimRedisPrimary, prisma, getFeatures, lastFmService } =
+                setupUnifiedEnrichmentMocks();
+            (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
+            getFeatures.mockResolvedValue({ vibeEmbeddings: false });
+            (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
+            (prisma.track.findMany as jest.Mock).mockImplementation(
+                async (query?: any) => {
+                    if (query?.include?.album) {
+                        return [
+                            {
+                                id: "track-not-found",
+                                title: "Track Not Found",
+                                album: { artist: { name: "Artist Not Found" } },
+                            },
+                        ];
+                    }
+                    return [];
+                },
+            );
 
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        await enrichment.runFullEnrichment();
+            if (answer === "refuses the key") {
+                // eslint-disable-next-line @typescript-eslint/no-var-requires
+                const {
+                    LastFmAccessError,
+                } = require("../../services/lastfmAccess");
+                (lastFmService.getTrackInfo as jest.Mock).mockRejectedValue(
+                    new LastFmAccessError("refused"),
+                );
+            }
 
-        expect(prisma.track.update).toHaveBeenCalledWith({
-            where: { id: "track-not-found" },
-            data: { lastfmTags: ["_not_found"] },
-        });
-    });
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const enrichment = require("../unifiedEnrichment");
+            await enrichment.runFullEnrichment();
+
+            expect(prisma.track.update).toHaveBeenCalledWith({
+                where: { id: "track-not-found" },
+                data: { lastfmTags: ["_not_found"] },
+            });
+        },
+    );
 
     it("logs audio cleanup details, records success, and short-circuits on open circuit", async () => {
         const {

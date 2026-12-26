@@ -296,7 +296,12 @@ export function useSystemSettings() {
      */
     const testService = async (
         service: string,
-    ): Promise<{ success: boolean; version?: string; error?: string }> => {
+    ): Promise<{
+        success: boolean;
+        version?: string;
+        needsPro?: boolean;
+        error?: string;
+    }> => {
         if (!systemSettings) {
             return {
                 success: false,
@@ -343,7 +348,11 @@ export function useSystemSettings() {
                     throw new Error(`Unknown service: ${service}`);
             }
 
-            return { success: true, version: result?.version };
+            return {
+                success: true,
+                version: result?.version,
+                needsPro: result?.needsPro === true,
+            };
         } catch (error: unknown) {
             logger.error("Failed to test service", { service, error });
             return {

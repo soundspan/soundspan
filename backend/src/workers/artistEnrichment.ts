@@ -66,19 +66,20 @@ async function upgradeArtistMbid(artist: Artist): Promise<void> {
     artist.mbid = resolvedMbid;
 }
 
+/** Null means that the lookup failed, which says nothing about the artist. */
 async function loadSimilarArtists(
     artist: Artist,
-): Promise<SimilarArtistResult[]> {
+): Promise<SimilarArtistResult[] | null> {
     try {
         // Last.fm knows no synthetic ids. An empty id searches by name.
-        const similar = await lastFmService.getSimilarArtists(
+        const similar = await lastFmService.lookUpSimilarArtists(
             isRealArtistMbid(artist.mbid) ? artist.mbid : "",
             artist.name,
         );
         return similar.slice(0, MAX_SIMILAR_ARTISTS);
     } catch (error) {
         log.debug("Similar artist lookup failed", error);
-        return [];
+        return null;
     }
 }
 
@@ -166,7 +167,7 @@ async function findSimilarLinks(
  */
 export async function refreshSimilarArtists(artist: Artist): Promise<boolean> {
     const similarArtists = await loadSimilarArtists(artist);
-    const entries = similarArtistsJson(similarArtists);
+    const entries = similarArtists && similarArtistsJson(similarArtists);
     if (!entries) return false;
     const stored = parseSimilarArtists(artist.similarArtistsJson);
     const fresh = parseSimilarArtists(entries);
@@ -186,7 +187,7 @@ export async function refreshSimilarArtists(artist: Artist): Promise<boolean> {
 
 async function cacheArtistHero(
     artistId: string,
-    heroUrl: string | null,
+    heroUrl: string | undefined,
 ): Promise<void> {
     if (!heroUrl) return;
     try {
@@ -211,13 +212,16 @@ export async function enrichSimilarArtist(artist: Artist): Promise<void> {
             where: { id: artist.id },
             data: {
                 ...write,
-                similarArtistsJson:
-                    similarArtistsJson(similarArtists) ?? Prisma.DbNull,
+                // A failed lookup keeps the stored list.
+                ...(similarArtists && {
+                    similarArtistsJson:
+                        similarArtistsJson(similarArtists) ?? Prisma.DbNull,
+                }),
                 lastEnriched: new Date(),
                 enrichmentStatus: "completed",
             },
         });
-        await persistSimilarArtists(artist.id, similarArtists);
+        await persistSimilarArtists(artist.id, similarArtists ?? []);
         await enrichAlbums(artist.id);
         await cacheArtistHero(artist.id, write.heroUrl);
     } catch (error) {

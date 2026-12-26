@@ -173,6 +173,7 @@ import {
     getSystemSettings,
     invalidateSystemSettingsCache,
 } from "../../utils/systemSettings";
+import { LastFmAccessError } from "../../services/lastfmAccess";
 import { rateLimiter } from "../../services/rateLimiter";
 import { prisma as dbPrisma } from "../../utils/db";
 import { redisClient } from "../../utils/redis";
@@ -747,6 +748,18 @@ describe("enrichment routes / runtime controls", () => {
         expect(res.body).toEqual({ error: "Failed to reset mood tags" });
     });
 
+    it("keeps mood tags when Last.fm cannot send them again", async () => {
+        mockReRunMoodTagsOnly.mockRejectedValueOnce(
+            new LastFmAccessError("refused"),
+        );
+
+        const res = createRes();
+        await resetMoodTagsHandler({ user: { id: "admin-1" } } as any, res);
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error).toContain("Mood tags were kept");
+    });
+
     it("handles full enrichment asynchronous and synchronous startup failures", async () => {
         mockRunFullEnrichment.mockRejectedValueOnce(
             new Error("queue rejected"),
@@ -1184,7 +1197,7 @@ describe("enrichment routes / failure handling", () => {
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             message:
-                "Queued 2 items for retry, 1 skipped (entities no longer exist)",
+                "Queued 2 items for retry, 1 skipped (nothing left to retry)",
             queued: 2,
             skipped: 1,
         });
@@ -1220,10 +1233,32 @@ describe("enrichment routes / failure handling", () => {
         });
         expect(res.body).toEqual({
             message:
-                "Queued 1 items for retry, 0 skipped (entities no longer exist)",
+                "Queued 1 items for retry, 0 skipped (nothing left to retry)",
             queued: 1,
             skipped: 0,
         });
+    });
+
+    it("keeps mood tags that a failed song got in the meantime", async () => {
+        mockGetFailure.mockResolvedValueOnce({
+            id: "f-track",
+            entityType: "track",
+            entityId: "track-tagged",
+        });
+        mockTrackFindUnique.mockResolvedValueOnce({
+            id: "track-tagged",
+            lastfmTags: ["chill"],
+        });
+
+        const res = createRes();
+        await retryHandler(
+            { body: { ids: ["f-track"] }, user: { id: "admin-1" } } as any,
+            res,
+        );
+
+        expect(mockTrackUpdate).not.toHaveBeenCalled();
+        expect(mockResolveFailures).toHaveBeenCalledWith(["f-track"]);
+        expect(res.body).toMatchObject({ queued: 0, skipped: 1 });
     });
 
     it("handles missing and present failures per-entity", async () => {
@@ -1246,7 +1281,10 @@ describe("enrichment routes / failure handling", () => {
 
         mockArtistFindUnique.mockResolvedValueOnce(null);
         mockTrackFindUnique
-            .mockResolvedValueOnce({ id: "track-present" })
+            .mockResolvedValueOnce({
+                id: "track-present",
+                lastfmTags: ["_not_found"],
+            })
             .mockResolvedValueOnce(null);
 
         const res = createRes();
@@ -1266,14 +1304,21 @@ describe("enrichment routes / failure handling", () => {
 
         expect(mockResolveFailures).toHaveBeenCalledWith(["f-artist-missing"]);
         expect(mockResolveFailures).toHaveBeenCalledWith(["f-audio-missing"]);
-        expect(mockTrackUpdate).toHaveBeenCalledWith({
-            where: { id: "track-present" },
+        // The condition keeps tags that arrive between the read and this write.
+        expect(prisma.track.updateMany).toHaveBeenCalledWith({
+            where: {
+                id: "track-present",
+                OR: [
+                    { lastfmTags: { equals: ["_not_found"] } },
+                    { lastfmTags: { equals: null } },
+                ],
+            },
             data: { lastfmTags: [] },
         });
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             message:
-                "Queued 1 items for retry, 2 skipped (entities no longer exist)",
+                "Queued 1 items for retry, 2 skipped (nothing left to retry)",
             queued: 1,
             skipped: 2,
         });
@@ -1928,7 +1973,7 @@ describe("enrichment routes / concurrency and metadata", () => {
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             message:
-                "Queued 0 items for retry, 0 skipped (entities no longer exist)",
+                "Queued 0 items for retry, 0 skipped (nothing left to retry)",
             queued: 0,
             skipped: 0,
         });
@@ -1959,7 +2004,7 @@ describe("enrichment routes / concurrency and metadata", () => {
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             message:
-                "Queued 0 items for retry, 0 skipped (entities no longer exist)",
+                "Queued 0 items for retry, 0 skipped (nothing left to retry)",
             queued: 0,
             skipped: 0,
         });

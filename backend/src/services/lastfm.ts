@@ -11,6 +11,11 @@ import { normalizeToArray } from "../utils/normalize";
 import { withinBudget } from "../utils/withTimeout";
 import { stripAlbumEdition } from "../utils/artistNormalization";
 import { LASTFM_API_URL } from "./lastfmApi";
+import {
+    LastFmAccess,
+    LastFmAccessError,
+    lastFmErrorCode,
+} from "./lastfmAccess";
 
 interface SimilarArtist {
     name: string;
@@ -21,11 +26,19 @@ interface SimilarArtist {
 
 const CORRECTION_CACHE_READ_MS = 500;
 
+/** Whether Last.fm answered that it does not know the artist, album or song. */
+function isUnknownToLastFm(error: unknown): boolean {
+    const response = (error as { response?: { status?: number } } | null)
+        ?.response;
+    return response?.status === 404 || lastFmErrorCode(error) === 6;
+}
+
 class LastFmService {
     private client: AxiosInstance;
     private readonly envApiKey: string;
     private apiKey: string;
     private initialized = false;
+    private readonly access = new LastFmAccess();
 
     constructor() {
         this.envApiKey = config.lastfm.apiKey;
@@ -85,139 +98,161 @@ class LastFmService {
 
     private async request<T = any>(params: Record<string, any>) {
         await this.ensureInitialized();
-        if (!this.apiKey) {
-            throw new Error("Last.fm API key not available");
-        }
-        const response = await rateLimiter.execute("lastfm", () =>
-            this.client.get<T>("/", { params }),
-        );
-        return response.data;
+        const apiKey = this.apiKey;
+        const check = () => this.access.requireAllowed(apiKey);
+        check();
+        return this.send<T>(apiKey, params, check);
     }
 
+    /** `check` runs again when the request leaves the queue. */
+    private async send<T = any>(
+        apiKey: string,
+        params: Record<string, any>,
+        check: () => void = () => {},
+    ) {
+        const reply = await rateLimiter
+            .execute("lastfm", async () => {
+                check();
+                return this.client.get<T>("/", {
+                    params: { ...params, api_key: apiKey },
+                });
+            })
+            .catch((error: unknown) => {
+                this.access.checkRefusal(apiKey, error);
+                throw error;
+            });
+        // Last.fm also reports some failures in a normal reply.
+        this.access.checkRefusal(apiKey, reply.data);
+        return reply.data;
+    }
+
+    /** Whether Last.fm data can be asked for. False without a key that may read it. */
+    async hasReadAccess(): Promise<boolean> {
+        await this.ensureInitialized();
+        return this.access.isAllowed(this.apiKey);
+    }
+
+    /**
+     * Ask Last.fm now whether the key may read data, also after a refusal.
+     * Another process can have saved a new key, so it reads the settings anew.
+     */
+    async verifyReadAccess(): Promise<boolean> {
+        await getSystemSettings(true);
+        await this.refreshApiKey();
+        const apiKey = this.apiKey;
+        if (!apiKey) return false;
+        try {
+            const data = await this.send(apiKey, {
+                method: "chart.getTopArtists",
+                format: "json",
+                limit: 1,
+            });
+            if (!data?.artists) return false;
+            this.access.forgetRefusal(apiKey);
+            return true;
+        } catch (error) {
+            this.logReadFailure("Last.fm access check failed", error);
+            return false;
+        }
+    }
+
+    /** Use a key again at once, because a test showed that it can read data. */
+    forgetRefusal(apiKey: string): void {
+        this.access.forgetRefusal(apiKey);
+    }
+
+    /** A key that may not read data fails every call, so it is reported once. */
+    private logReadFailure(message: string, error: unknown): void {
+        if (error instanceof LastFmAccessError) logger.debug(message);
+        else logger.error(message, error);
+    }
+
+    /** Read similar artists. An empty list also stands for a failed lookup. */
     async getSimilarArtists(
         artistMbid: string,
         artistName: string,
         limit = 30,
     ): Promise<SimilarArtist[]> {
-        const normalizedArtistName = this.normalizeName(artistName);
-        const trimmedMbid = (artistMbid || "").trim();
-        const cacheKey = trimmedMbid
-            ? `lastfm:similar:mbid:${trimmedMbid}:limit:${limit}`
-            : `lastfm:similar:name:${normalizedArtistName}:limit:${limit}`;
-
-        // Many tracks in local libraries do not include artist MBIDs.
-        // Avoid querying Last.fm with an empty MBID and relying on error fallback.
-        if (!trimmedMbid && normalizedArtistName.length > 0) {
-            return this.getSimilarArtistsByName(artistName, limit);
-        }
-
         try {
-            const cached = await redisClient.get(cacheKey);
-            if (cached) {
-                return JSON.parse(cached);
-            }
-        } catch (err) {
-            logger.warn("Redis get error:", err);
-        }
-
-        try {
-            const data = await this.request({
-                method: "artist.getSimilar",
-                mbid: trimmedMbid,
-                api_key: this.apiKey,
-                format: "json",
+            return await this.lookUpSimilarArtists(
+                artistMbid,
+                artistName,
                 limit,
-            });
-
-            const similar = data.similarartists?.artist || [];
-
-            const results: SimilarArtist[] = similar.map((artist: any) => ({
-                name: artist.name,
-                mbid: artist.mbid || undefined,
-                match: parseFloat(artist.match) || 0,
-                url: artist.url,
-            }));
-
-            // Cache for 7 days
-            try {
-                await redisClient.setEx(
-                    cacheKey,
-                    604800,
-                    JSON.stringify(results),
-                );
-            } catch (err) {
-                logger.warn("Redis set error:", err);
-            }
-
-            return results;
-        } catch (error: any) {
-            // If MBID lookup fails, try by name
-            if (
-                error.response?.status === 404 ||
-                error.response?.data?.error === 6
-            ) {
-                logger.debug(
-                    `Artist MBID not found on Last.fm, trying name search: ${artistName}`,
-                );
-                return this.getSimilarArtistsByName(artistName, limit);
-            }
-
-            logger.error(`Last.fm error for ${artistName}:`, error);
+            );
+        } catch (error) {
+            this.logReadFailure(`Last.fm error for ${artistName}:`, error);
             return [];
         }
     }
 
-    private async getSimilarArtistsByName(
+    /** Look up similar artists. Request failures propagate. */
+    async lookUpSimilarArtists(
+        artistMbid: string,
         artistName: string,
         limit = 30,
     ): Promise<SimilarArtist[]> {
-        const cacheKey = `lastfm:similar:name:${this.normalizeName(
-            artistName,
-        )}:limit:${limit}`;
-
+        const mbid = (artistMbid || "").trim();
+        const byName = () =>
+            this.loadSimilarArtists(
+                `lastfm:similar:name:${this.normalizeName(artistName)}:limit:${limit}`,
+                { artist: artistName, limit },
+            ).catch((error: unknown) => {
+                if (isUnknownToLastFm(error)) return [];
+                throw error;
+            });
+        // Many tracks in local libraries do not include artist MBIDs.
+        if (!mbid && this.normalizeName(artistName)) return byName();
         try {
-            const cached = await redisClient.get(cacheKey);
-            if (cached) {
-                return JSON.parse(cached);
-            }
+            return await this.loadSimilarArtists(
+                `lastfm:similar:mbid:${mbid}:limit:${limit}`,
+                { mbid, limit },
+            );
+        } catch (error) {
+            if (!isUnknownToLastFm(error)) throw error;
+            logger.debug(
+                `Artist MBID not found on Last.fm, trying name search: ${artistName}`,
+            );
+            return byName();
+        }
+    }
+
+    private async loadSimilarArtists(
+        cacheKey: string,
+        params: Record<string, unknown>,
+    ): Promise<SimilarArtist[]> {
+        try {
+            const cached = JSON.parse(
+                (await redisClient.get(cacheKey)) ?? "[]",
+            );
+            // An empty list is worth a new call. It can stem from a failure.
+            if (cached.length > 0) return cached;
         } catch (err) {
             logger.warn("Redis get error:", err);
         }
-
-        try {
-            const data = await this.request({
-                method: "artist.getSimilar",
-                artist: artistName,
-                api_key: this.apiKey,
-                format: "json",
-                limit,
+        const data = await this.request({
+            method: "artist.getSimilar",
+            format: "json",
+            ...params,
+        });
+        if (!data?.similarartists?.artist)
+            throw Object.assign(new Error("Last.fm sent no similar artists"), {
+                error: lastFmErrorCode(data),
             });
-
-            const similar = data.similarartists?.artist || [];
-
-            const results: SimilarArtist[] = similar.map((artist: any) => ({
+        const results = normalizeToArray(data.similarartists.artist).map(
+            (artist: any) => ({
                 name: artist.name,
                 mbid: artist.mbid || undefined,
                 match: parseFloat(artist.match) || 0,
                 url: artist.url,
-            }));
-
-            // Cache for 7 days
-            try {
-                await redisClient.setEx(
-                    cacheKey,
-                    604800,
-                    JSON.stringify(results),
-                );
-            } catch (err) {
-                logger.warn("Redis set error:", err);
-            }
-
-            return results;
-        } catch (error) {
-            logger.error(`Last.fm error for ${artistName}:`, error);
-            return [];
+            }),
+        );
+        // Cache for 7 days
+        try {
+            await redisClient.setEx(cacheKey, 604800, JSON.stringify(results));
+        } catch (err) {
+            logger.warn("Redis set error:", err);
         }
+        return results;
     }
 
     async getAlbumInfo(artistName: string, albumName: string) {
@@ -312,9 +347,10 @@ class LastFmService {
                 }
             } else {
                 const errorMsg = toErrorMessage(error);
-                logger.error(
-                    `Last.fm album info error for ${albumName}: ${errorMsg}`,
-                );
+                if (!(error instanceof LastFmAccessError))
+                    logger.error(
+                        `Last.fm album info error for ${albumName}: ${errorMsg}`,
+                    );
             }
             return null;
         }
@@ -358,7 +394,7 @@ class LastFmService {
 
             return albums;
         } catch (error) {
-            logger.error(`Last.fm tag albums error for ${tag}:`, error);
+            this.logReadFailure(`Last.fm tag albums error for ${tag}:`, error);
             return [];
         }
     }
@@ -400,7 +436,7 @@ class LastFmService {
 
             return tracks;
         } catch (error) {
-            logger.error(
+            this.logReadFailure(
                 `Last.fm similar tracks error for ${trackName}:`,
                 error,
             );
@@ -455,7 +491,10 @@ class LastFmService {
 
             return tracks;
         } catch (error) {
-            logger.error(`Last.fm top tracks error for ${artistName}:`, error);
+            this.logReadFailure(
+                `Last.fm top tracks error for ${artistName}:`,
+                error,
+            );
             return [];
         }
     }
@@ -507,7 +546,10 @@ class LastFmService {
 
             return albums;
         } catch (error) {
-            logger.error(`Last.fm top albums error for ${artistName}:`, error);
+            this.logReadFailure(
+                `Last.fm top albums error for ${artistName}:`,
+                error,
+            );
             return [];
         }
     }
@@ -554,7 +596,10 @@ class LastFmService {
 
             return artist;
         } catch (error) {
-            logger.error(`Last.fm artist info error for ${artistName}:`, error);
+            this.logReadFailure(
+                `Last.fm artist info error for ${artistName}:`,
+                error,
+            );
             return null;
         }
     }
@@ -739,7 +784,10 @@ class LastFmService {
             return baseResult;
         }
 
-        const trackInfo = await this.getTrackInfo(track.artist, track.name);
+        const trackInfo = await this.getTrackInfo(
+            track.artist,
+            track.name,
+        ).catch(() => null);
 
         let albumName = trackInfo?.album?.title || baseResult.album;
         let albumArt =
@@ -948,7 +996,7 @@ class LastFmService {
 
             return [...enriched, ...fast].filter(Boolean);
         } catch (error) {
-            logger.error("Last.fm artist search error:", error);
+            this.logReadFailure("Last.fm artist search error:", error);
             return [];
         }
     }
@@ -998,13 +1046,14 @@ class LastFmService {
 
             return [...enriched, ...fast].filter(Boolean);
         } catch (error) {
-            logger.error("Last.fm track search error:", error);
+            this.logReadFailure("Last.fm track search error:", error);
             return [];
         }
     }
 
     /**
-     * Get detailed track info including album
+     * Get detailed track info including album. Null when Last.fm does not know
+     * the song. Request failures propagate.
      */
     async getTrackInfo(artistName: string, trackName: string) {
         try {
@@ -1019,7 +1068,7 @@ class LastFmService {
             const track = data.track;
 
             // Normalize arrays before returning
-            if (track) {
+            if (track?.name) {
                 return {
                     ...track,
                     toptags: track.toptags
@@ -1037,10 +1086,13 @@ class LastFmService {
                 };
             }
 
-            return track;
-        } catch (error) {
-            // Don't log errors for track info (many tracks don't have full info)
+            const code = lastFmErrorCode(data);
+            if (code !== 6) throw new Error(`Last.fm sent no song: ${code}`);
             return null;
+        } catch (error) {
+            // Last.fm does not know many songs.
+            if (isUnknownToLastFm(error)) return null;
+            throw error;
         }
     }
 
@@ -1059,7 +1111,10 @@ class LastFmService {
         try {
             return await this.lookUpArtistCorrection(artistName);
         } catch (error) {
-            logger.error(`Last.fm correction error for ${artistName}:`, error);
+            this.logReadFailure(
+                `Last.fm correction error for ${artistName}:`,
+                error,
+            );
             return null;
         }
     }
@@ -1258,7 +1313,7 @@ class LastFmService {
 
             return detailedArtists;
         } catch (error) {
-            logger.error("Last.fm chart artists error:", error);
+            this.logReadFailure("Last.fm chart artists error:", error);
             return [];
         }
     }

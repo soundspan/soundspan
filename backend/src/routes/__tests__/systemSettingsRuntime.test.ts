@@ -123,6 +123,7 @@ jest.mock("../../utils/encryption", () => ({
 jest.mock("../../services/lastfm", () => ({
     lastFmService: {
         refreshApiKey: jest.fn(),
+        forgetRefusal: jest.fn(),
     },
 }));
 
@@ -1880,6 +1881,42 @@ function connectionTests() {
                 timeout: 5000,
             }),
         );
+    });
+
+    it.each([
+        [
+            "a refusal",
+            () =>
+                mockAxiosGet.mockRejectedValueOnce({
+                    response: { status: 403, data: { error: 33 } },
+                }),
+        ],
+        [
+            "a normal reply",
+            () => mockAxiosGet.mockResolvedValueOnce({ data: { error: 33 } }),
+        ],
+    ])("tells a key without Pro from a wrong key in %s", async (_, answer) => {
+        answer();
+        const res = createRes();
+        await testLastfmHandler({ body: { lastfmApiKey: "free-key" } }, res);
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toMatchObject({ success: true, needsPro: true });
+        expect(mockLastFmService.forgetRefusal).not.toHaveBeenCalled();
+    });
+
+    it("lets a key that passes the test read data at once", async () => {
+        mockAxiosGet.mockResolvedValueOnce({ data: { artist: {} } });
+        const res = createRes();
+        await testLastfmHandler({ body: { lastfmApiKey: "pro-key" } }, res);
+        expect(res.body.needsPro).toBeUndefined();
+        expect(mockLastFmService.forgetRefusal).toHaveBeenCalledWith("pro-key");
+    });
+
+    it("reports a wrong Last.fm key that comes in a normal reply", async () => {
+        mockAxiosGet.mockResolvedValueOnce({ data: { error: 10 } });
+        const res = createRes();
+        await testLastfmHandler({ body: { lastfmApiKey: "bad-key" } }, res);
+        expect(res.statusCode).toBe(502);
     });
 
     it("keeps submitted accounts and provider data out of successful test logs", async () => {

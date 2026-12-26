@@ -33,6 +33,8 @@ import {
     invalidateSystemSettingsCache,
 } from "../utils/systemSettings";
 import { rateLimiter } from "../services/rateLimiter";
+import { LastFmAccessError } from "../services/lastfmAccess";
+import { resetFailedTrackTags } from "../services/trackTagRetry";
 import { prisma } from "../utils/db";
 import { config } from "../config";
 import { sendFeatureDisabled } from "../utils/featureGate";
@@ -450,6 +452,8 @@ router.post(
  *         description: Not authenticated
  *       403:
  *         description: Admin access required
+ *       409:
+ *         description: Last.fm cannot send the tags again, so the stored tags are kept
  */
 /**
  * POST /enrichment/reset-mood-tags
@@ -469,6 +473,12 @@ router.post(
                 count: result.count,
             });
         } catch (error) {
+            if (error instanceof LastFmAccessError)
+                return sendRouteError(
+                    res,
+                    409,
+                    "Mood tags were kept. Last.fm could not confirm an API key with a Pro subscription.",
+                );
             logger.error("Reset mood tags error:", error);
             sendInternalRouteError(res, "Failed to reset mood tags");
         }
@@ -1316,27 +1326,8 @@ router.post(
                         });
                         queued++;
                     } else if (failure.entityType === "track") {
-                        // Check if track still exists
-                        const track = await prisma.track.findUnique({
-                            where: { id: failure.entityId },
-                            select: { id: true },
-                        });
-
-                        if (!track) {
-                            // Entity was deleted - mark failure as resolved
-                            await enrichmentFailureService.resolveFailures([
-                                failure.id,
-                            ]);
-                            skipped++;
-                            continue;
-                        }
-
-                        // Reset track tag status
-                        await prisma.track.update({
-                            where: { id: failure.entityId },
-                            data: { lastfmTags: [] },
-                        });
-                        queued++;
+                        if (await resetFailedTrackTags(failure)) queued++;
+                        else skipped++;
                     } else if (failure.entityType === "audio") {
                         // Check if track still exists
                         const track = await prisma.track.findUnique({
@@ -1396,7 +1387,7 @@ router.post(
             }
 
             res.json({
-                message: `Queued ${queued} items for retry, ${skipped} skipped (entities no longer exist)`,
+                message: `Queued ${queued} items for retry, ${skipped} skipped (nothing left to retry)`,
                 queued,
                 skipped,
             });
