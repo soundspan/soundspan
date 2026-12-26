@@ -136,6 +136,36 @@ export async function handleGetDecades(req: Request, res: Response) {
 
 radioRouter.get("/decades", asyncHandler(handleGetDecades));
 
+/** Ids that one query excludes at most. PostgreSQL limits bound values. */
+const MAX_EXCLUDED_IDS = 30_000;
+
+/** Radio from seed songs, without the seeds and the disliked songs. */
+async function buildSeededRadio(
+    seedTrackIds: string[],
+    limit: number,
+    userId: string | undefined,
+) {
+    const disliked = await loadNewestDislikedTrackIds(userId);
+    // The seeds of a large playlist must leave room in PostgreSQL's limit.
+    const room = Math.max(0, MAX_EXCLUDED_IDS - seedTrackIds.length);
+    const excluded = [...seedTrackIds, ...disliked.slice(0, room)];
+    return buildMultiTrackRadio(seedTrackIds, excluded, limit, userId);
+}
+
+/** Cosine similarity of two feature vectors of the same length. */
+const cosineSimilarity = (a: number[], b: number[]): number => {
+    let dot = 0,
+        magA = 0,
+        magB = 0;
+    for (let i = 0; i < a.length; i++) {
+        dot += a[i] * b[i];
+        magA += a[i] * a[i];
+        magB += b[i] * b[i];
+    }
+    if (magA === 0 || magB === 0) return 0;
+    return dot / (Math.sqrt(magA) * Math.sqrt(magB));
+};
+
 /**
  * @openapi
  * /api/library/radio:
@@ -906,23 +936,6 @@ export async function handleGetRadio(req: Request, res: Response) {
                         ];
                     };
 
-                    // Helper: Compute cosine similarity between two vectors
-                    const cosineSimilarity = (
-                        a: number[],
-                        b: number[],
-                    ): number => {
-                        let dot = 0,
-                            magA = 0,
-                            magB = 0;
-                        for (let i = 0; i < a.length; i++) {
-                            dot += a[i] * b[i];
-                            magA += a[i] * a[i];
-                            magB += b[i] * b[i];
-                        }
-                        if (magA === 0 || magB === 0) return 0;
-                        return dot / (Math.sqrt(magA) * Math.sqrt(magB));
-                    };
-
                     // Helper: Compute tag overlap bonus
                     const computeTagBonus = (
                         sourceTags: string[],
@@ -1225,8 +1238,7 @@ export async function handleGetRadio(req: Request, res: Response) {
                 break;
             }
 
-            const playlistResult = await buildMultiTrackRadio(
-                seedTrackIds,
+            const playlistResult = await buildSeededRadio(
                 seedTrackIds,
                 limitNum,
                 userId,
@@ -1259,8 +1271,7 @@ export async function handleGetRadio(req: Request, res: Response) {
                 `[Radio:tracks] Seeding from ${inputTrackIds.length} track IDs`,
             );
 
-            const tracksResult = await buildMultiTrackRadio(
-                inputTrackIds,
+            const tracksResult = await buildSeededRadio(
                 inputTrackIds,
                 limitNum,
                 userId,

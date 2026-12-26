@@ -7,6 +7,7 @@ export function invalidateAfterDislikeChange(
 ): void {
     for (const queryKey of [
         queryKeys.mixes(),
+        queryKeys.mixAll(),
         queryKeys.trendingSongs(),
         queryKeys.forYou(),
         queryKeys.releaseLists(),

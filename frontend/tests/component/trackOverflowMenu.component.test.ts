@@ -29,7 +29,7 @@ const toasts: Toast[] = [];
 const errors: string[] = [];
 const preference = {
     signal: "clear",
-    isLoading: false,
+    isKnown: true,
     failure: null as Error | null,
     isSessionCurrent: true,
     ids: [] as string[],
@@ -78,8 +78,9 @@ mock.module("@/hooks/useTrackPreference", {
         useTrackPreference: (id: string) => {
             preference.ids.push(id);
             return {
+                preference: preference.isKnown ? {} : null,
                 signal: preference.signal,
-                isLoading: preference.isLoading,
+                readSignal: () => preference.saved.at(-1),
                 isSaving: false,
                 setSignal: async (signal: string) => {
                     if (preference.failure) throw preference.failure;
@@ -111,7 +112,7 @@ beforeEach(() => {
     errors.length = 0;
     Object.assign(preference, {
         signal: "clear",
-        isLoading: false,
+        isKnown: true,
         failure: null,
         isSessionCurrent: true,
         ids: [],
@@ -296,8 +297,15 @@ test("an undo after a sign-out changes nothing", async (t) => {
     assert.deepEqual(preference.saved, ["thumbs_down"]);
 });
 
+test("an undo keeps a choice that was made after the dislike", async (t) => {
+    await choose(await openMenu(t), DISLIKE);
+    preference.saved.push("thumbs_up");
+    await React.act(async () => toasts[0].options?.action.onClick());
+    assert.deepEqual(preference.saved, ["thumbs_down", "thumbs_up"]);
+});
+
 test("the dislike waits until the stored signal is known", async (t) => {
-    preference.isLoading = true;
+    preference.isKnown = false;
     const container = await openMenu(t);
     assert.equal(menuItem(container, DISLIKE)?.disabled, true);
 });

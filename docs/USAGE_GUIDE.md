@@ -128,7 +128,7 @@ If the station finds nothing more to play, it says so and tries again when the n
 Open the menu of a song and select `Don't recommend this song`. Select `Undo` in the message to take it back. To allow the song again later, open its menu and select `Recommend this song again`.
 
 - It works for songs in your library, on linked servers, and for TIDAL and YouTube Music songs that can play.
-- The song stays out of your station, radio, `Shuffle All`, Match Vibe, Made For You mixes and Trending Now. The next Discover Weekly also leaves it out.
+- The song stays out of your station, radio, `Shuffle All`, Match Vibe, Made For You mixes and Trending Now. The next Discover Weekly also leaves it out, unless your server uses the download-based mode.
 - It counts against its artist. An artist whose songs you mostly dislike is not suggested in [Recommended For You](#recommended-for-you), [Trending Now](#trending-now) and [New Releases For You](#new-releases-for-you).
 - A library song also stays out when you dislike the TIDAL or YouTube Music copy that soundspan has matched to it.
 - It removes your like. A like removes it in turn.

@@ -20,6 +20,11 @@ import {
 import { loadPlayableTracks } from "../listenerTaste/tastePreview";
 import { artistKey } from "../listenerTaste/tasteProfilePolicy";
 import {
+    loadTracksWithDislikedCopy,
+    MAX_PROVIDER_DISLIKES,
+    providerDislikeWhere,
+} from "../trackDislikes";
+import {
     encodeForPeers,
     inBothCases,
     isrcSpellings,
@@ -43,8 +48,6 @@ const ARTISTS_PER_QUERY = 5;
 /** Most tracks read per query, so 4,000 per artist on average. */
 const MAX_TRACKS_PER_QUERY = 20_000;
 const IDENTITIES_PER_QUERY = 5_000;
-/** Newest disliked songs of TIDAL and YouTube Music that count. */
-const MAX_PROVIDER_DISLIKES = 5_000;
 
 /** Lengths that agree this closely are the same recording. */
 const SAME_LENGTH_SECONDS = 3;
@@ -232,7 +235,7 @@ function toProviderCandidate(row: {
 async function loadDislikedProviderSongs(userId: string): Promise<Candidate[]> {
     const facts = { id: true, title: true, artist: true, duration: true };
     const rows = await prisma.dislikedRemoteTrack.findMany({
-        where: { userId },
+        where: providerDislikeWhere(userId),
         orderBy: { dislikedAt: "desc" },
         take: MAX_PROVIDER_DISLIKES,
         select: {
@@ -257,7 +260,11 @@ export async function findDislikedSongs(
     const disliked = (await loadDislikedProviderSongs(userId)).map(
         toComparable,
     );
-    const ids = await loadDislikedTrackIds(prisma, userId);
+    // A streaming copy can have another title than the track it is mapped to.
+    const ids = [
+        ...(await loadDislikedTrackIds(prisma, userId)),
+        ...(await loadTracksWithDislikedCopy(userId)),
+    ];
     for (const batch of chunkArray(ids, IDENTITIES_PER_QUERY)) {
         const rows = await prisma.track.findMany({
             where: { id: { in: batch } },

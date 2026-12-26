@@ -901,6 +901,36 @@ describe("library branch coverage focus", () => {
         ]);
     });
 
+    it("replaces a disliked song in seeded radio with another one", async () => {
+        const seen: string[][] = [];
+        mockTrackFindMany.mockImplementation(async ({ where }: any) => {
+            const { in: wanted, notIn: excluded } = where.id;
+            if (wanted) {
+                return wanted.map((id: string) => makeHydratedTrack(id, id));
+            }
+            seen.push(excluded);
+            return ["bad", "good"]
+                .filter((id) => !excluded.includes(id))
+                .map((id) => ({ id }));
+        });
+        mockLikedTrackFindMany.mockResolvedValue([]);
+        mockDislikedEntityFindMany.mockResolvedValue([
+            { entityId: "bad", dislikedAt: new Date() },
+        ]);
+        const res = createRes();
+
+        await radioHandler(
+            {
+                query: { type: "tracks", value: "seed", limit: "1" },
+                user: { id: "u1" },
+            } as any,
+            res,
+        );
+
+        expect(seen[0]).toEqual(expect.arrayContaining(["seed", "bad"]));
+        expect(res.body.tracks.map(({ id }: any) => id)).toEqual(["good"]);
+    });
+
     it("validates liked playlist cursor inputs", async () => {
         const mismatchedReq = {
             query: { cursorLikedAt: "2026-01-01T00:00:00.000Z" },

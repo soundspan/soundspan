@@ -12,6 +12,8 @@ type DislikeClient = Prisma.TransactionClient | typeof prisma;
 
 /** Newest dislikes that a query leaves out before the exact check. */
 const MAX_PREFILTERED_DISLIKES = 5_000;
+/** Most dislikes of TIDAL and YouTube Music songs that one read returns. */
+export const MAX_PROVIDER_DISLIKES = 30_000;
 
 /** Row ids of provider songs. */
 export interface ProviderRowIds {
@@ -33,20 +35,55 @@ async function findDirectDislikes(
     return [...scores].flatMap(([id, score]) => (score < 0 ? [id] : []));
 }
 
+/**
+ * The listener's dislikes of provider songs. A like wins when both rows exist,
+ * which only two requests at once or an older server can cause.
+ */
+export function providerDislikeWhere(
+    userId: string,
+): Prisma.DislikedRemoteTrackWhereInput {
+    const isLiked = { is: { likedBy: { some: { userId } } } };
+    return {
+        userId,
+        NOT: { OR: [{ trackTidal: isLiked }, { trackYtMusic: isLiked }] },
+    };
+}
+
+/** Active mappings of a library track to a disliked provider song. */
+function dislikedCopyWhere(userId: string): Prisma.TrackMappingWhereInput {
+    const isDisliked = {
+        is: {
+            dislikedBy: { some: { userId } },
+            likedBy: { none: { userId } },
+        },
+    };
+    return {
+        stale: false,
+        OR: [{ trackTidal: isDisliked }, { trackYtMusic: isDisliked }],
+    };
+}
+
 /** Ids among `trackIds` with a disliked TIDAL or YouTube Music copy. */
 async function findDislikedCopies(
     userId: string,
     trackIds: string[],
     client: DislikeClient,
 ): Promise<string[]> {
-    const isDisliked = { is: { dislikedBy: { some: { userId } } } };
     const mappings = await client.trackMapping.findMany({
-        where: {
-            stale: false,
-            trackId: { in: trackIds },
-            OR: [{ trackTidal: isDisliked }, { trackYtMusic: isDisliked }],
-        },
+        where: { ...dislikedCopyWhere(userId), trackId: { in: trackIds } },
         select: { trackId: true },
+    });
+    return mappings.flatMap(({ trackId }) => trackId ?? []);
+}
+
+/** Library tracks that have a disliked TIDAL or YouTube Music copy. */
+export async function loadTracksWithDislikedCopy(
+    userId: string,
+): Promise<string[]> {
+    const mappings = await prisma.trackMapping.findMany({
+        where: { ...dislikedCopyWhere(userId), trackId: { not: null } },
+        select: { trackId: true },
+        take: MAX_PROVIDER_DISLIKES,
     });
     return mappings.flatMap(({ trackId }) => trackId ?? []);
 }
@@ -107,7 +144,7 @@ export async function findDislikedProviderRows(
     }
     const rows = await prisma.dislikedRemoteTrack.findMany({
         where: {
-            userId,
+            ...providerDislikeWhere(userId),
             OR: [
                 { trackTidalId: { in: tidalIds } },
                 { trackYtMusicId: { in: youtubeIds } },

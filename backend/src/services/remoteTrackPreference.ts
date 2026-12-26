@@ -1,6 +1,7 @@
 /**
  * Stores what a listener thinks of a TIDAL or YouTube Music song. A song has at
- * most one signal: setting one removes the other in the same transaction.
+ * most one signal: setting one removes the other in the same transaction. Two
+ * requests at once, or an older server, can still leave both. Then the like wins.
  */
 import { prisma } from "../utils/db";
 import {
@@ -20,7 +21,8 @@ export interface RemoteTrackRow {
     id: string;
 }
 
-async function findRow(
+/** Find a song that the server already stores. */
+export async function findRemoteTrackRow(
     identity: RemoteTrackIdentity,
 ): Promise<RemoteTrackRow | null> {
     const row =
@@ -51,7 +53,7 @@ export async function loadRemoteTrackPreference(
     userId: string,
     identity: RemoteTrackIdentity,
 ): Promise<ResolvedTrackPreference> {
-    const row = await findRow(identity);
+    const row = await findRemoteTrackRow(identity);
     if (!row) return resolveTrackPreference({});
     const where = uniqueKey(userId, row);
     const [liked, disliked] = await Promise.all([
@@ -64,10 +66,9 @@ export async function loadRemoteTrackPreference(
             select: { dislikedAt: true },
         }),
     ]);
-    return resolveTrackPreference({
-        likedAt: liked?.likedAt,
-        dislikedAt: disliked?.dislikedAt,
-    });
+    return resolveTrackPreference(
+        liked ?? { dislikedAt: disliked?.dislikedAt },
+    );
 }
 
 /** Store a like or a dislike of a stored song. */
@@ -106,7 +107,7 @@ export async function clearRemoteTrackPreference(
     userId: string,
     identity: RemoteTrackIdentity,
 ): Promise<ResolvedTrackPreference> {
-    const row = await findRow(identity);
+    const row = await findRemoteTrackRow(identity);
     if (row) {
         const where = { userId, ...reference(row) };
         await prisma.$transaction([

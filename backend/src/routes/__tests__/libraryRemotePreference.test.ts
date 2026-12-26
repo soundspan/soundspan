@@ -667,18 +667,49 @@ describe("library remote track preference endpoints", () => {
             );
         });
 
-        it.each(["tidal:abc", "tidal:0", "tidal:-5"])(
-            "refuses to dislike the invalid id %s",
-            async (id) => {
-                const res = await request(app)
-                    .post(`/api/library/remote-tracks/${id}/preference`)
-                    .set(AUTH_HEADER, AUTH_VALUE)
-                    .send({ signal: "thumbs_down" });
+        it.each([
+            "tidal:abc",
+            "tidal:0",
+            "tidal:-5",
+            "tidal:12abc",
+            "tidal:12.9",
+            "tidal:2147483648",
+        ])("refuses to dislike the invalid id %s", async (id) => {
+            const res = await request(app)
+                .post(`/api/library/remote-tracks/${id}/preference`)
+                .set(AUTH_HEADER, AUTH_VALUE)
+                .send({ signal: "thumbs_down" });
 
-                expect(res.status).toBe(400);
-                expect(mockEnsureRemoteTrack).not.toHaveBeenCalled();
-            },
-        );
+            expect(res.status).toBe(400);
+            expect(mockEnsureRemoteTrack).not.toHaveBeenCalled();
+        });
+
+        it("dislikes a stored song without changing its facts", async () => {
+            mockPrisma.trackTidal.findUnique.mockResolvedValueOnce({
+                id: "tt-known",
+            });
+
+            const res = await request(app)
+                .post("/api/library/remote-tracks/tidal:77/preference")
+                .set(AUTH_HEADER, AUTH_VALUE)
+                .send({
+                    signal: "thumbs_down",
+                    metadata: { title: "Other", artist: "Someone" },
+                });
+
+            expect(res.body.signal).toBe("thumbs_down");
+            expect(mockEnsureRemoteTrack).not.toHaveBeenCalled();
+            expect(mockPrisma.dislikedRemoteTrack.upsert).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: {
+                        userId_trackTidalId: {
+                            userId: TEST_USER_ID,
+                            trackTidalId: "tt-known",
+                        },
+                    },
+                }),
+            );
+        });
 
         it("removes a like and a dislike on clear", async () => {
             mockPrisma.trackTidal.findUnique.mockResolvedValueOnce({

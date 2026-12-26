@@ -4,6 +4,7 @@ import { normalizeTrackPreferenceSignal } from "../../services/trackPreference";
 import { formatTrackPreferenceResponse } from "../../services/libraryTrackPreferences";
 import {
     clearRemoteTrackPreference,
+    findRemoteTrackRow,
     loadRemoteTrackPreference,
     saveRemoteTrackPreference,
     type RemoteTrackIdentity,
@@ -18,6 +19,8 @@ import { resolveRemoteTrackMetadataForRequest } from "../../services/remoteTrack
 export const remoteTracksRouter = Router();
 // ── Remote Track Preference (YT Music / TIDAL) ─────────────────
 
+/** Largest value of the integer column that stores TIDAL ids. */
+const MAX_TIDAL_ID = 2_147_483_647;
 const INVALID_ID_ERROR =
     "Invalid remote track ID. Use yt:videoId or tidal:trackId format.";
 
@@ -27,8 +30,9 @@ function parseRemoteTrackId(compositeId: string): RemoteTrackIdentity | null {
         return videoId.length > 0 ? { provider: "youtube", videoId } : null;
     }
     if (compositeId.startsWith("tidal:")) {
-        const tidalId = Number.parseInt(compositeId.slice(6), 10);
-        return Number.isFinite(tidalId) && tidalId > 0
+        const digits = compositeId.slice(6).trim();
+        const tidalId = Number(digits);
+        return /^[1-9]\d*$/.test(digits) && tidalId <= MAX_TIDAL_ID
             ? { provider: "tidal", tidalId }
             : null;
     }
@@ -199,20 +203,28 @@ export async function handleSetRemoteTrackPreference(
         });
     }
 
-    const preference =
-        signal === "clear"
-            ? await clearRemoteTrackPreference(userId, identity)
-            : await saveRemoteTrackPreference(
-                  userId,
-                  await ensureRemoteTrack(
-                      identity,
-                      userId,
-                      readRemotePreferenceMetadata(req.body),
-                  ),
-                  signal,
-                  new Date(),
-              );
-    res.json(formatTrackPreferenceResponse(req.params.id, preference));
+    if (signal === "clear") {
+        const cleared = await clearRemoteTrackPreference(userId, identity);
+        return res.json(formatTrackPreferenceResponse(req.params.id, cleared));
+    }
+
+    // A like can repair the stored facts of a song. A dislike needs only its row.
+    const known =
+        signal === "thumbs_down" ? await findRemoteTrackRow(identity) : null;
+    const row =
+        known ??
+        (await ensureRemoteTrack(
+            identity,
+            userId,
+            readRemotePreferenceMetadata(req.body),
+        ));
+    const saved = await saveRemoteTrackPreference(
+        userId,
+        row,
+        signal,
+        new Date(),
+    );
+    res.json(formatTrackPreferenceResponse(req.params.id, saved));
 }
 
 remoteTracksRouter.post(

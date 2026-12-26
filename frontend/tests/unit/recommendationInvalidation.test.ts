@@ -8,6 +8,7 @@ test("a dislike refreshes every list that leaves disliked songs out", () => {
         invalidateQueries: ({ queryKey }) => keys.push(queryKey.join("/")),
     });
     assert.deepEqual(keys.sort(), [
+        "mix",
         "mixes",
         "recommendations/for-you",
         "recommendations/trending",

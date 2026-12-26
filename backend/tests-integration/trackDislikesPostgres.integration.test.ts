@@ -29,6 +29,7 @@ import {
     type RemoteTrackRow,
 } from "../src/services/remoteTrackPreference";
 import {
+    findDislikedProviderRows,
     findDislikedTrackIds,
     loadNewestDislikedTrackIds,
     withoutDislikedTracks,
@@ -114,6 +115,26 @@ function testStorage() {
         });
         await prisma.user.delete({ where: { id: "alice" } });
         expect(await counts()).toEqual([1, 0]);
+    });
+
+    it("lets the like win when both rows exist", async () => {
+        const row = await seedTidal();
+        await seedArtist({ id: "Air" });
+        await link("Air-0", row);
+        await rate(row, "thumbs_down");
+        await prisma.likedRemoteTrack.create({
+            data: { userId: "alice", trackTidalId: row.id },
+        });
+        expect(await loadRemoteTrackPreference("alice", TIDAL)).toMatchObject({
+            state: "liked",
+        });
+        const rows = { tidalIds: [row.id], youtubeIds: [] };
+        expect(await findDislikedProviderRows("alice", rows)).toEqual({
+            tidalIds: [],
+            youtubeIds: [],
+        });
+        expect((await findDislikedTrackIds("alice", ["Air-0"])).size).toBe(0);
+        expect((await loadTasteProfile("alice")).avoidedKeys.size).toBe(0);
     });
 
     it("refuses a row that names no song or two songs", async () => {

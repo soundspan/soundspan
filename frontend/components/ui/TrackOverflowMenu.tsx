@@ -322,7 +322,7 @@ export function TrackOverflowMenu({
                 {isOpen && (
                     <div
                         className={cn(
-                            "absolute right-0 top-full z-30 mt-1 min-w-[180px] rounded-md border border-white/10 bg-[#111111] p-1 shadow-xl",
+                            "absolute right-0 top-full z-30 mt-1 w-max min-w-[180px] rounded-md border border-white/10 bg-[#111111] p-1 shadow-xl",
                             menuClassName,
                         )}
                         role="menu"

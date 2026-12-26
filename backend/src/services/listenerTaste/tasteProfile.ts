@@ -8,6 +8,7 @@
 import type { Prisma } from "@prisma/client";
 import { extractPrimaryArtist } from "../../utils/artistNormalization";
 import { prisma } from "../../utils/db";
+import { MAX_PROVIDER_DISLIKES, providerDislikeWhere } from "../trackDislikes";
 import { loadGenreTrackIds } from "./genreTracks";
 import { PLAYABLE_ARTIST_WHERE } from "./playableArtists";
 import {
@@ -32,7 +33,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const PLAY_WINDOW_DAYS = 180;
 const MAX_PLAYS = 500;
 const MAX_LIKES = 300;
-const MAX_REMOTE_DISLIKES = 5_000;
 /** Library artists offered as seeds. Not all of them have stored neighbors. */
 const LIBRARY_ARTISTS = 200;
 
@@ -184,9 +184,9 @@ async function loadLibraryDislikes(userId: string): Promise<TasteSignal[]> {
 
 async function loadRemoteDislikes(userId: string): Promise<TasteSignal[]> {
     const dislikes = await prisma.dislikedRemoteTrack.findMany({
-        where: { userId },
+        where: providerDislikeWhere(userId),
         orderBy: { dislikedAt: "desc" },
-        take: MAX_REMOTE_DISLIKES,
+        take: MAX_PROVIDER_DISLIKES,
         select: {
             trackTidal: remoteArtistSelect,
             trackYtMusic: remoteArtistSelect,

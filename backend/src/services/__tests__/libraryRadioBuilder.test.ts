@@ -86,11 +86,6 @@ jest.mock("../libraryTrackPreferences", () => ({
         mockBuildTrackPreferenceScoreMapForUser,
 }));
 
-const mockLoadNewestDislikedTrackIds = jest.fn();
-jest.mock("../trackDislikes", () => ({
-    loadNewestDislikedTrackIds: mockLoadNewestDislikedTrackIds,
-}));
-
 jest.mock("../libraryRadioCache", () => ({
     loadScalarRadioCandidatePool: mockLoadScalarRadioCandidatePool,
 }));
@@ -162,7 +157,6 @@ describe("buildMultiTrackRadio genre fallback", () => {
         mockScoreTracksAgainstSeed.mockReturnValue([]);
         mockBuildTrackPreferenceScoreMapForUser.mockResolvedValue(new Map());
         mockLoadScalarRadioCandidatePool.mockResolvedValue([]);
-        mockLoadNewestDislikedTrackIds.mockResolvedValue([]);
         mockPrismaQueryRaw.mockResolvedValue([]);
     });
 
@@ -182,30 +176,6 @@ describe("buildMultiTrackRadio genre fallback", () => {
         const query = collectSql({ strings: [...strings], values });
         expect(query.values).toContain(pattern);
         expect(query.text).toContain("ESCAPE '\\'");
-    });
-
-    it("scores no disliked candidate and keeps it out of every fallback", async () => {
-        mockTrackFindMany
-            .mockResolvedValueOnce([createSeedTrack("rock")])
-            .mockResolvedValueOnce([])
-            .mockResolvedValueOnce([]);
-        mockLoadNewestDislikedTrackIds.mockResolvedValue(["bad"]);
-        mockLoadScalarRadioCandidatePool.mockResolvedValue([
-            { id: "bad", album: { artistId: "artist-2" } },
-            { id: "good", album: { artistId: "artist-3" } },
-        ]);
-
-        await buildMultiTrackRadio(["seed-1"], ["seed-1"], 10, "user-1");
-
-        const scored = mockScoreTracksAgainstSeed.mock.calls[0][3];
-        expect(scored.map(({ id }: { id: string }) => id)).toEqual(["good"]);
-        const [, byArtist, atRandom] = mockTrackFindMany.mock.calls;
-        expect(byArtist[0].where.id.notIn).toContain("bad");
-        expect(atRandom[0].where.id.notIn).toContain("bad");
-        const [strings, ...values] = mockPrismaQueryRaw.mock.calls[0];
-        expect(collectSql({ strings: [...strings], values }).values).toContain(
-            "bad",
-        );
     });
 
     it("loads preferences only for the final scalar selection", async () => {

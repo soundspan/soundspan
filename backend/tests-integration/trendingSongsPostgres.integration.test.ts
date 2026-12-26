@@ -300,6 +300,33 @@ function testCopies() {
         expect((await list("bob")).length).toBe(4);
     });
 
+    it("leaves out a song whose mapped copy has another title and is disliked", async () => {
+        await seedArtist({ id: "Air", tracks: 2 });
+        await play("alice", "Air", 10);
+        await chart([0, 1].map((n): Song => ["Air", `Air ${n}`]));
+        const video = await prisma.trackYtMusic.create({
+            data: {
+                videoId: "video",
+                title: "A fan upload",
+                artist: "Uploader",
+                album: "",
+                duration: 180,
+            },
+        });
+        await prisma.trackMapping.create({
+            data: {
+                trackId: "Air-0",
+                trackYtMusicId: video.id,
+                confidence: 1,
+                source: "manual",
+            },
+        });
+        await prisma.dislikedRemoteTrack.create({
+            data: { userId: "alice", trackYtMusicId: video.id },
+        });
+        expect(await titles()).toEqual(["Air 1"]);
+    });
+
     it("fills the places of disliked songs with others of the artist", async () => {
         await seedArtist({ id: "Air", tracks: 4 });
         await play("alice", "Air", 20);

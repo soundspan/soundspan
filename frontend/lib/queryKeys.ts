@@ -105,6 +105,7 @@ export const queryKeys = {
     // Mixes
     mixes: () => ["mixes"] as const,
     mix: (id: string) => ["mix", id] as const,
+    mixAll: () => ["mix"] as const,
 
     // Popular artists
     popularArtists: (limit?: number) => ["popular-artists", limit] as const,

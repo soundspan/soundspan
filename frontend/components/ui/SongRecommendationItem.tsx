@@ -22,10 +22,11 @@ export function SongRecommendationItem({
     trackId: string;
     onSelect: () => void;
 }) {
-    const { signal, setSignal, isLoading, isSaving } = useTrackPreference(
-        trackId,
-        buildPreferenceMetadata({ ...track, id: trackId }),
-    );
+    const { preference, signal, setSignal, readSignal, isSaving } =
+        useTrackPreference(
+            trackId,
+            buildPreferenceMetadata({ ...track, id: trackId }),
+        );
     const isDisliked = signal === "thumbs_down";
 
     const save = async (next: TrackPreferenceSignal): Promise<boolean> => {
@@ -48,9 +49,12 @@ export function SongRecommendationItem({
         toast.success(`${track.title} will not be recommended`, {
             action: {
                 label: "Undo",
-                // A like that the dislike replaced comes back too.
+                // A like that the dislike replaced comes back too. A choice
+                // made after the dislike stays.
                 onClick: () => {
-                    if (isCurrent()) void save(signal);
+                    if (isCurrent() && readSignal() === "thumbs_down") {
+                        void save(signal);
+                    }
                 },
             },
         });
@@ -64,7 +68,7 @@ export function SongRecommendationItem({
                 void (isDisliked ? allow() : dislike());
             }}
             // Until the stored signal is known, an undo could lose a like.
-            disabled={isLoading || isSaving}
+            disabled={!preference || isSaving}
             className="disabled:text-gray-500"
             icon={<ThumbsDown className="h-4 w-4" />}
             label={

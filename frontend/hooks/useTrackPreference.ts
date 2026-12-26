@@ -135,6 +135,10 @@ export function useTrackPreference(
         return preferenceMutation.mutateAsync(nextSignal);
     };
 
+    /** The signal as it is now, also after the component is gone. */
+    const readSignal = () =>
+        queryClient.getQueryData<TrackPreferenceResponse>(queryKey)?.signal;
+
     const toggleLike = async () => {
         const nextSignal = getNextTrackPreferenceSignal(signal);
         return setSignal(nextSignal);
@@ -148,6 +152,7 @@ export function useTrackPreference(
         isSaving: preferenceMutation.isPending,
         error: preferenceQuery.error || preferenceMutation.error || null,
         setSignal,
+        readSignal,
         toggleLike,
     };
 }
