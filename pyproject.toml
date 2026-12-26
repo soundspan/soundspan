@@ -64,8 +64,8 @@ ignore = [
 ]
 
 [tool.mypy]
-# Python 3.11 matches the repo floor (Ruff py311 and audio-analyzer python:3.11-slim),
-# so mypy checks against the oldest interpreter the sidecars run on.
+# Ruff and mypy check against Python 3.11, one release below the oldest sidecar
+# interpreter (vibe-provider-dclap python:3.12-slim).
 python_version = "3.11"
 files = ["services/common"]
 mypy_path = ["services"]

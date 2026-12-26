@@ -1,9 +1,9 @@
 # Audio Analyzer Service - Essentia with TensorFlow (MusiCNN)
-# Python 3.11 is the validated interpreter for this analysis stack (Essentia
-# dev1389 + NumPy 1.26.4). Essentia dev1389 also publishes CPython 3.12/3.13
-# wheels, but moving the interpreter needs a fresh analysis-output validation.
+# Python 3.14 is the validated interpreter for this analysis stack (Essentia
+# dev1438 + NumPy 2). Essentia dev1438 publishes CPython 3.14 wheels only.
+# Moving the interpreter needs a fresh analysis-output validation.
 # Keep this base paired with the requirements.lock --python-version target.
-FROM python:3.11-slim@sha256:ff05d1a05204fb9f7444c435db8e8ec104e587a413280dc9ffc27a4797554182
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
 
 # Avoid interactive prompts
 ENV DEBIAN_FRONTEND=noninteractive
@@ -20,7 +20,8 @@ ENV TF_NUM_INTRAOP_THREADS=1 \
     NUMEXPR_MAX_THREADS=1 \
     THREADS_PER_WORKER=1
 
-# Install system dependencies
+# Install system dependencies. The Essentia extension links to libatomic1, which
+# slim images do not include.
 ARG DEBIAN_REFRESH
 RUN apt-get update --error-on=any && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     ffmpeg \
@@ -28,13 +29,14 @@ RUN apt-get update --error-on=any && apt-get upgrade -y && apt-get install -y --
     curl \
     procps \
     libgomp1 \
+    libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 # Install ALL Python dependencies from the hash-pinned lock (roadmap F50) so a
 # rebuild of this commit resolves the identical transitive tree. requirements.lock
-# is compiled from requirements.txt for Python 3.11 (this image's interpreter) and
+# is compiled from requirements.txt for Python 3.14 (this image's interpreter) and
 # captures TensorFlow + essentia-tensorflow (formerly installed inline here) plus
 # redis/psycopg2-binary/numpy (formerly installed inline below the model downloads).
 # Regenerate: see the header of requirements.lock.

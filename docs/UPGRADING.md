@@ -145,6 +145,34 @@ Anything not listed: drop-in.
 
 ---
 
+## Unreleased: Debian 13 images
+
+**Who this affects:** everyone who uses the published images. The upgrade needs no
+manual steps. Only a downgrade of the **All-in-One (AIO)** image needs one.
+
+The AIO, backend and frontend images use Debian 13. The AIO image keeps
+PostgreSQL 16 and moves from Redis 7.0 to 8.0. Your database, songs, analysis and
+vibe data stay as they are.
+
+### Go back to an earlier AIO version
+
+Redis 8 rewrites its data in a format that Redis 7 cannot read. An earlier AIO
+version then logs `exited: redis` and does not become healthy.
+
+WARNING: This procedure deletes the Redis data. You lose queued background jobs,
+scrobbles that were not sent yet, live Listen Together sessions, unfinished
+sign-ins and cached data. Your database and music files are not in this folder.
+
+This procedure does not undo database changes. If the newer version changed the
+database, you need a backup from before the upgrade and a fresh installation of the
+earlier version. Follow the [restore guide](BACKUP_AND_RESTORE.md#before-you-start)
+instead.
+
+1. Stop the container with `docker compose -f docker-compose.aio.yml down`.
+2. Delete the folder `redis` in the data volume:
+   `docker compose -f docker-compose.aio.yml run --rm --entrypoint rm soundspan -rf /data/redis`
+3. Set the earlier version and start the container.
+
 ## 2.10.0: your music files, and discovery without Last.fm Pro
 
 **Update soon.** Earlier versions could delete or replace files in your music

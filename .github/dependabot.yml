@@ -90,10 +90,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-    # essentia-tensorflow builds newer than dev1389 publish CPython 3.14 wheels
-    # only, and this image stays on its validated Python 3.11 (see
-    # services/audio-analyzer/requirements.txt). Unignore when a cp311 build
-    # appears or the interpreter moves.
+    # An essentia-tensorflow build can change analysis results and can drop the
+    # wheel for this image's interpreter. Compare the results before a bump (see
+    # services/audio-analyzer/requirements.txt).
     ignore:
       - dependency-name: essentia-tensorflow
     groups:
@@ -130,6 +129,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # The All-in-One image shares the analyzer's Python 3.14 and its Essentia
+    # wheel. Move both interpreters together, with new locks.
+    ignore:
+      - dependency-name: python
     groups:
       minor-and-patch:
         update-types:
@@ -163,7 +166,7 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-    # The base interpreter stays on the validated Python 3.11 analysis stack
+    # The base interpreter stays on the validated Python 3.14 analysis stack
     # (see the Dockerfile comment and the lock-target guard test). Interpreter
     # bumps happen deliberately with a lock re-resolution, never via
     # unaccompanied base-image updates.

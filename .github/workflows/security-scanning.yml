@@ -204,11 +204,11 @@ jobs:
             python-version: "3.15"
             audit-args: --disable-pip --no-deps
             ignore-vulns: ""
-          # audio-analyzer's image is python:3.11-slim (roadmap F51). Its lock is
-          # compiled FOR 3.11. Exact-pin audits do not re-resolve, so the
+          # audio-analyzer's image is python:3.14-slim. Its lock is
+          # compiled FOR 3.14. Exact-pin audits do not re-resolve, so the
           # versions checked are the ones shipped.
           - requirements: services/audio-analyzer/requirements.lock
-            python-version: "3.11"
+            python-version: "3.14"
             audit-args: --disable-pip --no-deps
             ignore-vulns: ""
           # DCLAP provider image is python:3.12-slim; its hash-pinned lock is
@@ -217,11 +217,11 @@ jobs:
             python-version: "3.12"
             audit-args: --disable-pip --no-deps
             ignore-vulns: ""
-          # AIO image bakes the analyzer dependencies into its Debian-bookworm
-          # system Python 3.11 site-packages; requirements-aio.lock is that
+          # AIO image bakes the analyzer dependencies into the site-packages of
+          # its Python 3.14, copied from the official image; requirements-aio.lock is that
           # resolved tree.
           - requirements: requirements-aio.lock
-            python-version: "3.11"
+            python-version: "3.14"
             audit-args: --disable-pip --no-deps
             ignore-vulns: ""
           # Loose full manifests via requirements-test.txt (-> requirements.txt):

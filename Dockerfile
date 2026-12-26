@@ -2,7 +2,11 @@
 # Contains: Backend, Frontend, PostgreSQL, Redis, Audio Analyzer, DCLAP Vibe Provider
 # Usage: docker run -d -p 3030:3030 -v /path/to/music:/music ghcr.io/soundspan/soundspan-aio:latest
 
-FROM node:24-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9
+# Debian ships an older Python than the analyzer needs, so take the interpreter
+# from the official image. Both images use the same Debian release.
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS python
+
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
 
 # Add the PostgreSQL 16 repository and install runtime dependencies in one layer.
 ARG DEBIAN_REFRESH
@@ -24,14 +28,26 @@ RUN apt-get update --error-on=any && apt-get upgrade -y && apt-get install -y --
     openssl \
     bash \
     gosu \
-    # Python for audio analyzer
-    python3 \
-    python3-pip \
-    python3-numpy \
-    # Build tools (needed for some Python packages)
-    build-essential \
-    python3-dev \
+    # Linked by the Essentia extension
+    libatomic1 \
+    # Shared libraries of the copied Python interpreter
+    libbz2-1.0 \
+    libffi8 \
+    liblzma5 \
+    libncursesw6 \
+    libreadline8t64 \
+    libsqlite3-0 \
+    libssl3t64 \
+    libuuid1 \
+    libzstd1 \
+    zlib1g \
     && rm -rf /var/lib/apt/lists/*
+
+# Supervisor keeps Debian's /usr/bin/python3. Everything else resolves python3 to
+# this interpreter, because /usr/local/bin comes first in PATH.
+COPY --from=python /usr/local/bin/ /usr/local/bin/
+COPY --from=python /usr/local/lib/ /usr/local/lib/
+RUN ldconfig && python3 -c "import bz2, ctypes, curses, lzma, readline, sqlite3, ssl, sys, uuid, zlib; assert sys.version_info[:2] == (3, 14)"
 
 # Create directories
 RUN mkdir -p /app/backend /app/frontend /app/audio-analyzer /app/models \
@@ -67,15 +83,16 @@ WORKDIR /app/audio-analyzer
 
 # Install ALL Python dependencies (Essentia analyzer + DCLAP provider) from ONE
 # hash-pinned lock (roadmap F50). requirements-aio.lock is the analyzer + DCLAP
-# manifests resolved JOINTLY for Python 3.11 (this image's system interpreter),
+# manifests resolved JOINTLY for Python 3.14 (the interpreter copied above),
 # so both ML runtimes share one consistent transitive tree. There is no Python
 # `tensorflow` package: MusiCNN runs through the TensorFlow C runtime bundled in
 # the Essentia wheel (#717). Regenerate: see the lock header.
 COPY requirements-aio.lock /tmp/requirements-aio.lock
-RUN pip3 install --no-cache-dir --break-system-packages \
+RUN python3 -m pip install --no-cache-dir \
     --require-hashes -r /tmp/requirements-aio.lock \
     && rm -f /tmp/requirements-aio.lock \
-    && python3 -c "import numpy, onnxruntime; import importlib.util as i; assert i.find_spec('essentia'); assert i.find_spec('tensorflow') is None"
+    && python3 -c "import numpy, onnxruntime; import importlib.util as i; assert i.find_spec('essentia'); assert i.find_spec('tensorflow') is None" \
+    && python3 -m pip uninstall -y pip
 
 # Copy the MusiCNN models from the project mirror, so a build does not depend on
 # the upstream host. services/audio-analyzer/models/ holds the mirror's Dockerfile,
@@ -251,8 +268,7 @@ RUN npm prune --omit=dev && \
 # ============================================
 # Remove dangerous tools and build dependencies AFTER all builds are complete
 # Keep: bash (supervisor), gosu (postgres user switching), python3 (audio analyzer)
-RUN apt-get purge -y --auto-remove build-essential python3-dev 2>/dev/null || true && \
-    rm -f /usr/bin/wget /bin/wget 2>/dev/null || true && \
+RUN rm -f /usr/bin/wget /bin/wget 2>/dev/null || true && \
     rm -f /usr/bin/curl /bin/curl 2>/dev/null || true && \
     rm -f /usr/bin/nc /bin/nc /usr/bin/ncat /usr/bin/netcat 2>/dev/null || true && \
     rm -f /usr/bin/ftp /usr/bin/tftp /usr/bin/telnet 2>/dev/null || true && \

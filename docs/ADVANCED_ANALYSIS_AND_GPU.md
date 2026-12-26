@@ -10,19 +10,16 @@ runtime matrix:
 
 | Component | Version |
 | --- | --- |
-| Python | 3.11 (Debian bookworm) |
-| `essentia-tensorflow` | 2.1b6.dev1389 |
+| Python | 3.14 (Debian trixie) |
+| `essentia-tensorflow` | 2.1b6.dev1438 |
 | TensorFlow C runtime embedded in the Essentia wheel | 2.5.0 |
-| NumPy | 1.26.4 |
+| NumPy | 2.5.5 |
 | redis-py | 8.1.0 |
 
-This matrix is intentionally retained. As checked on 2026-08-12, PyPI's newer
-[`essentia-tensorflow` 2.1b6.dev1438 release](https://pypi.org/project/essentia-tensorflow/2.1b6.dev1438/#files)
-provides CPython 3.14 wheels only; [2.1b6.dev1389](https://pypi.org/project/essentia-tensorflow/2.1b6.dev1389/#files)
-remains the newest release with a CPython 3.11 manylinux x86-64 wheel. The
-Essentia wheel declares no Python TensorFlow dependency and runs every MusiCNN
-graph through its own
-[TensorFlow C 2.5.0 runtime](https://github.com/MTG/essentia/blob/b9fa6cb674ca43dfb94d28d293aeda441c6745db/setup.py#L110-L115).
+The [`essentia-tensorflow` 2.1b6.dev1438 release](https://pypi.org/project/essentia-tensorflow/2.1b6.dev1438/#files)
+provides CPython 3.14 wheels only, so the interpreter and this version move
+together. The Essentia wheel declares no Python TensorFlow dependency and runs
+every MusiCNN graph through the TensorFlow C runtime that it bundles.
 The images do not install the Python `tensorflow` package. It would not change
 inference, and it pins Keras and protobuf releases with unfixable advisories.
 

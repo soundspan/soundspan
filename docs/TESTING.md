@@ -248,13 +248,12 @@ Notes:
 ### Python sidecars
 
 Use separate environments for analyzer tests and static checks. The analyzer
-test manifest pins NumPy below 2 for the model ABI. Its CI job uses Python
-3.12. The quality job uses Python 3.14 with the streamer dependencies and
-the DCLAP test manifest. Ruff and mypy target Python 3.11 semantics.
+CI job uses Python 3.14, like its image. The quality job uses Python 3.14 with
+the streamer dependencies and the DCLAP test manifest. Ruff and mypy target Python 3.11 semantics.
 The following commands use isolated environments through `uv`.
 
 ```bash
-uv run --no-project -p 3.12 --with-requirements services/audio-analyzer/requirements-test.txt -- pytest -q services/audio-analyzer/tests
+uv run --no-project -p 3.14 --with-requirements services/audio-analyzer/requirements-test.txt -- pytest -q services/audio-analyzer/tests
 uv run --no-project -p 3.12 --with-requirements services/vibe-provider-dclap/requirements-test.txt -- pytest -q services/vibe-provider-dclap/tests
 uv run --no-project -p 3.15 --with-requirements services/tidal-streamer/requirements-test.txt -- pytest -q services/tidal-streamer/tests
 uv run --no-project -p 3.15 --with-requirements services/ytmusic-streamer/requirements-test.txt -- pytest -q services/ytmusic-streamer/tests
