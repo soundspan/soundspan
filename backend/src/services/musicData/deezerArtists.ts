@@ -55,14 +55,18 @@ export async function findDeezerArtist(
     const weigh = (artist: DeezerArtist) =>
         (artist.fans + 1) *
         (artist.name.toLowerCase() === spelling ? EXACT_SPELLING_WEIGHT : 1);
-    return cached(`deezer:artist:${spelling}`, 7 * DAY_SECONDS, async () => {
-        const rows = await deezerService.searchCatalog("artist", name, {
-            limit: SEARCH_ROWS,
-            index: 0,
-        });
-        const [best] = parseDeezerArtists(rows)
-            .filter((artist) => normalizeForExactKey(artist.name) === key)
-            .sort((left, right) => weigh(right) - weigh(left));
-        return best ?? null;
-    });
+    return cached(
+        `deezer:artist-by-name:${spelling}`,
+        7 * DAY_SECONDS,
+        async () => {
+            const rows = await deezerService.searchCatalog("artist", name, {
+                limit: SEARCH_ROWS,
+                index: 0,
+            });
+            const [best] = parseDeezerArtists(rows)
+                .filter((artist) => normalizeForExactKey(artist.name) === key)
+                .sort((left, right) => weigh(right) - weigh(left));
+            return best ?? null;
+        },
+    );
 }
