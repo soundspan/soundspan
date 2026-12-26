@@ -10,26 +10,28 @@ import {
 import {
     albumRequestState,
     describeRequestSubmitError,
+    describeSubmittedRequest,
     formatRequestDate,
     isRequestableMbid,
 } from "@/lib/musicRequests";
 import { resolveAcquisitionMbid } from "../albumActionVisibility";
 import type { Album } from "../types";
-import type { CreateMusicRequestInput } from "@/lib/api/requests";
+import type { CreateMusicRequestInput, MusicRequest } from "@/lib/api/requests";
 
 /** Submits one album request and reports the outcome in a toast. */
 export async function submitAlbumRequest(
-    createRequest: (input: CreateMusicRequestInput) => Promise<unknown>,
+    createRequest: (
+        input: CreateMusicRequestInput,
+    ) => Promise<Pick<MusicRequest, "status">>,
     input: CreateMusicRequestInput,
 ): Promise<void> {
     const toastId = `music-request-${input.rgMbid}`;
     toast.loading(`Requesting ${input.albumTitle}...`, { id: toastId });
     try {
-        await createRequest(input);
-        toast.success(
-            `Requested ${input.albumTitle} — an admin will review it`,
-            { id: toastId },
-        );
+        const request = await createRequest(input);
+        toast.success(describeSubmittedRequest(input.albumTitle, request), {
+            id: toastId,
+        });
     } catch (error) {
         toast.error(describeRequestSubmitError(error, formatRequestDate), {
             id: toastId,

@@ -14,6 +14,7 @@ export const USER_LOCK_NAMESPACES = {
     identityUnlink: "identity-unlink",
     appPasswordCreate: "app-password-create",
     suggestionShelf: "suggestion-shelf",
+    musicRequestCreate: "music-request-create",
 } as const;
 
 type UserLockNamespace =

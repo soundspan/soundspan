@@ -164,6 +164,9 @@ describe("admin SSO user contracts", () => {
                 role: true,
                 onboardingComplete: true,
                 createdAt: true,
+                requestAutoApprove: true,
+                requestOpenLimit: true,
+                requestWeeklyLimit: true,
                 passwordHash: true,
                 externalIdentities: { select: { provider: true } },
             },
@@ -220,6 +223,56 @@ describe("admin SSO user contracts", () => {
                 },
             }),
         );
+    });
+
+    async function patchUser(body: unknown) {
+        prisma.user.findUnique.mockResolvedValue({
+            id: "u-1",
+            username: "listener",
+            email: null,
+        });
+        prisma.user.update.mockResolvedValue({ id: "u-1" });
+        const res = createRes();
+        await getHandler("/users/:id", "patch")(
+            { params: { id: "u-1" }, body },
+            res,
+        );
+        return res;
+    }
+
+    it.each([
+        [{ requestAutoApprove: true }],
+        [{ requestAutoApprove: false }],
+        [{ requestOpenLimit: 1, requestWeeklyLimit: 1000 }],
+        [{ requestOpenLimit: null, requestWeeklyLimit: null }],
+    ])("stores the request policy %j and nothing else", async (policy) => {
+        const res = await patchUser(policy);
+
+        expect(res.statusCode).toBe(200);
+        expect(prisma.user.update).toHaveBeenCalledWith({
+            where: { id: "u-1" },
+            data: policy,
+            select: expect.objectContaining({
+                requestAutoApprove: true,
+                requestOpenLimit: true,
+                requestWeeklyLimit: true,
+            }),
+        });
+    });
+
+    it.each([
+        [{ requestAutoApprove: "true" }],
+        [{ requestAutoApprove: null }],
+        [{ requestOpenLimit: 0 }],
+        [{ requestOpenLimit: 1001 }],
+        [{ requestWeeklyLimit: -1 }],
+        [{ requestWeeklyLimit: 1.5 }],
+        [{ requestWeeklyLimit: "5" }],
+    ])("refuses the invalid request policy %j", async (policy) => {
+        const res = await patchUser(policy);
+
+        expect(res.statusCode).toBe(400);
+        expect(prisma.user.update).not.toHaveBeenCalled();
     });
 
     it("takes the role guard lock before admin demotion", async () => {

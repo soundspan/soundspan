@@ -6,6 +6,7 @@ import {
     canCancelRequest,
     canReviewRequest,
     describeRequestSubmitError,
+    describeSubmittedRequest,
     formatCountBadge,
     isFinalRequestError,
     isOpenRequestStatus,
@@ -69,6 +70,21 @@ test("isOpenRequestStatus treats pending and approved as open", () => {
     assert.equal(isOpenRequestStatus("fulfilled"), false);
     assert.equal(isOpenRequestStatus("denied"), false);
     assert.equal(isOpenRequestStatus("cancelled"), false);
+});
+
+test("describeSubmittedRequest promises a review only when one is needed", () => {
+    assert.equal(
+        describeSubmittedRequest("Boxer", { status: "pending" }),
+        "Requested Boxer — an admin will review it",
+    );
+    assert.equal(
+        describeSubmittedRequest("Boxer", { status: "approved" }),
+        "Requested Boxer — it downloads now",
+    );
+    assert.equal(
+        describeSubmittedRequest("Boxer", { status: "fulfilled" }),
+        "Boxer is already in the library",
+    );
 });
 
 test("isRequestableMbid accepts real MBIDs and rejects synthetic ids", () => {

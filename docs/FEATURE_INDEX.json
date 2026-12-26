@@ -1360,7 +1360,7 @@
         {
             "id": "music-requests",
             "name": "Music Requests",
-            "description": "Non-admin album request queue: request buttons on album, artist, and release surfaces, a paged role-aware requests page with admin retry, decline reasons, and bulk actions, a pending-count badge, request notifications with album deep links, a re-request cooldown for declined albums, and a fulfillment reconciler feeding the existing download path",
+            "description": "Non-admin album request queue: request buttons on album, artist, and release surfaces, a paged role-aware requests page with admin retry, decline reasons, and bulk actions, a pending-count badge, request notifications with album deep links, a re-request cooldown for declined albums, automatic approval and request limits per user, and a fulfillment reconciler feeding the existing download path",
             "frontend": {
                 "feature_dirs": ["album", "artist", "requests"],
                 "routes": ["/requests"]
@@ -1370,6 +1370,8 @@
                 "services": [
                     "musicRequestService.ts",
                     "musicRequestBulkActions.ts",
+                    "musicRequestLimits.ts",
+                    "musicRequestSubmission.ts",
                     "albumDownloadJobs.ts",
                     "notificationService.ts"
                 ],
@@ -1384,6 +1386,7 @@
                 "backend_contract": [
                     "musicRequestService.test.ts",
                     "musicRequestBulkActions.test.ts",
+                    "musicRequestSubmission.test.ts",
                     "requestFulfillmentProcessor.test.ts",
                     "notificationService.test.ts"
                 ],

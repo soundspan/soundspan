@@ -28,6 +28,7 @@ Start-here guide for `frontend/features/settings`.
 | `components/sections/FederationSection.tsx` | components |
 | `components/sections/federationPairing.tsx` | components |
 | `components/sections/federationPeerSettings.tsx` | components |
+| `components/sections/EditUserModal.tsx` | Edit one user's account, role and album-request policy. The policy shows only for the User role while music requests are on. |
 | `components/sections/FederationHealthPanel.tsx` | components |
 | `components/sections/IntegrationsSection.tsx` | components |
 | `components/sections/LibraryHealthSection.tsx` | components |
@@ -75,6 +76,7 @@ Start-here guide for `frontend/features/settings`.
 | `hooks/useSettingsData.ts` | Load the signed-in listener’s preferences before opening the editor. Save only edited fields. Keep later edits during a save or picture refresh. Returning to Settings in the same tab waits for an earlier save to finish. A session change retires the draft. |
 | `hooks/useSystemSettings.ts` | hooks |
 | `hooks/useTwoFactor.ts` | hooks |
+| `editUserForm.ts` | Pure form state for the user edit window: stored values, request-limit checks and the fields that changed |
 | `lastFmScrobblingCopy.ts` | root |
 | `types.ts` | Listener preferences and profile metadata. The [settings API](../../lib/api/userSettings.ts) discards provider credentials and excludes read-only fields from updates. |
 

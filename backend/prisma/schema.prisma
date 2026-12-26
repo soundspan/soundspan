@@ -28,6 +28,10 @@ model User {
   moodMixParams             Json?
   tokenVersion              Int                        @default(0)
   pendingDeletionAt         DateTime?
+  // Request policy, set by administrators only. A null limit is not enforced.
+  requestAutoApprove        Boolean                    @default(false)
+  requestOpenLimit          Int?
+  requestWeeklyLimit        Int?
   createdAt                 DateTime                   @default(now())
   appPasswords              AppPassword[]
   apiKeys                   ApiKey[]

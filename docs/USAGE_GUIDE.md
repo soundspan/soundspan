@@ -404,6 +404,7 @@ Non-admin users cannot download music directly. Instead, they can ask for it.
 
 - Open an album that is not in the library. A `Request` button appears where admins see `Download`. Artist pages, `New Releases For You` on Explore and Release Radar offer the same request.
 - Click `Request`. The button changes to `Requested`, and the admins are notified.
+- An admin can let your requests skip the review. The album then starts downloading at once, and the message after your click says so.
 
 ### Following your request
 
@@ -412,8 +413,8 @@ Open `My Requests` from the avatar menu, or from the side menu on a phone. Each 
 | Status                   | What it means                                                       |
 | ------------------------ | ------------------------------------------------------------------- |
 | `Pending`                | No admin has reviewed it yet. You can cancel it.                    |
-| `Approved`               | An admin approved it. The status updates within a few minutes.      |
-| `Approved — queued`      | An admin approved it. The download waits for its turn.              |
+| `Approved`               | It is approved. The status updates within a few minutes.            |
+| `Approved — queued`      | It is approved. The download waits for its turn.                    |
 | `Approved — downloading` | The album is downloading now.                                       |
 | `In your library`        | The album arrived. `Open album` takes you to it.                    |
 | `Declined`               | An admin said no. Their reason shows on the row when they gave one. |
@@ -438,10 +439,20 @@ Your avatar and the `Requests` entry in the avatar menu and the phone side menu 
 
 A download that starts when an admin approves a request gets only the album that was asked for. It never falls back to a different album by the same artist; when no source has the album, the request fails. If the album is already downloading for another reason when the request is approved, the request follows that download instead.
 
+### Settings for one user (admins)
+
+Open `User Management` on the Admin page, select a user, and change these settings. They show only for the `User` role while music requests are on.
+
+- `Approve requests automatically` starts the download of every album this user requests, without a review. It is off by default. Requests that already wait stay in the queue; use `Approve all from <user>` for them.
+- `Open requests` limits how many albums the user can wait for at once. Pending and approved requests count until the album arrives or the request fails. Leave it empty for no limit.
+- `Requests in 7 days` limits how many albums the user can request in any 7 days. It replaces the daily limit for this user, so it can allow more or fewer requests than the daily limit does. Leave it empty to keep the daily limit.
+
+Some requests of a user with automatic approval still wait for you: when the library or a federated server seems to have the album already, under another MusicBrainz ID or without one, and when the approval fails. The limits and the wait after a declined album apply to these users too. The download belongs to the admin account that has existed longest and shows in its Activity panel. You get no notification about an automatic approval, but you do get one when its download fails.
+
 ### Limits
 
 - You cannot request an album that is already in the library, already requested, or already downloading.
-- Each user has a daily request cap (default 10). Operators can change it with `REQUESTS_PER_USER_PER_DAY`.
+- Each user has a daily request cap (default 10). Operators can change it with `REQUESTS_PER_USER_PER_DAY`. An admin can give a user a limit for 7 days instead, and a limit for open requests. Cancelled and declined requests count toward the daily and 7-day limits.
 - After an admin declines an album, nobody can request it again for 30 days. If you try too early, the message says when you can ask again. Operators can change the wait with `REQUESTS_DENIED_COOLDOWN_DAYS`, and `0` turns it off. Declining stale requests does not start this wait.
 - Songs saved from plays do not use up your daily requests. Your own are under `From plays` in `My Requests`.
 - Operators can turn the whole feature off with `FEATURE_REQUESTS=false`.

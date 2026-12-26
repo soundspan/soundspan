@@ -9,6 +9,7 @@ import {
 } from "@/hooks/useMusicRequests";
 import {
     describeRequestSubmitError,
+    describeSubmittedRequest,
     formatRequestDate,
     isRequestableMbid,
 } from "@/lib/musicRequests";
@@ -41,15 +42,14 @@ export function useArtistAlbumRequests(artistName: string) {
         const toastId = `music-request-${rgMbid}`;
         toast.loading(`Requesting ${album.title}...`, { id: toastId });
         try {
-            await create.mutateAsync({
+            const request = await create.mutateAsync({
                 artistName,
                 albumTitle: album.title,
                 rgMbid,
             });
-            toast.success(
-                `Requested ${album.title} — an admin will review it`,
-                { id: toastId },
-            );
+            toast.success(describeSubmittedRequest(album.title, request), {
+                id: toastId,
+            });
         } catch (error) {
             toast.error(describeRequestSubmitError(error, formatRequestDate), {
                 id: toastId,

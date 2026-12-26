@@ -15,6 +15,9 @@ const users = [
         email: "local@example.com",
         role: "user" as const,
         createdAt: "2026-08-14T12:00:00.000Z",
+        requestAutoApprove: false,
+        requestOpenLimit: null as number | null,
+        requestWeeklyLimit: null as number | null,
         hasPassword: true,
         linkedProviders: ["oidc:https://idp.example"],
     },
@@ -24,6 +27,9 @@ const users = [
         email: "sso@example.com",
         role: "user" as const,
         createdAt: "2026-08-15T12:00:00.000Z",
+        requestAutoApprove: false,
+        requestOpenLimit: null as number | null,
+        requestWeeklyLimit: null as number | null,
         hasPassword: false,
         linkedProviders: ["oidc:https://idp.example"],
     },
@@ -33,6 +39,9 @@ const users = [
         email: "admin@example.com",
         role: "admin" as const,
         createdAt: "2026-08-15T13:00:00.000Z",
+        requestAutoApprove: false,
+        requestOpenLimit: null as number | null,
+        requestWeeklyLimit: null as number | null,
         hasPassword: true,
         linkedProviders: [],
     },
@@ -77,6 +86,13 @@ mock.module("@/hooks/useSocialPresence", {
     },
 });
 
+let requestsEnabled = true;
+mock.module("@/hooks/useMusicRequests", {
+    namedExports: {
+        useRequestsFeature: () => ({ enabled: requestsEnabled }),
+    },
+});
+
 mock.module("@/lib/logger", {
     namedExports: {
         createFrontendLogger: () => ({
@@ -97,6 +113,8 @@ after(() => {
 });
 
 beforeEach(() => {
+    requestsEnabled = true;
+    Object.assign(users[0], { requestOpenLimit: null });
     get.mock.resetCalls();
     patch.mock.resetCalls();
     getInviteCodes.mock.resetCalls();
@@ -298,4 +316,71 @@ test("renders the backend last-admin rejection", async (t) => {
         document.querySelector('[role="dialog"]')?.textContent ?? "",
         /Cannot demote the last admin/,
     );
+});
+
+async function openUser(username: string) {
+    const harness = await mountUserManagementSection();
+    const row = Array.from(harness.container.querySelectorAll("div")).find(
+        (element) =>
+            element.textContent?.includes(username) &&
+            element.querySelector("div") === null,
+    );
+    assert.ok(row, `Missing row of ${username}`);
+    await click(row);
+    return harness;
+}
+
+function dialogInput(id: string): HTMLInputElement {
+    const input = document.querySelector(`[role="dialog"] input#${id}`);
+    assert.ok(input instanceof HTMLInputElement, `Missing input ${id}`);
+    return input;
+}
+
+test("sends only the request policy fields that changed", async (t) => {
+    Object.assign(users[0], { requestOpenLimit: 5 });
+    const harness = await openUser("local-linked-user");
+    t.after(harness.unmount);
+
+    assert.equal(dialogInput("edit-user-open-limit").value, "5");
+    await click(dialogInput("edit-user-auto-approve"));
+    await typeInto(dialogInput("edit-user-open-limit"), "");
+    await typeInto(dialogInput("edit-user-weekly-limit"), " 20 ");
+    await click(findButton("Save Changes"));
+
+    assert.deepEqual(patch.mock.calls[0]?.arguments, [
+        "/auth/users/local-linked",
+        {
+            requestAutoApprove: true,
+            requestOpenLimit: null,
+            requestWeeklyLimit: 20,
+        },
+    ]);
+});
+
+for (const limit of ["0", "1001", "1.5", "-3", "ten"]) {
+    test(`refuses the request limit ${limit} without saving`, async (t) => {
+        const harness = await openUser("local-linked-user");
+        t.after(harness.unmount);
+
+        await typeInto(dialogInput("edit-user-weekly-limit"), limit);
+        await click(findButton("Save Changes"));
+
+        assert.equal(patch.mock.callCount(), 0);
+        assert.match(
+            document.querySelector('[role="dialog"]')?.textContent ?? "",
+            /Limits must be 1 to 1000, or empty/,
+        );
+    });
+}
+
+test("offers no request policy to admins or while requests are off", async (t) => {
+    const policy = '[role="dialog"] #edit-user-auto-approve';
+    const adminHarness = await openUser("admin-target-user");
+    assert.equal(document.querySelector(policy), null);
+    await adminHarness.unmount();
+
+    requestsEnabled = false;
+    const harness = await openUser("local-linked-user");
+    t.after(harness.unmount);
+    assert.equal(document.querySelector(policy), null);
 });

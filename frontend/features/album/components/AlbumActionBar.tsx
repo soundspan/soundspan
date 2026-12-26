@@ -165,11 +165,11 @@ const OPEN_REQUEST_COPY: Record<
     },
     approved: {
         label: "Approved",
-        title: "An admin approved your request. It appears here once it downloads.",
+        title: "Your request is approved. It appears here once it downloads.",
     },
     downloading: {
         label: "Downloading",
-        title: "An admin approved your request and the album is downloading.",
+        title: "Your request is approved and the album is downloading.",
     },
 };
 

@@ -3,11 +3,11 @@ import { recordMusicRequestAction } from "../metrics";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { resolveAlbumDownloadArtistName } from "./albumDownloadJobs";
+import { ONE_DAY_MS } from "./musicRequestLimits";
 import {
     approveRequest,
     type DownloadDispatch,
     normalizeOptionalText,
-    ONE_DAY_MS,
 } from "./musicRequestService";
 import {
     buildRequestNotificationMetadata,

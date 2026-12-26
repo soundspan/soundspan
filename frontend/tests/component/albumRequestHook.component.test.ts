@@ -14,12 +14,17 @@ GlobalRegistrator.register({ url: "http://localhost/album/album-1" });
 const MATCHED = "8e8a6f1c-0000-4000-8000-000000000002";
 const createdRequests: CreateMusicRequestInput[] = [];
 let openRequestIds: string[] = [];
+let submittedStatus = "pending";
+const successMessages: unknown[] = [];
 
 // sonner ships separate CJS and ESM builds, so `mock.module("sonner")` can miss
 // the copy the hook loads. Patch the shared `toast` object instead.
-for (const kind of ["loading", "success", "error"] as const) {
+for (const kind of ["loading", "error"] as const) {
     mock.method(toast, kind, () => undefined);
 }
+mock.method(toast, "success", (message: unknown) => {
+    successMessages.push(message);
+});
 
 mock.module("@/hooks/useMusicRequests", {
     namedExports: {
@@ -37,6 +42,7 @@ mock.module("@/hooks/useMusicRequests", {
             isPending: false,
             mutateAsync: async (input: CreateMusicRequestInput) => {
                 createdRequests.push(input);
+                return { status: submittedStatus };
             },
         }),
     },
@@ -53,6 +59,8 @@ after(() => {
 beforeEach(() => {
     createdRequests.length = 0;
     openRequestIds = [];
+    submittedStatus = "pending";
+    successMessages.length = 0;
 });
 
 type HookApi = ReturnType<
@@ -106,6 +114,19 @@ test("a streaming-only album is requested by its MusicBrainz match", async () =>
     ]);
     await harness.unmount();
 });
+
+for (const [status, message] of [
+    ["pending", "Requested Album — an admin will review it"],
+    ["approved", "Requested Album — it downloads now"],
+]) {
+    test(`a request that comes back ${status} says what happens next`, async () => {
+        submittedStatus = status;
+        const harness = await mountHook(matchedPlaceholder);
+        await harness.latest().requestAlbum();
+        assert.deepEqual(successMessages, [message]);
+        await harness.unmount();
+    });
+}
 
 test("an open request for the match marks the album as requested", async () => {
     openRequestIds = [MATCHED.toUpperCase()];

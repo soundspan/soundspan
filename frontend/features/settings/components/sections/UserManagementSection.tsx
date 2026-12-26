@@ -10,6 +10,7 @@ import { createFrontendLogger } from "@/lib/logger";
 import { InlineStatus, StatusType } from "@/components/ui/InlineStatus";
 import { Badge } from "@/components/ui/Badge";
 import { useAdminConnectedUsers } from "@/hooks/useSocialPresence";
+import { EditUserModal } from "./EditUserModal";
 import type { User } from "../../types";
 
 const logger = createFrontendLogger("Settings.UserManagementSection");
@@ -72,13 +73,6 @@ export function UserManagementSection() {
     const [inviteMessage, setInviteMessage] = useState("");
     const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
     const [editingUser, setEditingUser] = useState<User | null>(null);
-    const [editUsername, setEditUsername] = useState("");
-    const [editEmail, setEditEmail] = useState("");
-    const [editPassword, setEditPassword] = useState("");
-    const [editRole, setEditRole] = useState<"user" | "admin">("user");
-    const [editStatus, setEditStatus] = useState<StatusType>("idle");
-    const [editMessage, setEditMessage] = useState("");
-    const [savingEdit, setSavingEdit] = useState(false);
     const { users: connectedUsers, isLoading: connectedLoading } =
         useAdminConnectedUsers(Boolean(isAdmin));
 
@@ -212,65 +206,7 @@ export function UserManagementSection() {
         }
     };
 
-    const openEditModal = (user: User) => {
-        setEditingUser(user);
-        setEditUsername(user.username);
-        setEditEmail(user.email || "");
-        setEditPassword("");
-        setEditRole(user.role);
-        setEditStatus("idle");
-        setEditMessage("");
-    };
-
-    const closeEditModal = () => {
-        setEditingUser(null);
-        setEditPassword("");
-        setEditStatus("idle");
-    };
-
-    const handleEditUser = async () => {
-        if (!editingUser) return;
-
-        const payload: Record<string, string> = {};
-        if (editUsername.trim() && editUsername !== editingUser.username) {
-            payload.username = editUsername.trim();
-        }
-        if (editEmail.trim() !== (editingUser.email || "")) {
-            payload.email = editEmail.trim();
-        }
-        if (editPassword) {
-            if (editPassword.length < 6) {
-                setEditStatus("error");
-                setEditMessage("Password must be 6+ chars");
-                return;
-            }
-            payload.password = editPassword;
-        }
-        if (editRole !== editingUser.role) {
-            payload.role = editRole;
-        }
-
-        if (Object.keys(payload).length === 0) {
-            setEditStatus("error");
-            setEditMessage("No changes");
-            return;
-        }
-
-        setSavingEdit(true);
-        setEditStatus("loading");
-        try {
-            await api.patch(`/auth/users/${editingUser.id}`, payload);
-            setEditStatus("success");
-            setEditMessage("Saved");
-            loadUsers();
-            setTimeout(closeEditModal, 1000);
-        } catch (error: unknown) {
-            setEditStatus("error");
-            setEditMessage(error instanceof Error ? error.message : "Failed");
-        } finally {
-            setSavingEdit(false);
-        }
-    };
+    const closeEditModal = useCallback(() => setEditingUser(null), []);
 
     if (!isAdmin) {
         return null;
@@ -510,7 +446,7 @@ export function UserManagementSection() {
                             <div
                                 key={user.id}
                                 className="flex items-center justify-between py-3 px-3 rounded-md hover:bg-white/5 cursor-pointer"
-                                onClick={() => openEditModal(user)}
+                                onClick={() => setEditingUser(user)}
                             >
                                 <div className="flex items-center gap-3">
                                     <div className="w-8 h-8 rounded-full bg-line-strong flex items-center justify-center text-sm text-white">
@@ -556,100 +492,14 @@ export function UserManagementSection() {
                 </div>
             </SettingsSection>
 
-            {/* Edit User Modal */}
-            <Modal
-                isOpen={!!editingUser}
-                onClose={closeEditModal}
-                title={`Edit User — ${editingUser?.username}`}
-            >
-                <div className="space-y-4">
-                    <div>
-                        <label
-                            htmlFor="edit-user-role"
-                            className="block text-sm font-medium text-white/90 mb-1.5"
-                        >
-                            Role
-                        </label>
-                        <SettingsSelect
-                            id="edit-user-role"
-                            value={editRole}
-                            onChange={(value) =>
-                                setEditRole(value as "user" | "admin")
-                            }
-                            options={[
-                                { value: "user", label: "User" },
-                                { value: "admin", label: "Admin" },
-                            ]}
-                        />
-                        {editingUser?.linkedProviders.length ? (
-                            <p className="mt-1.5 text-xs text-gray-400">
-                                OIDC role management (if enabled) will overwrite
-                                manual role changes at this user&apos;s next SSO
-                                login.
-                            </p>
-                        ) : null}
-                    </div>
-                    <div>
-                        <label className="block text-sm font-medium text-white/90 mb-1.5">
-                            Username
-                        </label>
-                        <SettingsInput
-                            value={editUsername}
-                            onChange={setEditUsername}
-                            placeholder="Username"
-                        />
-                    </div>
-                    <div>
-                        <label className="block text-sm font-medium text-white/90 mb-1.5">
-                            Email
-                        </label>
-                        <SettingsInput
-                            type="email"
-                            value={editEmail}
-                            onChange={setEditEmail}
-                            placeholder="user@example.com"
-                        />
-                    </div>
-                    <div>
-                        <label className="block text-sm font-medium text-white/90 mb-1.5">
-                            {editingUser?.hasPassword
-                                ? "New Password"
-                                : "Set password (enables local login)"}
-                        </label>
-                        <SettingsInput
-                            type="password"
-                            value={editPassword}
-                            onChange={setEditPassword}
-                            placeholder={
-                                editingUser?.hasPassword
-                                    ? "Leave blank to keep current"
-                                    : "Leave blank to remain SSO-only"
-                            }
-                        />
-                    </div>
-                    <div className="flex gap-2 justify-end items-center">
-                        <InlineStatus
-                            status={editStatus}
-                            message={editMessage}
-                            onClear={() => setEditStatus("idle")}
-                        />
-                        <button
-                            onClick={closeEditModal}
-                            className="px-4 py-2 text-sm text-gray-400 hover:text-white"
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            onClick={handleEditUser}
-                            disabled={savingEdit}
-                            className="px-4 py-2 text-sm bg-white text-black font-medium rounded-full
-                                hover:scale-105 disabled:opacity-50 disabled:cursor-not-allowed transition-transform"
-                        >
-                            {savingEdit ? "Saving..." : "Save Changes"}
-                        </button>
-                    </div>
-                </div>
-            </Modal>
+            {editingUser && (
+                <EditUserModal
+                    key={editingUser.id}
+                    user={editingUser}
+                    onClose={closeEditModal}
+                    onSaved={loadUsers}
+                />
+            )}
 
             {/* Delete Confirmation Modal */}
             <Modal

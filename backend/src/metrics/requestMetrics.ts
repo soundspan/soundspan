@@ -4,6 +4,7 @@ import { Counter, type Registry } from "prom-client";
 export const MUSIC_REQUEST_ACTIONS = [
     "created",
     "approved",
+    "auto_approved",
     "denied",
     "cancelled",
     "fulfilled",

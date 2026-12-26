@@ -25,6 +25,13 @@ import {
 } from "../../services/userDeletion";
 import { acquireRoleGuardLock } from "../../utils/advisoryLocks";
 import { sendRouteError } from "../../utils/routeErrorResponse";
+import {
+    type AdminUserUpdateData,
+    adminUserSelect,
+    adminUserUpdateSchema,
+    buildAdminUserUpdateData,
+    REQUEST_POLICY_SELECT,
+} from "./adminUserUpdate";
 import { hasErrorCode, sendLoginSuccess } from "./shared";
 
 const inviteCodeSchema = z.object({
@@ -104,7 +111,7 @@ export default function registerAdminUserInviteRoutes(router: Router): void {
      *               type: array
      *               items:
      *                 type: object
-     *                 required: [id, username, role, createdAt, hasPassword, linkedProviders]
+     *                 required: [id, username, role, createdAt, requestAutoApprove, requestOpenLimit, requestWeeklyLimit, hasPassword, linkedProviders]
      *                 properties:
      *                   id:
      *                     type: string
@@ -122,6 +129,15 @@ export default function registerAdminUserInviteRoutes(router: Router): void {
      *                   createdAt:
      *                     type: string
      *                     format: date-time
+     *                   requestAutoApprove:
+     *                     type: boolean
+     *                     description: Whether album requests of this user skip the review
+     *                   requestOpenLimit:
+     *                     type: integer
+     *                     nullable: true
+     *                   requestWeeklyLimit:
+     *                     type: integer
+     *                     nullable: true
      *                   hasPassword:
      *                     type: boolean
      *                   linkedProviders:
@@ -149,6 +165,7 @@ export default function registerAdminUserInviteRoutes(router: Router): void {
                         role: true,
                         onboardingComplete: true,
                         createdAt: true,
+                        ...REQUEST_POLICY_SELECT,
                         passwordHash: true,
                         externalIdentities: { select: { provider: true } },
                     },
@@ -172,57 +189,10 @@ export default function registerAdminUserInviteRoutes(router: Router): void {
         },
     );
 
-    const adminUserUpdateSchema = z.object({
-        username: z
-            .string()
-            .min(3)
-            .max(32)
-            .regex(
-                /^[a-zA-Z0-9_]+$/,
-                "Username must be alphanumeric (underscores allowed)",
-            )
-            .optional(),
-        email: z.string().email().optional().nullable(),
-        password: z.string().min(6).max(128).optional(),
-        role: z.enum(["user", "admin"]).optional(),
-    });
-
-    type AdminUserUpdateData = {
-        username?: string;
-        email?: string | null;
-        passwordHash?: string;
-        tokenVersion?: { increment: number };
-        subsonicPassword?: null;
-        role?: "user" | "admin";
-    };
-
-    const adminUserSelect = {
-        id: true,
-        username: true,
-        email: true,
-        role: true,
-        createdAt: true,
-    } as const;
-
     type GuardedUserUpdateResult =
         | { kind: "lastAdmin" }
         | { kind: "notFound" }
         | { kind: "updated"; user: unknown };
-
-    async function buildAdminUserUpdateData(
-        data: z.infer<typeof adminUserUpdateSchema>,
-    ): Promise<AdminUserUpdateData> {
-        const updateData: AdminUserUpdateData = {};
-        if (data.username) updateData.username = data.username;
-        if (data.email !== undefined) updateData.email = data.email;
-        if (data.role) updateData.role = data.role;
-        if (data.password) {
-            updateData.passwordHash = await bcrypt.hash(data.password, 10);
-            updateData.tokenVersion = { increment: 1 };
-            updateData.subsonicPassword = null;
-        }
-        return updateData;
-    }
 
     async function updateUserWithRoleGuard(
         userId: string,
@@ -382,7 +352,7 @@ export default function registerAdminUserInviteRoutes(router: Router): void {
      * @openapi
      * /api/auth/users/{id}:
      *   patch:
-     *     summary: Update a user's username, email, password, or role (admin only)
+     *     summary: Update a user's username, email, password, role, or request policy (admin only)
      *     tags: [Authentication]
      *     security:
      *       - apiKeyAuth: []
@@ -411,6 +381,21 @@ export default function registerAdminUserInviteRoutes(router: Router): void {
      *               role:
      *                 type: string
      *                 enum: [user, admin]
+     *               requestAutoApprove:
+     *                 type: boolean
+     *                 description: Approve album requests of this user without a review
+     *               requestOpenLimit:
+     *                 type: integer
+     *                 minimum: 1
+     *                 maximum: 1000
+     *                 nullable: true
+     *                 description: Most requests that can be pending or approved at once. Null removes the limit
+     *               requestWeeklyLimit:
+     *                 type: integer
+     *                 minimum: 1
+     *                 maximum: 1000
+     *                 nullable: true
+     *                 description: Most requests in 7 rolling days, in place of the server-wide daily cap. Null restores the daily cap
      *     responses:
      *       200:
      *         description: User updated successfully
@@ -423,7 +408,7 @@ export default function registerAdminUserInviteRoutes(router: Router): void {
      *       404:
      *         description: User not found
      */
-    // PATCH /auth/users/:id (Admin only) - Edit user's username, email, or password
+    // PATCH /auth/users/:id (Admin only) - Edit a user's account, role, or request policy
     router.patch<{ id: string }>(
         "/users/:id",
         authLimiter,
