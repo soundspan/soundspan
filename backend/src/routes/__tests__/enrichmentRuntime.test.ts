@@ -1308,7 +1308,10 @@ describe("enrichment routes / failure handling", () => {
         expect(prisma.track.updateMany).toHaveBeenCalledWith({
             where: {
                 id: "track-present",
-                lastfmTags: { equals: ["_not_found"] },
+                OR: [
+                    { lastfmTags: { equals: ["_not_found"] } },
+                    { lastfmTags: { equals: null } },
+                ],
             },
             data: { lastfmTags: [] },
         });

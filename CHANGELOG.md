@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Last.fm without Pro no longer erases stored data.** Last.fm refuses every data call when the owner of the API key has no Pro subscription. soundspan took that for "no data": a metadata re-run deleted the stored similar artists, and a mood tag re-run deleted the tags. Both keep what is stored. Search hides Last.fm, and soundspan tries the key again every hour. See [Last.fm data](docs/INTEGRATIONS.md#lastfm-data).
 - The Last.fm key test tells a valid key without Pro from a wrong key.
-- A song whose Last.fm lookup fails is looked up again, up to three times. It was marked as unknown to Last.fm at once.
+- A song whose Last.fm lookup fails is looked up again, up to three times, and then stands in the list of failed items. It was marked as unknown to Last.fm at once.
 - Artist enrichment keeps the stored biography and picture when no service sends one.
 - TIDAL and YouTube Music downloads respect the kind of the album you pick. A single could bring the album of the same name, because both searched by artist and title only. A single and an album never replace each other. An EP is the second choice for both, because services disagree on what is an EP. When the kind is not known, artist and title decide. See [Albums, EPs and singles](docs/INTEGRATIONS.md#albums-eps-and-singles).
 - **Songs with a guest written as `(with A)` match everywhere.** Search and Trending Now treat `luther (with SZA)` and `luther` as one song, like they do with `(feat. SZA)`. They play from the library or a streaming service, whichever spelling it uses. Arrangements such as `(with Strings)` stay songs of their own.

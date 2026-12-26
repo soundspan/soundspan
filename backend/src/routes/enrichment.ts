@@ -37,6 +37,7 @@ import { LastFmAccessError } from "../services/lastfmAccess";
 import { prisma } from "../utils/db";
 import { config } from "../config";
 import { sendFeatureDisabled } from "../utils/featureGate";
+import { hasMoodTags } from "../utils/moodTagMarkers";
 import { parseBoundedInt } from "../utils/queryParams";
 import {
     sendInternalRouteError,
@@ -61,11 +62,6 @@ import {
     enrichAlbumFields,
 } from "../services/metadata/albumEnrichmentFields";
 const router = Router();
-/** Marks such as `_not_found` only say that a lookup is done. */
-function hasMoodTags(tags: readonly string[] | null | undefined): boolean {
-    return Boolean(tags?.some((tag) => tag && !tag.startsWith("_")));
-}
-
 router.use(requireAuth);
 const MBID_FORMAT_EXAMPLE = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
 const MBID_UUID_REGEX =
@@ -1345,16 +1341,24 @@ router.post(
                             continue;
                         }
 
-                        // Reset track tag status
-                        // unless a lookup has just written tags
-                        await prisma.track.updateMany({
+                        // Reset track tag status, unless a lookup has just
+                        // written tags
+                        const { count } = await prisma.track.updateMany({
                             where: {
                                 id: failure.entityId,
-                                lastfmTags: { equals: track.lastfmTags },
+                                OR: [
+                                    {
+                                        lastfmTags: {
+                                            equals: track.lastfmTags,
+                                        },
+                                    },
+                                    { lastfmTags: { equals: null } },
+                                ],
                             },
                             data: { lastfmTags: [] },
                         });
-                        queued++;
+                        if (count > 0) queued++;
+                        else skipped++;
                     } else if (failure.entityType === "audio") {
                         // Check if track still exists
                         const track = await prisma.track.findUnique({

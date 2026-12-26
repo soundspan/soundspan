@@ -455,7 +455,7 @@ No server configuration is needed.
 
 Last.fm sends artist, album, song and chart data only when the owner of the API key has a [Last.fm Pro](https://www.last.fm/pro) subscription. Scrobbling works without Pro. The Pro subscription of a listener does not count, only that of the account that created the key.
 
-When Last.fm refuses the key, soundspan stops asking for data and tries again after an hour. A successful **Test Connection** or a different key ends the wait. Stored similar artists, genres and mood tags stay as they are. Search leaves Last.fm out, and **Re-run** for mood tags reports that Last.fm cannot send them.
+When Last.fm refuses the key, soundspan stops asking for data and tries again after an hour. A successful **Test Connection** or a different key ends the wait. Mood tag lookups check the key before each batch of songs. Stored similar artists, genres and mood tags stay as they are. Search leaves Last.fm out, and **Re-run** for mood tags reports that Last.fm cannot send them.
 
 ### Last.fm setup
 

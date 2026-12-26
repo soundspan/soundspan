@@ -176,8 +176,6 @@ function serviceFixtures() {
     };
     const lastFmService = {
         verifyReadAccess: jest.fn(async () => true),
-        hasReadAccess: jest.fn(async () => true),
-        refreshApiKey: jest.fn(async () => undefined),
         getTrackInfo: jest.fn(async () => null),
     };
     const enrichSimilarArtist = jest.fn(async () => undefined);
@@ -1081,18 +1079,14 @@ describe("enrichment phases and reruns", () => {
             setupUnifiedEnrichmentMocks();
         (claimRedisPrimary.set as jest.Mock).mockResolvedValue("OK");
         const order: string[] = [];
-        const note = (step: string, answer: unknown) => async () => {
-            order.push(step);
-            return answer;
-        };
-        (lastFmService.refreshApiKey as jest.Mock).mockImplementation(
-            note("refresh", undefined),
-        );
-        (lastFmService.hasReadAccess as jest.Mock).mockImplementation(
-            note("known", false),
+        (lastFmService.verifyReadAccess as jest.Mock).mockImplementation(
+            async () => Boolean(order.push("verify")),
         );
         (lastFmService.getTrackInfo as jest.Mock).mockImplementation(
-            note("song", null),
+            async () => {
+                order.push("song");
+                return null;
+            },
         );
         (prisma.track.findMany as jest.Mock).mockImplementation(
             async (query?: any) =>
@@ -1111,9 +1105,8 @@ describe("enrichment phases and reruns", () => {
         const enrichment = require("../unifiedEnrichment");
         await enrichment.reRunMoodTagsOnly();
 
-        expect(order).toEqual(["refresh", "known", "song"]);
         // Once before the tags are cleared, once before the lookups.
-        expect(lastFmService.verifyReadAccess).toHaveBeenCalledTimes(2);
+        expect(order).toEqual(["verify", "verify", "song"]);
     });
 
     it("runs a claimed full enrichment cycle without crashing when no pending artist/track rows exist", async () => {
@@ -1528,7 +1521,7 @@ describe("enrichment phases and reruns", () => {
             expect(enrichmentFailureService.recordFailure).toHaveBeenCalled();
             const done = {
                 where: { id: "stuck" },
-                data: { lastfmTags: ["_not_found"] },
+                data: { lastfmTags: ["_lookup_failed"] },
             };
             if (givesUp) expect(prisma.track.update).toHaveBeenCalledWith(done);
             else expect(prisma.track.update).not.toHaveBeenCalled();

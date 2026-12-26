@@ -1482,6 +1482,15 @@ describe("lastFmService", () => {
             await expect(lastFmService.hasReadAccess()).resolves.toBe(true);
         });
 
+        it("verifies the key that is saved now", async () => {
+            await lastFmService.hasReadAccess();
+            mockGetSystemSettings.mockResolvedValue({ lastfmApiKey: "new" });
+            mockHttpGet.mockResolvedValueOnce({ data: { artists: {} } });
+            await expect(lastFmService.verifyReadAccess()).resolves.toBe(true);
+            expect(mockGetSystemSettings).toHaveBeenCalledWith(true);
+            expect(mockHttpGet.mock.calls[0][1].params.api_key).toBe("new");
+        });
+
         it("checks a refused key again when asked to verify it", async () => {
             mockHttpGet.mockRejectedValueOnce(refusal);
             await expect(lastFmService.verifyReadAccess()).resolves.toBe(false);

@@ -132,9 +132,13 @@ class LastFmService {
         return this.access.isAllowed(this.apiKey);
     }
 
-    /** Ask Last.fm now whether the key may read data, also after a refusal. */
+    /**
+     * Ask Last.fm now whether the key may read data, also after a refusal.
+     * Another process can have saved a new key, so it reads the settings anew.
+     */
     async verifyReadAccess(): Promise<boolean> {
-        await this.ensureInitialized();
+        await getSystemSettings(true);
+        await this.refreshApiKey();
         const apiKey = this.apiKey;
         if (!apiKey) return false;
         try {

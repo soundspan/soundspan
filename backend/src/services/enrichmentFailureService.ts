@@ -7,6 +7,7 @@
 
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
+import { LOOKUP_FAILED_TAG } from "../utils/moodTagMarkers";
 
 const DEFAULT_RECONCILIATION_BATCH_SIZE = 500;
 
@@ -136,7 +137,8 @@ async function findTrackFailuresToResolve(
             if (
                 track.removedAt === null &&
                 (!Array.isArray(track.lastfmTags) ||
-                    track.lastfmTags.length === 0)
+                    track.lastfmTags.length === 0 ||
+                    track.lastfmTags.includes(LOOKUP_FAILED_TAG))
             ) {
                 unfinishedIds.add(track.id);
             }

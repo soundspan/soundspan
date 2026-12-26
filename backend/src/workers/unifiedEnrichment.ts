@@ -27,6 +27,7 @@ import { discardIORedis } from "../utils/ioredisShutdown";
 import { createIORedisClient } from "../utils/ioredis";
 import { config } from "../config";
 import { enrichmentStateService } from "../services/enrichmentState";
+import { LOOKUP_FAILED_TAG } from "../utils/moodTagMarkers";
 import { EnrichmentConflict } from "../services/enrichmentCommit";
 import { enrichmentFailureService } from "../services/enrichmentFailureService";
 import { audioAnalysisCleanupService } from "../services/audioAnalysisCleanup";
@@ -774,17 +775,6 @@ async function enrichArtistsBatch(): Promise<number> {
     return processed;
 }
 
-/**
- * An admin can change the key, or its owner can get Pro, while this process
- * runs. Songs looked up with outdated knowledge would count as unknown.
- */
-async function recheckLastFmKey(): Promise<void> {
-    await getSystemSettings(true);
-    await lastFmService.refreshApiKey();
-    if (!(await lastFmService.hasReadAccess()))
-        await lastFmService.verifyReadAccess();
-}
-
 /** Read a song from Last.fm. A key that may not read data finds no song. */
 async function loadTrackInfo(artistName: string, title: string) {
     try {
@@ -818,7 +808,7 @@ async function recordTrackTagFailure(
     if (!failure || failure.retryCount < failure.maxRetries) return;
     await prisma.track.update({
         where: { id: track.id },
-        data: { lastfmTags: ["_not_found"] },
+        data: { lastfmTags: [LOOKUP_FAILED_TAG] },
     });
 }
 
@@ -861,7 +851,9 @@ async function enrichTrackTagsBatch(): Promise<number> {
         `[Track Tags] Processing ${tracks.length} tracks (concurrency: ${concurrency})...`,
     );
 
-    await recheckLastFmKey();
+    // The key or its rights can have changed since this process last asked.
+    // Songs looked up with outdated knowledge would count as unknown.
+    await lastFmService.verifyReadAccess();
 
     // Use p-limit to control concurrency
     const limit = pLimit(concurrency);
