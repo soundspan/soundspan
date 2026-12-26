@@ -72,6 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - All images of one nightly build get the same `main-<sha>` tag with a seven-character commit. Some older All-in-One and vibe provider tags have eight.
 - Seeking works in TIDAL songs that play in Max / Hi-Res quality. The TIDAL sidecar ignored seek requests for these songs.
 - A background job that failed right after a start runs again after the next restart. The failed job blocked its successors, so for example the chart of Trending Now stayed empty until the regular run hours later.
+- Podcast covers show in the queue. Covers that soundspan had stored did not load there.
+- With `CSP_ENFORCE=true`, Deezer previews of missing playlist songs play again. The covers of podcasts in the queue, related artists, YouTube links in Search and the picture preview of the metadata editor load through the server, so the policy no longer blocks them. See [Browser Content Security Policy](docs/CONFIGURATION_AND_SECURITY.md#browser-content-security-policy).
 
 ## [2.9.0] - 2026-12-23
 

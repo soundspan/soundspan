@@ -139,7 +139,7 @@ export const OverlayQueueEpisodeRow = memo(function OverlayQueueEpisodeRow({
                 <div className="relative h-11 w-11 flex-shrink-0 overflow-hidden rounded bg-surface-hover">
                     {item.coverUrl ? (
                         <Image
-                            src={item.coverUrl}
+                            src={api.getCoverArtUrl(item.coverUrl, 100)}
                             alt={item.podcastTitle}
                             fill
                             sizes="44px"

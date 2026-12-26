@@ -440,7 +440,10 @@ export default function QueuePage() {
                                 <div className="relative flex-shrink-0 w-16 h-16">
                                     {currentEpisode.coverUrl ? (
                                         <Image
-                                            src={currentEpisode.coverUrl}
+                                            src={api.getCoverArtUrl(
+                                                currentEpisode.coverUrl,
+                                                100,
+                                            )}
                                             alt={currentEpisode.podcastTitle}
                                             fill
                                             sizes="64px"
@@ -713,7 +716,7 @@ function EpisodeQueueRow({
             <div className="relative flex-shrink-0 w-12 h-12">
                 {episode.coverUrl ? (
                     <Image
-                        src={episode.coverUrl}
+                        src={api.getCoverArtUrl(episode.coverUrl, 100)}
                         alt={episode.podcastTitle}
                         fill
                         sizes="48px"

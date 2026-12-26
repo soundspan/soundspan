@@ -32,6 +32,7 @@ export default defineConfig({
             NODE_ENV: "production",
             NEXT_TELEMETRY_DISABLED: "1",
             BACKEND_URL: "http://127.0.0.1:1",
+            CSP_ENFORCE: "true",
         },
         reuseExistingServer: false,
         gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
