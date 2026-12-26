@@ -16,7 +16,7 @@ FROM essentia-wheel-${TARGETARCH} AS essentia-wheel
 # from the official image. Both images use the same Debian release.
 FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS python
 
-FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
+FROM node:25-trixie-slim@sha256:aabbe39553d15ede8a97cc60c9e1a97034ff772afcf696ea42b94e7f5f2ec71b
 
 # Add the PostgreSQL 16 repository and install runtime dependencies in one layer.
 ARG DEBIAN_REFRESH
