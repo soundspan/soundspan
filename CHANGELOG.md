@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The backend starts when `JWT_SECRET` is empty and uses `SESSION_SECRET`, as documented. The split Compose stack passes an empty value when you do not set it, and the backend refused to start.
 - The web player starts a finished podcast episode from the beginning. It started at the end when you played it from the show page or after a reload.
 - The web player continues a podcast episode from the position of your other device when you press Play, in an open tab and after a reload. It no longer overwrites a later position from the other device before you play. An open show page also refreshes when you return to it.
+- **Continue from another device.** A reload saves the paused queue again when the last save was lost, for example because the page closed too early. Until you pressed Play again, other devices were not offered that queue or got an old position.
 - The track buttons in the desktop player stay in place when the stream quality appears. On windows between 1025 and 1359 pixels wide they moved down by 2 pixels.
 - Builds of the audio analyzer and All-in-One images do not fail when `essentia.upf.edu` is down. They copy the MusiCNN models from a project image and check the same SHA-256 checksums.
 - All images of one nightly build get the same `main-<sha>` tag with a seven-character commit. Some older All-in-One and vibe provider tags have eight.

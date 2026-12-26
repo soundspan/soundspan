@@ -1,7 +1,14 @@
 "use client";
-import { useCallback, useEffect, useRef, type RefObject } from "react";
+import {
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+    type RefObject,
+} from "react";
 import type { useAudioState } from "@/lib/audio-state-context";
 import { isServerUnreachable } from "@/lib/deviceLibrary/connection";
+import { isListenTogetherActiveOrPending } from "@/lib/listen-together-session";
 import { frontendLogger } from "@/lib/logger";
 import {
     isAuthExpiryError,
@@ -51,6 +58,8 @@ type RestoreContext = {
     revision: RefObject<number>;
     storage: ReturnType<typeof usePlaybackStorage>;
     setPlaying: (value: boolean) => void;
+    /** The startup read ended and the selection in this browser stays. */
+    onKept: () => void;
 };
 
 function startRestoration({
@@ -59,6 +68,7 @@ function startRestoration({
     revision,
     storage,
     setPlaying,
+    onKept,
 }: RestoreContext) {
     let mounted = true;
     let busy = false;
@@ -85,10 +95,15 @@ function startRestoration({
             void refreshSpokenProgress(request).catch(reportFailure);
         }
         void restorePlayback(request)
-            .catch(reportFailure)
-            .finally(() => {
-                if (startup && mounted) startupSelection.current = null;
+            .catch((error: unknown) => {
+                reportFailure(error);
+                return false;
+            })
+            .then((kept) => {
                 busy = false;
+                if (!startup || !mounted) return;
+                startupSelection.current = null;
+                if (kept) onKept();
             });
     };
     restore(true);
@@ -106,6 +121,10 @@ export function usePlaybackRestoration(
 ) {
     const revision = useRef(0);
     const startupSelection = useRef<Player | null>(null);
+    // Saves wait for the startup read. A kept selection changes no other state.
+    const [keptSelections, setKeptSelections] = useState(0);
+    // The group marker is cleared on mount until the membership is loaded.
+    const [startedInGroup] = useState(isListenTogetherActiveOrPending);
     const latest = useLatestRef(state);
     const storage = usePlaybackStorage();
     useEffect(() => {
@@ -116,8 +135,12 @@ export function usePlaybackRestoration(
             revision,
             storage,
             setPlaying,
+            onKept: () => {
+                // A group queue must not be saved as personal playback.
+                if (!startedInGroup) setKeptSelections((count) => count + 1);
+            },
         });
-    }, [state.isHydrated, storage, latest, setPlaying]);
+    }, [state.isHydrated, storage, latest, setPlaying, startedInGroup]);
     const markInteraction = useCallback(() => {
         revision.current += 1;
         startupSelection.current = null;
@@ -135,5 +158,10 @@ export function usePlaybackRestoration(
         const initial = startupSelection.current;
         return initial !== null && sameSelection(initial, latest.current);
     }, [latest]);
-    return { requestPlaying, markInteraction, awaitingSelection };
+    return {
+        requestPlaying,
+        markInteraction,
+        awaitingSelection,
+        keptSelections,
+    };
 }
