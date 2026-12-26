@@ -34,7 +34,7 @@ This index is the central navigation page for all project documentation under `d
 7. Use [`FEATURE_INDEX.json`](FEATURE_INDEX.json) for machine-readable feature-to-code mapping
 8. Use [`maintainers/README.md`](maintainers/README.md) for retained maintainer-only guidance
 9. Use [`DEPENDENCY_OVERRIDES.md`](DEPENDENCY_OVERRIDES.md) for the npm override register and monthly shed policy
-10. Follow contribution flow in [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
+10. Follow [`../CONTRIBUTING.md`](../CONTRIBUTING.md) for the checks per type of change, the pull request flow and response times
 11. Use CI visibility details in [`../CONTRIBUTING.md`](../CONTRIBUTING.md) and workflow summaries
 
 ---

@@ -23,6 +23,8 @@ Fixes #
 
 ## Verification
 
+<!-- CONTRIBUTING.md, "Verify Your Change", lists the commands for each type of change. -->
+
 -   [ ] Tests pass locally
 -   [ ] Additional targeted checks (list below)
 
