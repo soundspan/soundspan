@@ -347,6 +347,8 @@ export async function runFullEnrichment(options?: {
     });
 
     const canReadTags = await lastFmService.verifyReadAccess();
+    // Every song gets all its attempts again.
+    if (canReadTags) await enrichmentFailureService.clearAllFailures("track");
     await prisma.track.updateMany({
         where: ENRICHABLE_TRACK_WHERE,
         data: {

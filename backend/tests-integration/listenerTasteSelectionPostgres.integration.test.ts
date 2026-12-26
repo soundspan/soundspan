@@ -255,6 +255,17 @@ function testGenrePaging() {
         expect(await readGenrePages("yy", 5)).toEqual([]);
     });
 
+    it("leaves out marks that stand in place of tags", async () => {
+        await seedArtist({
+            id: "a",
+            genres: ["Dub"],
+            lastfmTags: ["_no_mood_tags"],
+        });
+        await seedArtist({ id: "b", lastfmTags: ["_not_found"] });
+        await seedArtist({ id: "c", lastfmTags: ["_lookup_failed"] });
+        expect(await readGenrePages("", 5)).toEqual(["dub"]);
+    });
+
     it("saves a genre whose tag has stray whitespace", async () => {
         await seedArtist({ id: "a", lastfmTags: ["\tDub\u00a0"] });
         const saved = await saveListeningPreferences("alice", {
