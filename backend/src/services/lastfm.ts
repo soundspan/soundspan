@@ -98,8 +98,11 @@ class LastFmService {
 
     private async request<T = any>(params: Record<string, any>) {
         await this.ensureInitialized();
-        const apiKey = this.apiKey;
-        this.access.requireAllowed(apiKey);
+        this.access.requireAllowed(this.apiKey);
+        return this.send<T>(this.apiKey, params);
+    }
+
+    private async send<T = any>(apiKey: string, params: Record<string, any>) {
         const reply = await rateLimiter
             .execute("lastfm", () =>
                 this.client.get<T>("/", {
@@ -123,23 +126,27 @@ class LastFmService {
 
     /** Ask Last.fm now whether the key may read data, also after a refusal. */
     async verifyReadAccess(): Promise<boolean> {
-        this.access.forgetRefusal();
+        await this.ensureInitialized();
+        const apiKey = this.apiKey;
+        if (!apiKey) return false;
         try {
-            const data = await this.request({
+            const data = await this.send(apiKey, {
                 method: "chart.getTopArtists",
                 format: "json",
                 limit: 1,
             });
-            return Boolean(data?.artists);
+            if (!data?.artists) return false;
+            this.access.forgetRefusal(apiKey);
+            return true;
         } catch (error) {
             this.logReadFailure("Last.fm access check failed", error);
             return false;
         }
     }
 
-    /** Ask again before the next hour, such as after a successful key test. */
-    forgetRefusal(): void {
-        this.access.forgetRefusal();
+    /** Use a key again at once, because a test showed that it can read data. */
+    forgetRefusal(apiKey: string): void {
+        this.access.forgetRefusal(apiKey);
     }
 
     /** A key that may not read data fails every call, so it is reported once. */
@@ -202,8 +209,11 @@ class LastFmService {
         params: Record<string, unknown>,
     ): Promise<SimilarArtist[]> {
         try {
-            const cached = await redisClient.get(cacheKey);
-            if (cached) return JSON.parse(cached);
+            const cached = JSON.parse(
+                (await redisClient.get(cacheKey)) ?? "[]",
+            );
+            // An empty list is worth a new call. It can stem from a failure.
+            if (cached.length > 0) return cached;
         } catch (err) {
             logger.warn("Redis get error:", err);
         }
@@ -1065,9 +1075,8 @@ class LastFmService {
             }
 
             const code = lastFmErrorCode(data);
-            if (code !== null && code !== 6)
-                throw new Error(`Last.fm rejected the song lookup: ${code}`);
-            return track;
+            if (code !== 6) throw new Error(`Last.fm sent no song: ${code}`);
+            return null;
         } catch (error) {
             // Last.fm does not know many songs.
             if (isUnknownToLastFm(error)) return null;

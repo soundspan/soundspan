@@ -1325,15 +1325,16 @@ describe("lastFmService", () => {
         );
     });
 
-    it("returns undefined when track info payload has no track object", async () => {
-        mockHttpGet.mockResolvedValueOnce({
-            data: {},
-        });
+    it.each([[{}], ["<html>"]])(
+        "takes the reply %j for a failure",
+        async (data) => {
+            mockHttpGet.mockResolvedValueOnce({ data });
 
-        const info = await lastFmService.getTrackInfo("Artist", "Track");
-
-        expect(info).toBeUndefined();
-    });
+            await expect(
+                lastFmService.getTrackInfo("Artist", "Track"),
+            ).rejects.toThrow("sent no song");
+        },
+    );
 
     it("normalizes array fields in track info payloads", async () => {
         mockHttpGet.mockResolvedValueOnce({
@@ -1410,10 +1411,10 @@ describe("lastFmService", () => {
     describe("without access to data", () => {
         const refusal = { response: { status: 403, data: { error: 33 } } };
 
-        beforeEach(() => lastFmService.forgetRefusal());
+        beforeEach(() => lastFmService.forgetRefusal("test-lastfm-key"));
         afterEach(() => {
             jest.useRealTimers();
-            lastFmService.forgetRefusal();
+            lastFmService.forgetRefusal("test-lastfm-key");
         });
 
         it.each([
@@ -1463,16 +1464,29 @@ describe("lastFmService", () => {
         it("checks a refused key again when asked to verify it", async () => {
             mockHttpGet.mockRejectedValueOnce(refusal);
             await expect(lastFmService.verifyReadAccess()).resolves.toBe(false);
-            mockHttpGet.mockResolvedValueOnce({ data: { artists: {} } });
-            await expect(lastFmService.verifyReadAccess()).resolves.toBe(true);
             mockHttpGet.mockRejectedValueOnce(new Error("down"));
             await expect(lastFmService.verifyReadAccess()).resolves.toBe(false);
+            // An outage says nothing about the key, so the refusal still counts.
+            await expect(lastFmService.hasReadAccess()).resolves.toBe(false);
+            mockHttpGet.mockResolvedValueOnce({ data: { artists: {} } });
+            await expect(lastFmService.verifyReadAccess()).resolves.toBe(true);
+            await expect(lastFmService.hasReadAccess()).resolves.toBe(true);
         });
+    });
+
+    it("asks again when an empty list is cached", async () => {
+        mockRedisGet.mockResolvedValueOnce("[]");
+        mockHttpGet.mockResolvedValueOnce({
+            data: { similarartists: { artist: { name: "Air", match: "1" } } },
+        });
+        await expect(
+            lastFmService.lookUpSimilarArtists("", "Artist"),
+        ).resolves.toMatchObject([{ name: "Air", match: 1 }]);
     });
 
     it("sends the key from the settings with the first request", async () => {
         mockGetSystemSettings.mockResolvedValue({ lastfmApiKey: "db-key" });
-        mockHttpGet.mockResolvedValueOnce({ data: { track: null } });
+        mockHttpGet.mockResolvedValueOnce({ data: { track: {} } });
         await lastFmService.getTrackInfo("Artist", "Track");
         expect(mockHttpGet).toHaveBeenCalledWith("/", {
             params: expect.objectContaining({ api_key: "db-key" }),

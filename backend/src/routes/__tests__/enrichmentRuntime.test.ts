@@ -1239,6 +1239,28 @@ describe("enrichment routes / failure handling", () => {
         });
     });
 
+    it("keeps mood tags that a failed song got in the meantime", async () => {
+        mockGetFailure.mockResolvedValueOnce({
+            id: "f-track",
+            entityType: "track",
+            entityId: "track-tagged",
+        });
+        mockTrackFindUnique.mockResolvedValueOnce({
+            id: "track-tagged",
+            lastfmTags: ["chill"],
+        });
+
+        const res = createRes();
+        await retryHandler(
+            { body: { ids: ["f-track"] }, user: { id: "admin-1" } } as any,
+            res,
+        );
+
+        expect(mockTrackUpdate).not.toHaveBeenCalled();
+        expect(mockResolveFailures).toHaveBeenCalledWith(["f-track"]);
+        expect(res.body).toMatchObject({ queued: 0, skipped: 1 });
+    });
+
     it("handles missing and present failures per-entity", async () => {
         mockGetFailure
             .mockResolvedValueOnce({

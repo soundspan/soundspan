@@ -61,6 +61,11 @@ import {
     enrichAlbumFields,
 } from "../services/metadata/albumEnrichmentFields";
 const router = Router();
+/** Marks such as `_not_found` only say that a lookup is done. */
+function hasMoodTags(tags: readonly string[] | null | undefined): boolean {
+    return Boolean(tags?.some((tag) => tag && !tag.startsWith("_")));
+}
+
 router.use(requireAuth);
 const MBID_FORMAT_EXAMPLE = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
 const MBID_UUID_REGEX =
@@ -1328,11 +1333,11 @@ router.post(
                         // Check if track still exists
                         const track = await prisma.track.findUnique({
                             where: { id: failure.entityId },
-                            select: { id: true },
+                            select: { id: true, lastfmTags: true },
                         });
 
-                        if (!track) {
-                            // Entity was deleted - mark failure as resolved
+                        // Entity was deleted or got its tags in the meantime
+                        if (!track || hasMoodTags(track.lastfmTags)) {
                             await enrichmentFailureService.resolveFailures([
                                 failure.id,
                             ]);

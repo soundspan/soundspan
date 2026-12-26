@@ -12,6 +12,7 @@
  */
 
 import { logger } from "../utils/logger";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { enrichSimilarArtist } from "./artistEnrichment";
 import { lastFmService } from "../services/lastfm";
@@ -783,6 +784,33 @@ async function loadTrackInfo(artistName: string, title: string) {
 }
 
 /**
+ * Record a failed tag lookup. A song that keeps failing counts as done, so that
+ * it does not hold up the others.
+ */
+async function recordTrackTagFailure(
+    track: Prisma.TrackGetPayload<{
+        include: { album: { include: { artist: { select: { name: true } } } } };
+    }>,
+    error: any,
+): Promise<void> {
+    const failure = await enrichmentFailureService.recordFailure({
+        entityType: "track",
+        entityId: track.id,
+        entityName: `${track.album.artist.name} - ${track.title}`,
+        errorMessage: error?.message || String(error),
+        errorCode: error?.message?.includes("Timeout")
+            ? "TIMEOUT_ERROR"
+            : "LASTFM_ERROR",
+        metadata: { albumId: track.albumId, filePath: track.filePath },
+    });
+    if (!failure || failure.retryCount < failure.maxRetries) return;
+    await prisma.track.update({
+        where: { id: track.id },
+        data: { lastfmTags: ["_not_found"] },
+    });
+}
+
+/**
  * Step 2: Enrich track mood tags from Last.fm
  * Note: No longer waits for artist enrichment - runs in parallel
  */
@@ -891,20 +919,7 @@ async function enrichTrackTagsBatch(): Promise<number> {
                         error: error?.message || String(error),
                     });
 
-                    // Record failure
-                    await enrichmentFailureService.recordFailure({
-                        entityType: "track",
-                        entityId: track.id,
-                        entityName: `${track.album.artist.name} - ${track.title}`,
-                        errorMessage: error?.message || String(error),
-                        errorCode: error?.message?.includes("Timeout")
-                            ? "TIMEOUT_ERROR"
-                            : "LASTFM_ERROR",
-                        metadata: {
-                            albumId: track.albumId,
-                            filePath: track.filePath,
-                        },
-                    });
+                    await recordTrackTagFailure(track, error);
                     throw error;
                 }
             }),

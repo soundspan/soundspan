@@ -1447,6 +1447,52 @@ describe("enrichment phases and reruns", () => {
         );
     });
 
+    it.each([
+        [2, false],
+        [3, true],
+    ])(
+        "after %i failed tag lookups, gives up on the song: %s",
+        async (retryCount, givesUp) => {
+            const {
+                prisma,
+                lastFmService,
+                enrichmentFailureService,
+                claimRedisPrimary,
+            } = setupUnifiedEnrichmentMocks();
+            (claimRedisPrimary.set as jest.Mock).mockResolvedValue("OK");
+            (prisma.track.findMany as jest.Mock).mockImplementation(
+                async (query?: any) =>
+                    query?.include?.album
+                        ? [
+                              {
+                                  id: "stuck",
+                                  title: "Stuck",
+                                  album: { artist: { name: "Artist" } },
+                              },
+                          ]
+                        : [],
+            );
+            (lastFmService.getTrackInfo as jest.Mock).mockRejectedValue(
+                new Error("down"),
+            );
+            (
+                enrichmentFailureService.recordFailure as jest.Mock
+            ).mockResolvedValue({ retryCount, maxRetries: 3 });
+
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const enrichment = require("../unifiedEnrichment");
+            await enrichment.runFullEnrichment();
+
+            expect(enrichmentFailureService.recordFailure).toHaveBeenCalled();
+            const done = {
+                where: { id: "stuck" },
+                data: { lastfmTags: ["_not_found"] },
+            };
+            if (givesUp) expect(prisma.track.update).toHaveBeenCalledWith(done);
+            else expect(prisma.track.update).not.toHaveBeenCalled();
+        },
+    );
+
     it("times out stalled Last.fm track lookups and records timeout failures", async () => {
         jest.useFakeTimers();
         const { prisma, lastFmService, enrichmentFailureService } =

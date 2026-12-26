@@ -1909,7 +1909,14 @@ function connectionTests() {
         const res = createRes();
         await testLastfmHandler({ body: { lastfmApiKey: "pro-key" } }, res);
         expect(res.body.needsPro).toBeUndefined();
-        expect(mockLastFmService.forgetRefusal).toHaveBeenCalled();
+        expect(mockLastFmService.forgetRefusal).toHaveBeenCalledWith("pro-key");
+    });
+
+    it("reports a wrong Last.fm key that comes in a normal reply", async () => {
+        mockAxiosGet.mockResolvedValueOnce({ data: { error: 10 } });
+        const res = createRes();
+        await testLastfmHandler({ body: { lastfmApiKey: "bad-key" } }, res);
+        expect(res.statusCode).toBe(502);
     });
 
     it("keeps submitted accounts and provider data out of successful test logs", async () => {

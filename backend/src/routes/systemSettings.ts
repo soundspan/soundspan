@@ -33,7 +33,7 @@ import {
     restartSharedTidalSession,
 } from "../services/tidalSharingSettings";
 import { testSoulseekCredentials } from "../services/soulseek/slskSession";
-import { isProRequired } from "../services/lastfmAccess";
+import { isInvalidKey, isProRequired } from "../services/lastfmAccess";
 import { LASTFM_API_URL } from "../services/lastfmApi";
 import {
     connectionTests,
@@ -199,9 +199,9 @@ async function refreshLastFmKey() {
 }
 
 // The admin can test a key right after its owner got Pro.
-async function retryLastFmKey() {
+async function retryLastFmKey(apiKey: string) {
     const { lastFmService } = await import("../services/lastfm");
-    lastFmService.forgetRefusal();
+    lastFmService.forgetRefusal(apiKey);
 }
 
 /** Last.fm knows the key, but its owner has no Pro. Scrobbling still works. */
@@ -909,13 +909,15 @@ router.post("/test-lastfm", async (req, res) => {
 
         // If we get here and have artist data, the API key is valid
         if (connectionReplies.lastfm.safeParse(response.data).success) {
-            await retryLastFmKey();
+            await retryLastFmKey(lastfmApiKey);
             res.json({
                 success: true,
                 message: "Last.fm connection successful",
             });
         } else if (isProRequired(response.data)) {
             res.json(PRO_REQUIRED_REPLY);
+        } else if (isInvalidKey(response.data)) {
+            sendRouteError(res, 502, "Invalid Last.fm API key");
         } else {
             settingsLog.error("Connection test failed", { provider: "lastfm" });
             sendInternalRouteError(res, "Unexpected response from Last.fm");

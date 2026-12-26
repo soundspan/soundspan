@@ -5,9 +5,14 @@
  */
 import { logger } from "../utils/logger";
 
+const INVALID_KEY = 10;
+const SUSPENDED_KEY = 26;
 const PRO_REQUIRED = 33;
-/** Invalid key, suspended key, and a key whose owner has no Pro. */
-const REFUSED_CODES: ReadonlySet<number> = new Set([10, 26, PRO_REQUIRED]);
+const REFUSED_CODES: ReadonlySet<number> = new Set([
+    INVALID_KEY,
+    SUSPENDED_KEY,
+    PRO_REQUIRED,
+]);
 /** Time after which a refused key is tried again. Its owner can get Pro. */
 const RETRY_AFTER_MS = 60 * 60 * 1000;
 
@@ -37,15 +42,22 @@ export function isProRequired(source: unknown): boolean {
     return lastFmErrorCode(source) === PRO_REQUIRED;
 }
 
-/** The latest refusal of one process. It counts only for the refused key. */
+/** Tell whether Last.fm does not know the key. */
+export function isInvalidKey(source: unknown): boolean {
+    return lastFmErrorCode(source) === INVALID_KEY;
+}
+
+/** The keys that Last.fm refused, as known to one process. */
 export class LastFmAccess {
-    private refusal: { apiKey: string; until: number } | null = null;
+    /** Time in milliseconds at which a refused key is tried again. */
+    private readonly refusedUntil = new Map<string, number>();
 
     /** Whether a data call with this key is worth sending. */
     isAllowed(apiKey: string): boolean {
-        if (!apiKey) return false;
-        const { refusal } = this;
-        return refusal?.apiKey !== apiKey || Date.now() >= refusal.until;
+        return (
+            Boolean(apiKey) &&
+            Date.now() >= (this.refusedUntil.get(apiKey) ?? 0)
+        );
     }
 
     /** Throws when a data call with this key would fail. */
@@ -60,7 +72,7 @@ export class LastFmAccess {
     checkRefusal(apiKey: string, source: unknown): void {
         const code = lastFmErrorCode(source);
         if (code === null || !REFUSED_CODES.has(code)) return;
-        this.refusal = { apiKey, until: Date.now() + RETRY_AFTER_MS };
+        this.refusedUntil.set(apiKey, Date.now() + RETRY_AFTER_MS);
         logger.warn("Last.fm refused to return data for the API key", {
             code,
             needsPro: code === PRO_REQUIRED,
@@ -68,8 +80,8 @@ export class LastFmAccess {
         throw new LastFmAccessError("Last.fm refused the API key");
     }
 
-    /** Try the key again at the next call. */
-    forgetRefusal(): void {
-        this.refusal = null;
+    /** Try a key again at the next call, because it was seen to work. */
+    forgetRefusal(apiKey: string): void {
+        this.refusedUntil.delete(apiKey);
     }
 }

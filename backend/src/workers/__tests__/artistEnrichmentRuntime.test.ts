@@ -482,8 +482,9 @@ describe("artistEnrichment runtime", () => {
             .map((call: any[]) => call[0] as any)
             .find((call) => call?.data?.enrichmentStatus === "completed");
         expect(completed).toBeDefined();
-        expect(completed.data.summary).toBe(null);
-        expect(completed.data.heroUrl).toBe(null);
+        // Nothing was found, so the stored text stays.
+        expect(completed.data).not.toHaveProperty("summary");
+        expect(completed.data).not.toHaveProperty("heroUrl");
 
         expect(runtime.lastFmService.getArtistInfo).toHaveBeenCalledWith(
             "Shared Mbid Artist",

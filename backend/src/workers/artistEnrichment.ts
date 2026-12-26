@@ -187,7 +187,7 @@ export async function refreshSimilarArtists(artist: Artist): Promise<boolean> {
 
 async function cacheArtistHero(
     artistId: string,
-    heroUrl: string | null,
+    heroUrl: string | undefined,
 ): Promise<void> {
     if (!heroUrl) return;
     try {

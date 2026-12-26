@@ -32,8 +32,8 @@ export interface ArtistEnrichmentData {
 /** Prisma artist-column values owned by the shared enrichment rules. */
 export interface ArtistEnrichmentWrite {
     mbid?: string;
-    summary: string | null;
-    heroUrl: string | null;
+    summary?: string;
+    heroUrl?: string;
     genres?: string[];
 }
 
@@ -244,9 +244,12 @@ export async function prepareArtistEnrichmentWrite(
     artistId: string,
     data: ArtistEnrichmentData,
 ): Promise<ArtistEnrichmentWrite> {
+    // A source that fails looks like one without data, so the stored text and
+    // picture stay.
+    const heroUrl = await localArtistHero(artistId, data.heroUrl);
     const write: ArtistEnrichmentWrite = {
-        summary: data.bio ?? null,
-        heroUrl: await localArtistHero(artistId, data.heroUrl),
+        ...(data.bio && { summary: data.bio }),
+        ...(heroUrl && { heroUrl }),
     };
     const mbid = await resolvedWriteMbid(artistId, data.mbid);
     if (mbid) write.mbid = mbid;
