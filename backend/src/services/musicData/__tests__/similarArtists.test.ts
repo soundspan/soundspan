@@ -96,6 +96,12 @@ describe("lookUpSimilarArtists", () => {
         await expect(getSimilarArtists("", "Air")).resolves.toEqual([]);
     });
 
+    it("asks again when the search found nobody", async () => {
+        mockSearch.mockResolvedValueOnce([]);
+        await expect(lookUpSimilarArtists("", "Air")).resolves.toEqual([]);
+        await expect(lookUpSimilarArtists("", "Air")).resolves.toHaveLength(2);
+    });
+
     it("asks again after an empty list", async () => {
         mockList.mockResolvedValueOnce([]);
         await expect(lookUpSimilarArtists("", "Air")).resolves.toEqual([]);

@@ -60,7 +60,7 @@ export async function withinPageTime<Item>(
 
 /**
  * Keep the answer of a service in Redis. A cache failure only costs a request.
- * An empty list is not kept, because it can stem from a problem of the service.
+ * An empty answer is not kept, because it can stem from a problem of the service.
  */
 export async function cached<Value>(
     key: string,
@@ -75,7 +75,8 @@ export async function cached<Value>(
         log().debug("Music data cache read failed", { error });
     }
     const value = await load();
-    if (Array.isArray(value) && value.length === 0) return value;
+    if (value === null || (Array.isArray(value) && value.length === 0))
+        return value;
     try {
         await redisClient.setEx(cacheKey, ttlSeconds, JSON.stringify(value));
     } catch (error) {

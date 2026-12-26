@@ -4,6 +4,7 @@ import { requireAuth } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import { lastFmService } from "../services/lastfm";
 import { getSimilarArtists } from "../services/musicData/similarArtists";
+import { withinPageTime } from "../services/musicData/sources";
 import {
     searchService,
     normalizeCacheQuery,
@@ -870,10 +871,9 @@ router.get("/discover/similar", async (req, res) => {
             logger.warn("[SEARCH SIMILAR] Redis read error:", err);
         }
 
-        const similar = await getSimilarArtists(
-            artistMbid,
-            artistName,
-            seedLimit,
+        // The local graph stands in when the services take too long.
+        const similar = await withinPageTime(() =>
+            getSimilarArtists(artistMbid, artistName, seedLimit),
         );
         let similarArtists =
             similar.length > 0
