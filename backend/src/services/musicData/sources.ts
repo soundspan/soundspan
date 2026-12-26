@@ -9,6 +9,7 @@ import { withinBudget } from "../../utils/withTimeout";
 import { LastFmAccessError } from "../lastfmAccess";
 
 const PAGE_WAIT_MS = 4000;
+const CACHE_READ_MS = 500;
 
 const log = () => rootLogger.child("MusicData");
 
@@ -65,6 +66,30 @@ export async function withinPageTime<Item>(
     return answerOrNothing(withinBudget(load, Date.now() + PAGE_WAIT_MS));
 }
 
+/** Read the cache. A slow or lost Redis must not hold up a download. */
+async function readCache(key: string): Promise<string | null> {
+    // The client queues commands without a limit while it reconnects.
+    if (redisClient.isReady === false) return null;
+    try {
+        return await withinBudget(
+            () => redisClient.get(key),
+            Date.now() + CACHE_READ_MS,
+        );
+    } catch (error) {
+        log().debug("Music data cache read failed", { error });
+        return null;
+    }
+}
+
+function writeCache(key: string, ttlSeconds: number, value: string): void {
+    if (redisClient.isReady === false) return;
+    redisClient
+        .setEx(key, ttlSeconds, value)
+        .catch((error: unknown) =>
+            log().debug("Music data cache write failed", { error }),
+        );
+}
+
 /**
  * Keep the answer of a service in Redis. A cache failure only costs a request.
  * An empty answer is not kept, because it can stem from a problem of the service.
@@ -75,19 +100,11 @@ export async function cached<Value>(
     load: () => Promise<Value>,
 ): Promise<Value> {
     const cacheKey = `music-data:${key}`;
-    try {
-        const stored = await redisClient.get(cacheKey);
-        if (stored) return JSON.parse(stored) as Value;
-    } catch (error) {
-        log().debug("Music data cache read failed", { error });
-    }
+    const stored = await readCache(cacheKey);
+    if (stored) return JSON.parse(stored) as Value;
     const value = await load();
     if (value === null || (Array.isArray(value) && value.length === 0))
         return value;
-    try {
-        await redisClient.setEx(cacheKey, ttlSeconds, JSON.stringify(value));
-    } catch (error) {
-        log().debug("Music data cache write failed", { error });
-    }
+    writeCache(cacheKey, ttlSeconds, JSON.stringify(value));
     return value;
 }

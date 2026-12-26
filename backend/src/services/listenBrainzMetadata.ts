@@ -6,6 +6,9 @@ import { rateLimiter } from "./rateLimiter";
 
 const API_URL = "https://api.listenbrainz.org/1";
 const TIMEOUT_MS = 10_000;
+/** Time in which lookups gather for one request. */
+const COLLECT_MS = 50;
+const MAX_IDS = 50;
 /** Songs read to find the albums of a genre. */
 const GENRE_SONGS = 50;
 
@@ -19,7 +22,9 @@ const tagsOf = z.object({
     artist: z.array(tagRow).optional().catch([]),
     release_group: z.array(tagRow).optional().catch([]),
 });
-const artistReply = z.array(z.object({ tag: tagsOf.nullish() }));
+const artistReply = z.array(
+    z.object({ artist_mbid: z.string(), tag: tagsOf.nullish() }),
+);
 const releaseGroupReply = z.record(
     z.string(),
     z.object({ tag: tagsOf.nullish() }),
@@ -54,28 +59,87 @@ async function get(
 /** What ListenBrainz can describe. */
 export type ListenBrainzEntity = "artist" | "release_group";
 
-/** Tags of the first entry. An unknown id gives an empty reply. */
-function firstTags(entity: ListenBrainzEntity, reply: unknown) {
-    const entries =
-        entity === "artist"
-            ? artistReply.parse(reply)
-            : Object.values(releaseGroupReply.parse(reply));
-    return entries[0]?.tag?.[entity] ?? [];
+type Tags = z.output<typeof tagRow>[];
+
+/** Tags of every known id in a reply. */
+function tagsById(
+    entity: ListenBrainzEntity,
+    reply: unknown,
+): Map<string, Tags> {
+    if (entity === "artist")
+        return new Map(
+            artistReply
+                .parse(reply)
+                .map(({ artist_mbid, tag }) => [
+                    artist_mbid,
+                    tag?.artist ?? [],
+                ]),
+        );
+    return new Map(
+        Object.entries(releaseGroupReply.parse(reply)).map(
+            ([mbid, { tag }]) => [mbid, tag?.release_group ?? []],
+        ),
+    );
 }
 
-/** Genres of an artist or album, most voted first. Throws when it fails. */
-export async function loadListenBrainzGenres(
-    entity: ListenBrainzEntity,
-    mbid: string,
-): Promise<string[]> {
-    const reply = await get(`/metadata/${entity}/`, {
-        [`${entity}_mbids`]: mbid,
-        inc: "tag",
-    });
-    return firstTags(entity, reply)
+function toGenres(tags: Tags): string[] {
+    return tags
         .filter(({ genre_mbid, count }) => Boolean(genre_mbid) && count > 0)
         .sort((left, right) => right.count - left.count)
         .map(({ tag }) => tag);
+}
+
+interface Waiting {
+    mbid: string;
+    resolve: (genres: string[]) => void;
+    reject: (error: unknown) => void;
+}
+
+const waiting: Record<ListenBrainzEntity, Waiting[]> = {
+    artist: [],
+    release_group: [],
+};
+
+/** Ask for a group of ids at once and answer everybody who waits for one. */
+async function answerGroup(
+    entity: ListenBrainzEntity,
+    group: readonly Waiting[],
+): Promise<void> {
+    try {
+        const reply = await get(`/metadata/${entity}/`, {
+            [`${entity}_mbids`]: [
+                ...new Set(group.map(({ mbid }) => mbid)),
+            ].join(","),
+            inc: "tag",
+        });
+        const tags = tagsById(entity, reply);
+        for (const { mbid, resolve } of group)
+            resolve(toGenres(tags.get(mbid) ?? []));
+    } catch (error) {
+        for (const { reject } of group) reject(error);
+    }
+}
+
+function answerWaiting(entity: ListenBrainzEntity): void {
+    const all = waiting[entity].splice(0);
+    for (let start = 0; start < all.length; start += MAX_IDS)
+        void answerGroup(entity, all.slice(start, start + MAX_IDS));
+}
+
+/**
+ * Genres of an artist or album, most voted first. Throws when it fails.
+ * Enrichment asks for many albums at the same time. They share a request,
+ * because ListenBrainz limits the number of requests.
+ */
+export function loadListenBrainzGenres(
+    entity: ListenBrainzEntity,
+    mbid: string,
+): Promise<string[]> {
+    return new Promise((resolve, reject) => {
+        waiting[entity].push({ mbid: mbid.toLowerCase(), resolve, reject });
+        if (waiting[entity].length === 1)
+            setTimeout(() => answerWaiting(entity), COLLECT_MS);
+    });
 }
 
 /**

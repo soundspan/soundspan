@@ -25,6 +25,7 @@ describe("loadListenBrainzGenres", () => {
         mockGet.mockResolvedValue({
             data: [
                 {
+                    artist_mbid: "id",
                     tag: {
                         artist: [
                             tag("downtempo", 2, "g1"),
@@ -64,10 +65,30 @@ describe("loadListenBrainzGenres", () => {
     it.each([
         ["artist", []],
         ["release_group", {}],
-        ["artist", [{}]],
+        ["artist", [{ artist_mbid: "id" }]],
     ] as const)("finds nothing for an unknown %s", async (entity, data) => {
         mockGet.mockResolvedValue({ data });
         await expect(loadListenBrainzGenres(entity, "id")).resolves.toEqual([]);
+    });
+
+    it("shares one request between lookups of the same time", async () => {
+        const album = (name: string) => ({
+            tag: { release_group: [tag(name, 1, "g")] },
+        });
+        mockGet.mockResolvedValue({
+            data: { a: album("dub"), b: album("ska") },
+        });
+        await expect(
+            Promise.all(
+                ["a", "b", "a", "c"].map((id) =>
+                    loadListenBrainzGenres("release_group", id),
+                ),
+            ),
+        ).resolves.toEqual([["dub"], ["ska"], ["dub"], []]);
+        expect(mockGet).toHaveBeenCalledTimes(1);
+        expect(mockGet.mock.calls[0][1].params.release_group_mbids).toBe(
+            "a,b,c",
+        );
     });
 
     it("rejects another reply", async () => {
