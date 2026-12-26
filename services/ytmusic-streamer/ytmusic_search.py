@@ -13,11 +13,7 @@ from ytmusic_client import (
     SEARCH_MODE,
     _get_public_ytmusic,
     _invalidate_public_ytmusic,
-    _invalidate_ytmusic,
-    _is_oauth_auth_error,
-    _resolve_user_search_strategy,
     _run_ytmusic_with_auth_retry,
-    _ytmusic_auto_tv_fallback_users,
 )
 from ytmusic_models import BatchSearchQuery, BatchSearchRequest, SearchRequest
 from ytmusic_runtime import JsonList, JsonObject, _bound_cache, _sanitized_http_error, app, log
@@ -175,35 +171,36 @@ def _search_once(
     return items
 
 
+def _public_search_strategy() -> Literal["tv", "native"]:
+    """Pick the first strategy for a search. No account signs in, so none can change it."""
+    return "tv" if SEARCH_MODE == "tv" else "native"
+
+
 def _search_with_mode_fallback(
     user_id: str,
     query: str,
     filter_: Literal["songs", "albums", "artists", "videos"] | None,
     limit: int,
-    use_unauth_client: bool = False,
 ) -> tuple[JsonList, Literal["tv", "native"]]:
     """
-    Execute search according to configured mode.
-    In auto mode, try native first and fall back to tv per-user on failure.
-    `use_unauth_client=True` routes search through public clients so queries do
-    not use user OAuth sessions.
+    Search with the public clients according to the configured mode.
+    In auto mode, a failed native search tries tv for this request only. An
+    empty tv answer reports the native failure, because it proves no absence.
     """
-    strategy = _resolve_user_search_strategy(user_id)
+    strategy = _public_search_strategy()
     try:
-        items = _search_once(user_id, query, filter_, limit, strategy, use_unauth_client)
+        items = _search_once(user_id, query, filter_, limit, strategy, use_unauth_client=True)
         return items, strategy
     except SearchResponseLimitError:
         raise
     except Exception as error:
         if strategy != "native" or SEARCH_MODE != "auto":
             raise
-        if not use_unauth_client and _is_oauth_auth_error(error):
-            raise
         log.warning("Native search failed, using TV fallback: %s", private_exception(error))
-    _ytmusic_auto_tv_fallback_users.add(user_id)
-    if not use_unauth_client:
-        _invalidate_ytmusic(user_id)
-    return _search_once(user_id, query, filter_, limit, "tv", use_unauth_client), "tv"
+        items = _search_once(user_id, query, filter_, limit, "tv", use_unauth_client=True)
+        if not items:
+            raise
+        return items, "tv"
 
 
 def _clean_search_cache_locked() -> int:
@@ -231,7 +228,7 @@ async def search(req: SearchRequest, user_id: str = Query(...)) -> JsonObject:
     is not touched. user_id is still used for cache segmentation and pacing.
 
     Mode behavior is controlled by YTMUSIC_SEARCH_MODE:
-      - auto (default): try native and pin user to tv fallback on failure
+      - auto (default): try native, then tv for a request that fails
       - tv: force TVHTML parser path
       - native: force ytmusicapi yt.search()
     """
@@ -242,7 +239,6 @@ async def search(req: SearchRequest, user_id: str = Query(...)) -> JsonObject:
             req.query,
             req.filter,
             req.limit,
-            use_unauth_client=True,
         )
         log.debug("Search completed strategy=%s results=%d", strategy, len(items))
         return {"results": items, "total": len(items)}
@@ -277,7 +273,7 @@ async def search_batch(req: BatchSearchRequest, user_id: str = Query(...)) -> Js
     async def _run_one(q: BatchSearchQuery) -> JsonObject:
         """Execute and sanitize one query in the batch."""
         # Check primary cache first — avoids consuming a semaphore slot.
-        strategy = _resolve_user_search_strategy(user_id)
+        strategy = _public_search_strategy()
         cached = _get_cached_search(user_id, q.query, q.filter, q.limit, strategy)
         if cached is not None:
             return {"results": cached, "total": len(cached), "error": None}
@@ -295,7 +291,6 @@ async def search_batch(req: BatchSearchRequest, user_id: str = Query(...)) -> Js
                     q.query,
                     q.filter,
                     q.limit,
-                    True,  # use_unauth_client
                 )
                 return {"results": items, "total": len(items), "error": None}
             except HTTPException:
