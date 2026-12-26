@@ -8,6 +8,7 @@ import {
 import { withNumericFileSize } from "../utils/recordingBytes";
 import { lastFmService } from "./lastfm";
 import { getSimilarArtists } from "./musicData/similarArtists";
+import { withinPageTime } from "./musicData/sources";
 import {
     matchTrackSuggestions,
     parseTrackSuggestions,
@@ -132,11 +133,10 @@ async function providerRecommendations(
 /** Library songs of artists that are similar to the artist of the seed. */
 async function similarArtistRecommendations(artist: string) {
     const matches = new Map<string, number>();
-    for (const { name, match } of await getSimilarArtists(
-        "",
-        artist,
-        SIMILAR_ARTISTS,
-    )) {
+    const similar = await withinPageTime(() =>
+        getSimilarArtists("", artist, SIMILAR_ARTISTS),
+    );
+    for (const { name, match } of similar) {
         // Two spellings of a name are one artist in the library.
         const key = normalizeArtistName(name);
         if (!matches.has(key)) matches.set(key, match);

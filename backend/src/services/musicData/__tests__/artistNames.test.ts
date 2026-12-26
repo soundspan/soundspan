@@ -61,6 +61,15 @@ describe("getArtistCorrection", () => {
         await expect(getArtistCorrection("bjrok")).resolves.toBeNull();
     });
 
+    it("does not hold up a download for longer than three seconds", async () => {
+        jest.useFakeTimers();
+        mockSearch.mockReturnValue(new Promise(() => {}));
+        const answer = getArtistCorrection("bjork");
+        await jest.advanceTimersByTimeAsync(3000);
+        await expect(answer).resolves.toBeNull();
+        jest.useRealTimers();
+    });
+
     it("corrects nothing when both services fail", async () => {
         mockLastFm.mockRejectedValue(new Error("down"));
         mockSearch.mockRejectedValue(new Error("down"));
