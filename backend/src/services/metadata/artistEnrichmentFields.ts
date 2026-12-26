@@ -3,6 +3,7 @@ import { logger } from "../../utils/logger";
 import { isRealArtistMbid } from "../../utils/musicIds";
 import { downloadAndStoreImage, isNativePath } from "../imageStorage";
 import { lastFmService } from "../lastfm";
+import { getSimilarArtists } from "../musicData/similarArtists";
 import { musicBrainzService } from "../musicbrainz";
 import { wikidataService } from "../wikidata";
 import { resolveArtistImage } from "./artistImageResolver";
@@ -152,11 +153,7 @@ async function resolveSimilarArtistNames(
     mbid: string | null,
 ): Promise<string[]> {
     try {
-        const similar = await lastFmService.getSimilarArtists(
-            mbid ?? "",
-            input.name,
-            10,
-        );
+        const similar = await getSimilarArtists(mbid ?? "", input.name, 10);
         return similar.slice(0, 10).map((artist) => artist.name);
     } catch (error) {
         log.debug("Last.fm similar-artist lookup failed", error);

@@ -55,7 +55,7 @@ export interface UseHomeDataReturn {
     likedSummary: LikedPlaylistSummary | null;
     /** Discover Weekly summary. */
     discoverWeekly: DiscoverWeeklySummary | null;
-    /** Popular artists from Last.fm. */
+    /** Popular artists from the Last.fm or Deezer chart. */
     popularArtists: PopularArtist[];
     /** Trending community playlists from YT Music home shelves. */
     communityPlaylists: PlaylistPreview[];

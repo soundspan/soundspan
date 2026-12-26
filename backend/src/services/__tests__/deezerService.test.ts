@@ -1001,6 +1001,6 @@ describe("deezerService", () => {
                 limit: 50,
                 index: 0,
             }),
-        ).rejects.toThrow("Deezer search returned no result list");
+        ).rejects.toThrow("Deezer returned no result list");
     });
 });

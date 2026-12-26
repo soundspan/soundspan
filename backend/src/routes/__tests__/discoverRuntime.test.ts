@@ -62,10 +62,9 @@ jest.mock("../../utils/db", () => ({
     prisma,
 }));
 
-jest.mock("../../services/lastfm", () => ({
-    lastFmService: {
-        getTopChartArtists: jest.fn(async () => []),
-    },
+jest.mock("../../services/lastfm", () => ({ lastFmService: {} }));
+jest.mock("../../services/musicData/charts", () => ({
+    loadPopularArtists: jest.fn(async () => []),
 }));
 
 jest.mock("../../utils/systemSettings", () => ({
@@ -100,7 +99,7 @@ jest.mock("../../services/discovery", () => ({
 
 import router from "../discover";
 import { prisma as dbPrisma } from "../../utils/db";
-import { lastFmService } from "../../services/lastfm";
+import { loadPopularArtists } from "../../services/musicData/charts";
 import { discoveryRecommendationsService } from "../../services/discovery";
 
 const mockUserDiscoverConfigUpsert = dbPrisma.userDiscoverConfig
@@ -117,7 +116,7 @@ const mockDiscoverExclusionFindFirst = dbPrisma.discoverExclusion
     .findFirst as jest.Mock;
 const mockDiscoverExclusionDelete = dbPrisma.discoverExclusion
     .delete as jest.Mock;
-const mockGetTopChartArtists = lastFmService.getTopChartArtists as jest.Mock;
+const mockLoadPopularArtists = loadPopularArtists as jest.Mock;
 const mockClearCurrentPlaylist =
     discoveryRecommendationsService.clearCurrentPlaylist as jest.Mock;
 
@@ -200,7 +199,7 @@ describe("discover route runtime behavior", () => {
             downloadRatio: 1.3,
             enabled: true,
         });
-        mockGetTopChartArtists.mockResolvedValue([]);
+        mockLoadPopularArtists.mockResolvedValue([]);
         mockClearCurrentPlaylist.mockResolvedValue({ clearedCount: 0 });
         mockDiscoverExclusionFindMany.mockResolvedValue([]);
         mockDiscoverExclusionDeleteMany.mockResolvedValue({ count: 0 });
@@ -280,7 +279,7 @@ describe("discover route runtime behavior", () => {
     });
 
     it("returns popular artists from Last.fm on success", async () => {
-        mockGetTopChartArtists.mockResolvedValueOnce([
+        mockLoadPopularArtists.mockResolvedValueOnce([
             { name: "Artist One" },
             { name: "Artist Two" },
         ]);
@@ -290,7 +289,7 @@ describe("discover route runtime behavior", () => {
 
         await popularArtistsHandler(req, res);
 
-        expect(mockGetTopChartArtists).toHaveBeenCalledWith(2);
+        expect(mockLoadPopularArtists).toHaveBeenCalledWith(2);
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             artists: [{ name: "Artist One" }, { name: "Artist Two" }],
@@ -298,7 +297,7 @@ describe("discover route runtime behavior", () => {
     });
 
     it("falls back to an empty popular artist list when Last.fm fails", async () => {
-        mockGetTopChartArtists.mockRejectedValueOnce(new Error("timeout"));
+        mockLoadPopularArtists.mockRejectedValueOnce(new Error("timeout"));
 
         const req = { query: { limit: "6" } } as any;
         const res = createRes();

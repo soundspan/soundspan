@@ -47,6 +47,10 @@ jest.mock("../services/lastfm", () => ({
         getSimilarArtists: jest.fn().mockResolvedValue([]),
     },
 }));
+jest.mock("../services/musicData/similarArtists", () => {
+    const { lastFmService } = jest.requireMock("../services/lastfm");
+    return { getSimilarArtists: lastFmService.getSimilarArtists };
+});
 
 jest.mock("../services/metadata/artistImageResolver", () => ({
     resolveArtistImage: jest.fn().mockResolvedValue(null),

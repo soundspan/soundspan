@@ -491,7 +491,8 @@ or network boundary.
 ```
 Scheduler (backend or backend-worker) → enrichment worker
   → MusicBrainz API (artist/album metadata)
-  → Last.fm API (similar artists, tags)
+  → Last.fm API (similar artists, tags; needs a key with Pro)
+  → Deezer API (similar artists when Last.fm sends none)
   → Fanart.tv API (artist hero images)
   → Wikidata API (artist summaries)
   → writes enriched data to Artist/Album rows via Prisma

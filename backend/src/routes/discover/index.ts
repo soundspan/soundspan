@@ -227,7 +227,7 @@ router.patch("/config", handleUpdateDiscoverConfig);
  * @openapi
  * /api/discover/popular-artists:
  *   get:
- *     summary: Get popular artists from Last.fm charts
+ *     summary: Get popular artists from the Last.fm or Deezer chart
  *     tags: [Discover]
  *     security:
  *       - apiKeyAuth: []

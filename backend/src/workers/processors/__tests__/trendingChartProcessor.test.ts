@@ -1,4 +1,3 @@
-const mockIsConfigured = jest.fn();
 const mockRefresh = jest.fn();
 const mockRefreshKey = jest.fn();
 const mockSettings = jest.fn();
@@ -8,10 +7,7 @@ const mockConfig = { features: { discovery: true } };
 
 jest.mock("../../../config", () => ({ config: mockConfig }));
 jest.mock("../../../services/lastfm", () => ({
-    lastFmService: {
-        isConfigured: mockIsConfigured,
-        refreshApiKey: mockRefreshKey,
-    },
+    lastFmService: { refreshApiKey: mockRefreshKey },
 }));
 jest.mock("../../../services/listenerDiscovery/chartSongs", () => ({
     refreshChart: mockRefresh,
@@ -30,7 +26,6 @@ describe("processTrendingChart", () => {
     beforeEach(() => {
         jest.resetAllMocks();
         mockConfig.features.discovery = true;
-        mockIsConfigured.mockResolvedValue(true);
         mockFill.mockResolvedValue(0);
         mockClaim.mockImplementation(async (_key, _ttl, _name, work) => {
             await work();
@@ -52,17 +47,16 @@ describe("processTrendingChart", () => {
     });
 
     it("reads the key again, because an admin can add it at any time", async () => {
-        mockIsConfigured.mockImplementation(
-            async () => mockRefreshKey.mock.calls.length > 0,
-        );
+        mockRefresh.mockImplementation(async () => {
+            expect(mockRefreshKey).toHaveBeenCalledTimes(1);
+        });
         await expect(processTrendingChart()).resolves.toBe(true);
+        expect(mockRefresh).toHaveBeenCalledTimes(1);
         // Settings are cached for a minute, so the read has to skip the cache.
         expect(mockSettings).toHaveBeenCalledWith(true);
     });
 
-    it("does nothing without a Last.fm key or with discovery off", async () => {
-        mockIsConfigured.mockResolvedValueOnce(false);
-        await expect(processTrendingChart()).resolves.toBe(false);
+    it("does nothing with discovery off", async () => {
         mockConfig.features.discovery = false;
         await expect(processTrendingChart()).resolves.toBe(false);
         expect(mockClaim).not.toHaveBeenCalled();

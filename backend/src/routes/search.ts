@@ -3,6 +3,7 @@ import { logger } from "../utils/logger";
 import { requireAuth } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import { lastFmService } from "../services/lastfm";
+import { getSimilarArtists } from "../services/musicData/similarArtists";
 import {
     searchService,
     normalizeCacheQuery,
@@ -869,7 +870,7 @@ router.get("/discover/similar", async (req, res) => {
             logger.warn("[SEARCH SIMILAR] Redis read error:", err);
         }
 
-        const similar = await lastFmService.getSimilarArtists(
+        const similar = await getSimilarArtists(
             artistMbid,
             artistName,
             seedLimit,

@@ -1055,7 +1055,7 @@
         {
             "id": "trending-now",
             "name": "Trending Now",
-            "description": "The global Last.fm song chart on Explore, songs that fit the listener first, played from the library, linked servers or streaming services",
+            "description": "The Last.fm or Deezer song chart on Explore, songs that fit the listener first, played from the library, linked servers or streaming services",
             "frontend": {
                 "feature_dirs": ["explore", "search"],
                 "routes": ["/explore"]

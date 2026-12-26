@@ -6,6 +6,7 @@ import {
 } from "../../middleware/auth";
 import { asyncHandler } from "../../middleware/asyncHandler";
 import { lastFmService } from "../../services/lastfm";
+import { getSimilarArtists } from "../../services/musicData/similarArtists";
 import { prisma, Prisma } from "../../utils/db";
 import { redisClient } from "../../utils/redis";
 import { logger } from "../../utils/logger";
@@ -78,6 +79,11 @@ import {
 /**
  * Router segments for artists routes registered at their mount positions.
  */
+/** Whether Redis holds rows. An empty list is worth a new lookup. */
+function hasCachedRows(cached: string | null): cached is string {
+    return Boolean(cached) && cached !== "NOT_FOUND" && cached !== "[]";
+}
+
 export const artistsListRouter = Router();
 export const artistsDetailRouter = Router();
 export const artistsDeletionRouter = Router();
@@ -1062,20 +1068,20 @@ export async function handleGetArtist(
             );
 
             similarArtists = similarWithImages;
-        } else if (cachedSimilar && cachedSimilar !== "NOT_FOUND") {
+        } else if (hasCachedRows(cachedSimilar)) {
             similarArtists = JSON.parse(cachedSimilar);
             logger.debug(
                 `[Artist] Using cached similar artists (${similarArtists.length})`,
             );
         } else {
             // Cache miss - fetch from Last.fm
-            logger.debug(`[Artist] Fetching similar artists from Last.fm...`);
+            logger.debug(`[Artist] Fetching similar artists...`);
 
             try {
                 const validMbid = isRealArtistMbid(effectiveMbid)
                     ? effectiveMbid
                     : "";
-                const lastfmSimilar = await lastFmService.getSimilarArtists(
+                const lastfmSimilar = await getSimilarArtists(
                     validMbid,
                     artist.name,
                     10,
@@ -1165,12 +1171,13 @@ export async function handleGetArtist(
 
                 similarArtists = similarWithImages;
 
-                // Cache for 24 hours
-                await redisClient.setEx(
-                    similarCacheKey,
-                    24 * 60 * 60,
-                    JSON.stringify(similarArtists),
-                );
+                // Cache for 24 hours. An empty list can stem from an outage.
+                if (similarArtists.length > 0)
+                    await redisClient.setEx(
+                        similarCacheKey,
+                        24 * 60 * 60,
+                        JSON.stringify(similarArtists),
+                    );
                 logger.debug(
                     `[Artist] Cached ${similarArtists.length} similar artists`,
                 );

@@ -65,11 +65,19 @@ New Releases For You and Release Radar share the modules in `backend/src/service
 
 `backend/src/services/listenerDiscovery/trendingSongs.ts` serves the global chart in the order that fits one listener. It reads stored rows only.
 
-- `chartSongs.ts` keeps the chart in `ChartSong` for all listeners. Only the worker calls it. Last.fm names the songs, and Deezer adds the album, length, ISRC and cover of songs that are new in the chart.
+- `chartSongs.ts` keeps the chart in `ChartSong` for all listeners. Only the worker calls it. The chart comes from [`musicData`](#music-data), and Deezer adds the album, length, ISRC and cover of songs that are new in the chart.
 - `trendingPolicy.ts` holds the pure rules: which rows count, how well an artist fits, and the order of one day. `seedNeighbors.ts` reads the stored similar artists for it and for Recommended For You.
 - `libraryCopies.ts` finds the songs that the listener dislikes under any copy, and the copy in the library or on a linked server that can play now. The browser looks up streaming copies when the row comes near the viewport.
 
 `backend/src/workers/processors/trendingChartProcessor.ts` runs every six hours for at most five minutes. A failed request keeps the stored chart, which is shown for up to seven days.
+
+## Music data
+
+`backend/src/services/musicData/` answers questions about music outside the library. `sources.ts` asks one service after the other and takes the first answer. Last.fm goes first, but it refuses keys without Pro: `lastfmAccess.ts` remembers that, so a refused key costs no request. Call these modules instead of `lastFmService` for data that another service has too.
+
+- `similarArtists.ts` finds similar artists. `lookUpSimilarArtists` throws on a failure, so callers that store the result can keep the old one. `getSimilarArtists` returns an empty list then.
+- `charts.ts` reads the song chart and the popular artists.
+- `deezerArtists.ts` finds the Deezer entry of an artist by name.
 
 ## Personal station
 

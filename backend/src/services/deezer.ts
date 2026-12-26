@@ -522,21 +522,29 @@ class DeezerService {
     }
 
     /**
-     * Read one page of a Deezer catalog search. Deezer reports a used-up quota
-     * as a normal reply without rows, so a reply without rows is a failure.
+     * Read one list of the catalog. Deezer reports a used-up quota as a normal
+     * reply without rows, so a reply without rows is a failure.
      */
+    async readList(
+        path: string,
+        params: Record<string, string | number>,
+    ): Promise<unknown[]> {
+        const { data: reply } = await this.get(`${DEEZER_API}${path}`, {
+            params,
+            timeout: 5000,
+        });
+        if (!Array.isArray(reply?.data))
+            throw new Error("Deezer returned no result list");
+        return reply.data;
+    }
+
+    /** Read one page of a Deezer catalog search. */
     async searchCatalog(
         kind: "track" | "artist" | "album",
         query: string,
         page: { limit: number; index: number },
     ): Promise<unknown[]> {
-        const { data: reply } = await this.get(`${DEEZER_API}/search/${kind}`, {
-            params: { q: query, ...page },
-            timeout: 5000,
-        });
-        if (!Array.isArray(reply?.data))
-            throw new Error("Deezer search returned no result list");
-        return reply.data;
+        return this.readList(`/search/${kind}`, { q: query, ...page });
     }
 }
 

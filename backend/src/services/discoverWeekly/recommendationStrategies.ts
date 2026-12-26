@@ -7,6 +7,7 @@ import {
 import { shuffleArray } from "../../utils/shuffle";
 import { discoverySeeding } from "../discovery";
 import { lastFmService } from "../lastfm";
+import { getSimilarArtists } from "../musicData/similarArtists";
 import { musicBrainzService } from "../musicbrainz";
 import { CandidateSelectionService } from "./candidateSelection";
 import { getTierFromSimilarity, TIER_DISTRIBUTION } from "./helpers";
@@ -69,7 +70,7 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
 
             try {
                 // Get MORE similar artists per seed (30 instead of 15)
-                const similarArtists = await lastFmService.getSimilarArtists(
+                const similarArtists = await getSimilarArtists(
                     seed.mbid,
                     seed.name,
                     30,

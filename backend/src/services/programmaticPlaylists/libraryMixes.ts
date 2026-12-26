@@ -12,7 +12,7 @@ import {
 import { logger } from "../../utils/logger";
 import { separateArtists } from "../../utils/separateArtists";
 import { getSeededRandom, seededShuffle } from "../artistSlotAllocation";
-import { lastFmService } from "../lastfm";
+import { getSimilarArtists } from "../musicData/similarArtists";
 import { applyArtistCap } from "../programmaticPlaylistArtistCap";
 import {
     findTracksByGenrePatterns,
@@ -463,7 +463,7 @@ export class ProgrammaticPlaylistLibraryMixService extends ProgrammaticPlaylistS
 
         // Get similar artists from Last.fm
         try {
-            const similarArtists = await lastFmService.getSimilarArtists(
+            const similarArtists = await getSimilarArtists(
                 topArtist.mbid || "",
                 topArtist.name,
                 this.ARTIST_SIMILAR_FETCH_LIMIT,

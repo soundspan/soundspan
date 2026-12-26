@@ -152,6 +152,16 @@ that the sidecar needs an update. Nothing else changes until an admin turns on
 TIDAL songs that were still waiting in the old in-memory queue are dropped by the
 restart, as with any earlier restart. Choose `Add song to library` again.
 
+## Unreleased: music data without Last.fm Pro
+
+Last.fm sends data only to API keys whose owner has a Pro subscription. You do
+not need to act. Similar artists, Trending Now and Popular Artists use Deezer
+when Last.fm refuses the key, or when you have none. Scrobbling keeps working
+with a free key. See [Music data sources](INTEGRATIONS.md#music-data-sources).
+
+If you filter outgoing traffic, allow `api.deezer.com` for the backend and the
+worker.
+
 ## 2.9.0: plays are counted when heard, and web plays scrobble
 
 Most installs need to do nothing. Six database migrations run at startup. They

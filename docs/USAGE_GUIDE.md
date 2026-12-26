@@ -64,11 +64,11 @@ Home and Explore suggest artists that the library does not have. Each card says 
 - Select the `X` on a card (`Not interested`) to never see that artist there again. Select `Undo` in the message to take it back.
 - Nothing downloads by itself.
 
-Suggestions need a Last.fm key on the server. They grow while soundspan collects details about the artists in the library.
+Suggestions grow while soundspan collects details about the artists in the library.
 
 ### Trending Now
 
-Explore shows up to 20 songs that people play on Last.fm right now.
+Explore shows up to 20 songs that many people play right now, from the chart of Deezer or Last.fm.
 
 - Songs of artists you play or like, or of similar artists, come first. Their order changes every day. The other songs follow in chart order.
 - Before you have a listening history, the row follows your [listening preferences](#listening-preferences). Without those, it follows the artists with the most songs in the library.

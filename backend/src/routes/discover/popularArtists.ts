@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { lastFmService } from "../../services/lastfm";
+import { loadPopularArtists } from "../../services/musicData/charts";
 import { logger } from "../../utils/logger";
 import { parseBoundedInt } from "../../utils/queryParams";
 
@@ -13,14 +13,14 @@ function getErrorMessage(error: unknown): unknown {
     return (error as { message?: unknown }).message;
 }
 
-/** Returns popular Last.fm artists for discovery configuration. */
+/** Returns the artists that many people play now. */
 export async function handlePopularArtists(
     req: Request,
     res: Response,
 ): Promise<Response> {
     try {
         const limit = parseBoundedInt(req.query.limit, 20, 1, 100);
-        const artists = await lastFmService.getTopChartArtists(limit);
+        const artists = await loadPopularArtists(limit);
         return res.json({ artists });
     } catch (error) {
         logger.error(

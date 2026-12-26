@@ -4,7 +4,7 @@ import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { normalizeArtistName } from "../utils/artistNormalization";
 import { redisClient } from "../utils/redis";
-import { lastFmService } from "../services/lastfm";
+import { lookUpSimilarArtists } from "../services/musicData/similarArtists";
 import { parseSimilarArtists } from "../services/listenerDiscovery/suggestionPolicy";
 import {
     prepareAlbumEnrichmentWrite,
@@ -66,17 +66,38 @@ async function upgradeArtistMbid(artist: Artist): Promise<void> {
     artist.mbid = resolvedMbid;
 }
 
+/** Deezer sends no MusicBrainz ids. Keep the ones that Last.fm sent earlier. */
+function keepKnownIds(
+    similar: SimilarArtistResult[],
+    stored: Prisma.JsonValue,
+): SimilarArtistResult[] {
+    const ids = new Map(
+        parseSimilarArtists(stored).map(({ name, mbid }) => [
+            normalizeArtistName(name),
+            mbid,
+        ]),
+    );
+    return similar.map((entry) => ({
+        ...entry,
+        mbid:
+            entry.mbid ?? ids.get(normalizeArtistName(entry.name)) ?? undefined,
+    }));
+}
+
 /** Null means that the lookup failed, which says nothing about the artist. */
 async function loadSimilarArtists(
     artist: Artist,
 ): Promise<SimilarArtistResult[] | null> {
     try {
-        // Last.fm knows no synthetic ids. An empty id searches by name.
-        const similar = await lastFmService.lookUpSimilarArtists(
+        // No service knows synthetic ids. An empty id searches by name.
+        const similar = await lookUpSimilarArtists(
             isRealArtistMbid(artist.mbid) ? artist.mbid : "",
             artist.name,
         );
-        return similar.slice(0, MAX_SIMILAR_ARTISTS);
+        return keepKnownIds(
+            similar.slice(0, MAX_SIMILAR_ARTISTS),
+            artist.similarArtistsJson,
+        );
     } catch (error) {
         log.debug("Similar artist lookup failed", error);
         return null;
