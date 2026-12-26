@@ -93,7 +93,11 @@ import { processRequestFulfillmentBatch } from "./processors/requestFulfillmentP
 import { processCatalogRetention } from "./processors/catalogRetentionProcessor";
 import { processListenerSuggestions } from "./processors/listenerSuggestionsProcessor";
 import { processTrendingChart } from "./processors/trendingChartProcessor";
-import { removeFailedStartupJob } from "./startupJobs";
+import {
+    isFiveMinuteRepeat,
+    removeFailedStartupJob,
+    type SchedulerRegistrationInput,
+} from "./schedulerRegistration";
 import { queueReleaseLookups } from "../services/listenerDiscovery/releaseLookupJobs";
 import {
     REQUEST_FULFILLMENT_INTERVAL_MS,
@@ -756,21 +760,7 @@ async function registerSchedulerJobs(): Promise<void> {
     );
 }
 
-type SchedulerRegistrationInput = {
-    type: string;
-    data: Record<string, unknown>;
-    opts: Bull.JobOptions;
-};
-
 type SchedulerBullQueue = typeof schedulerQueue;
-
-function isFiveMinuteRepeat(opts: Bull.JobOptions): boolean {
-    return Boolean(
-        opts.repeat &&
-        "every" in opts.repeat &&
-        opts.repeat.every === REQUEST_FULFILLMENT_INTERVAL_MS,
-    );
-}
 
 function prepareSchedulerRegistration<T extends SchedulerRegistrationInput>(
     job: T,
