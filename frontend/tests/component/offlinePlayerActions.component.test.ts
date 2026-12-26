@@ -17,6 +17,7 @@ mock.module("@/lib/api", {
         api: {
             getTrackPreference: async () => ({ trackId: "a", signal: "clear" }),
             setTrackPreference,
+            captureSession: () => () => true,
         },
     },
 });

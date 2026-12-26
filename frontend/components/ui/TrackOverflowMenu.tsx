@@ -26,14 +26,18 @@ import { getArtistHref } from "@/utils/artistRoute";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
-import { isRemoteTrack, toAddToPlaylistRef } from "@/lib/trackRef";
+import {
+    isRemoteTrack,
+    resolvePreferenceTrackId,
+    toAddToPlaylistRef,
+} from "@/lib/trackRef";
 import { canShareTrack } from "@/lib/shareLinks";
 
 export { TrackMenuButton };
 
 interface TrackOverflowMenuProps {
     track: Track;
-    /** Id that likes and dislikes use, when it differs from the track's id. */
+    /** Id that likes and dislikes use, when the track does not tell it. */
     preferenceTrackId?: string;
     /** Feature flags for which menu items to show */
     /** False for songs that only a catalog lists. The server cannot share them. */
@@ -62,7 +66,10 @@ interface TrackOverflowMenuProps {
  */
 export function TrackOverflowMenu({
     track,
-    preferenceTrackId = track.id,
+    preferenceTrackId = resolvePreferenceTrackId({
+        ...track,
+        hasLocalFile: Boolean(track.filePath),
+    }),
     isShareable = true,
     showPlayNext = true,
     showAddToQueue = true,

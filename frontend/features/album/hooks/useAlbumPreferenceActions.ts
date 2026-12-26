@@ -6,7 +6,7 @@ import { buildOptimisticTrackPreferenceResponse } from "@/hooks/trackPreferenceO
 import { toast } from "sonner";
 import type { Album } from "../types";
 import { queryKeys } from "@/lib/queryKeys";
-import { invalidateAfterDislikeChange } from "@/lib/recommendationInvalidation";
+import { refreshAfterDislikeChange } from "@/lib/recommendationInvalidation";
 
 function albumTrackIds(album: Album): string[] {
     return Array.from(
@@ -59,7 +59,7 @@ export function useAlbumPreferenceActions() {
             await queryClient.invalidateQueries({
                 queryKey: queryKeys.likedPlaylistAll(),
             });
-            invalidateAfterDislikeChange(queryClient);
+            void refreshAfterDislikeChange(queryClient);
             toast.success(preferenceSuccessMessage(signal, trackIds.length));
         } catch {
             toast.error("Failed to update album track preferences");

@@ -14,7 +14,7 @@ import {
 } from "@/hooks/trackPreferenceOptimistic";
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateLibraryAfterRemoteLike } from "@/lib/libraryBrowseInvalidation";
-import { invalidateAfterDislikeChange } from "@/lib/recommendationInvalidation";
+import { refreshAfterDislikeChange } from "@/lib/recommendationInvalidation";
 
 export interface TrackPreferenceMetadata {
     title?: string;
@@ -115,7 +115,7 @@ export function useTrackPreference(
             ]);
             const previous = context?.previousPreference?.signal;
             if (signal === "thumbs_down" || previous === "thumbs_down") {
-                invalidateAfterDislikeChange(queryClient);
+                void refreshAfterDislikeChange(queryClient);
             }
         },
         onError: (_error, _signal, context) => {

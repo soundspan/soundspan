@@ -11,7 +11,7 @@ import { toAddToPlaylistRef } from "@/lib/trackRef";
 import { toast } from "sonner";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
-import { invalidateAfterDislikeChange } from "@/lib/recommendationInvalidation";
+import { refreshAfterDislikeChange } from "@/lib/recommendationInvalidation";
 
 /**
  * Executes useArtistActions.
@@ -219,7 +219,6 @@ export function useArtistActions() {
                     queryClient.invalidateQueries({
                         queryKey: queryKeys.likedPlaylistAll(),
                     });
-                    invalidateAfterDislikeChange(queryClient);
                     toast.success(`Liked ${allTracks.length} tracks`);
                 } catch (error) {
                     // Rollback: restore previous cache values then refetch
@@ -242,6 +241,9 @@ export function useArtistActions() {
                         });
                     }
                     throw error;
+                } finally {
+                    // Some songs can be saved even when a later one fails.
+                    void refreshAfterDislikeChange(queryClient);
                 }
             } catch (error) {
                 sharedFrontendLogger.error(

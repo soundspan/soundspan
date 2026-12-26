@@ -29,11 +29,13 @@ export function SongRecommendationItem({
         );
     const isDisliked = signal === "thumbs_down";
 
+    const showFailure = () =>
+        toast.error(`Could not change recommendations for ${track.title}`);
     const save = async (next: TrackPreferenceSignal) => {
         try {
             return await setSignal(next);
         } catch {
-            toast.error(`Could not change recommendations for ${track.title}`);
+            showFailure();
             return null;
         }
     };
@@ -46,6 +48,8 @@ export function SongRecommendationItem({
         const isCurrent = api.captureSession();
         const saved = await save("thumbs_down");
         if (!saved || !isCurrent()) return;
+        // An older server cannot store a dislike of a streaming song.
+        if (saved.signal !== "thumbs_down") return void showFailure();
         toast.success(`${track.title} will not be recommended`, {
             action: {
                 label: "Undo",

@@ -30,6 +30,7 @@ const errors: string[] = [];
 const preference = {
     signal: "clear",
     isKnown: true,
+    isSupported: true,
     failure: null as Error | null,
     isSessionCurrent: true,
     ids: [] as string[],
@@ -86,7 +87,10 @@ mock.module("@/hooks/useTrackPreference", {
                 isSaving: false,
                 setSignal: async (signal: string) => {
                     if (preference.failure) throw preference.failure;
-                    return { updatedAt: preference.saved.push(signal) };
+                    return {
+                        signal: preference.isSupported ? signal : "clear",
+                        updatedAt: preference.saved.push(signal),
+                    };
                 },
             };
         },
@@ -115,6 +119,7 @@ beforeEach(() => {
     Object.assign(preference, {
         signal: "clear",
         isKnown: true,
+        isSupported: true,
         failure: null,
         isSessionCurrent: true,
         ids: [],
@@ -290,6 +295,25 @@ test("a failed dislike says so and offers no undo", async (t) => {
         "Could not change recommendations for Test Track",
     ]);
     assert.equal(toasts.length, 0);
+});
+
+test("a server that stores no dislike is not reported as a success", async (t) => {
+    preference.isSupported = false;
+    await choose(await openMenu(t), DISLIKE);
+    assert.equal(errors.length, 1);
+    assert.equal(toasts.length, 0);
+});
+
+test("a streaming song is named by its service, a file by its own id", async (t) => {
+    const streamed = {
+        ...localTrack,
+        id: "mb-group-1",
+        streamSource: "tidal" as const,
+        tidalTrackId: 7,
+    };
+    await openMenu(t, { track: streamed });
+    await openMenu(t, { track: { ...streamed, filePath: "song.flac" } });
+    assert.deepEqual([...new Set(preference.ids)], ["tidal:7", "mb-group-1"]);
 });
 
 test("an undo after a sign-out changes nothing", async (t) => {

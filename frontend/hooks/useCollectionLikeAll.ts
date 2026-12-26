@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateLibraryAfterRemoteLike } from "@/lib/libraryBrowseInvalidation";
-import { invalidateAfterDislikeChange } from "@/lib/recommendationInvalidation";
+import { refreshAfterDislikeChange } from "@/lib/recommendationInvalidation";
 
 export interface LikeableTrack {
     id: string;
@@ -123,7 +123,6 @@ export function useCollectionLikeAll(tracks: LikeableTrack[]) {
                 queryKey: queryKeys.likedPlaylistAll(),
             });
             invalidateLibraryAfterRemoteLike(queryClient, trackIds);
-            invalidateAfterDislikeChange(queryClient);
 
             if (nextSignal === "thumbs_up") {
                 toast.success(
@@ -161,6 +160,8 @@ export function useCollectionLikeAll(tracks: LikeableTrack[]) {
                 });
             }
         } finally {
+            // Some songs can be saved even when a later one fails.
+            void refreshAfterDislikeChange(queryClient);
             setIsApplying(false);
         }
     };
