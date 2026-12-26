@@ -9,6 +9,7 @@ import {
     songTitleKey,
 } from "@soundspan/media-metadata-contract";
 import { chunkArray } from "../../utils/async";
+import { extractPrimaryArtist } from "../../utils/artistNormalization";
 import { prisma } from "../../utils/db";
 import { decodeFederationIdentity } from "../../utils/federationDedup";
 import { isRealArtistMbid } from "../../utils/musicIds";
@@ -42,6 +43,8 @@ const ARTISTS_PER_QUERY = 5;
 /** Most tracks read per query, so 4,000 per artist on average. */
 const MAX_TRACKS_PER_QUERY = 20_000;
 const IDENTITIES_PER_QUERY = 5_000;
+/** Newest disliked songs of TIDAL and YouTube Music that count. */
+const MAX_PROVIDER_DISLIKES = 5_000;
 
 /** Lengths that agree this closely are the same recording. */
 const SAME_LENGTH_SECONDS = 3;
@@ -207,15 +210,53 @@ async function loadTracksById(
     return new Map(tracks.map((track) => [track.id, track]));
 }
 
+/** Facts of a disliked TIDAL or YouTube Music song, in the library's shape. */
+function toProviderCandidate(row: {
+    id: string;
+    title: string;
+    artist: string;
+    duration: number;
+    isrc?: string | null;
+}): Candidate {
+    return {
+        id: row.id,
+        title: row.title,
+        duration: row.duration,
+        isrc: row.isrc ?? null,
+        origin: "LOCAL",
+        // A service has no MusicBrainz id, so the name identifies the artist.
+        album: { artist: { name: extractPrimaryArtist(row.artist), mbid: "" } },
+    };
+}
+
+async function loadDislikedProviderSongs(userId: string): Promise<Candidate[]> {
+    const facts = { id: true, title: true, artist: true, duration: true };
+    const rows = await prisma.dislikedRemoteTrack.findMany({
+        where: { userId },
+        orderBy: { dislikedAt: "desc" },
+        take: MAX_PROVIDER_DISLIKES,
+        select: {
+            trackTidal: { select: { ...facts, isrc: true } },
+            trackYtMusic: { select: facts },
+        },
+    });
+    return rows.flatMap(({ trackTidal, trackYtMusic }) => {
+        const song = trackTidal ?? trackYtMusic;
+        return song ? [toProviderCandidate(song)] : [];
+    });
+}
+
 /**
  * Keys of the songs that the listener dislikes. A dislike of any copy counts,
- * also when that copy has left the library.
+ * on any source, also when that copy has left the library.
  */
 export async function findDislikedSongs(
     userId: string,
     songs: readonly WantedSong[],
 ): Promise<Set<string>> {
-    const disliked: Comparable[] = [];
+    const disliked = (await loadDislikedProviderSongs(userId)).map(
+        toComparable,
+    );
     const ids = await loadDislikedTrackIds(prisma, userId);
     for (const batch of chunkArray(ids, IDENTITIES_PER_QUERY)) {
         const rows = await prisma.track.findMany({

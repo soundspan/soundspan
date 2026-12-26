@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { allocateTracksWithArtistWeighting } from "./artistSlotAllocation";
 import { buildTrackPreferenceScoreMapForUser } from "./libraryTrackPreferences";
+import { withoutDislikedTracks } from "./trackDislikes";
 import { applyTrackPreferenceOrderBias } from "./trackPreference";
 import { config } from "../config";
 import { prisma } from "../utils/db";
@@ -365,7 +366,7 @@ export async function selectLibraryRadioStationTracks(
               )
             : await selectCandidateIds(input, client);
     const diversifiedIds = await diversifyIds(
-        candidateIds,
+        await withoutDislikedTracks(input.userId, candidateIds, client),
         input.limit,
         client,
     );

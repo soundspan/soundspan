@@ -308,6 +308,19 @@ function testDislikes() {
         expect((await next("alice")).exhausted).toBe(true);
     });
 
+    it("leaves out a library song whose YouTube Music copy is disliked", async () => {
+        await seedArtists("a", 2);
+        await seedListener("bob");
+        await likeTidal("bob", 5);
+        const { youtubeId } = await linkYouTube(5, "video");
+        await link({ trackId: "a0-0", trackYtMusicId: youtubeId });
+        await prisma.dislikedRemoteTrack.create({
+            data: { userId: "alice", trackYtMusicId: youtubeId },
+        });
+        const served = await listen("alice", 2);
+        expect([...new Set(served)]).toEqual(["a1-0"]);
+    });
+
     it("lets a later like win", async () => {
         await seedArtists("a", 1);
         await signal("alice", ["a0-0"], "thumbs_down");

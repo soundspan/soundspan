@@ -45,6 +45,7 @@ jest.mock("../../utils/db", () => ({
         likedTrack: {
             findMany: jest.fn(),
         },
+        trackMapping: { findMany: jest.fn(async () => []) },
         dislikedEntity: {
             findMany: jest.fn(),
         },

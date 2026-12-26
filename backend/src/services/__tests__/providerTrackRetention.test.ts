@@ -18,6 +18,7 @@ function input(
         createdAt: old,
         mappings: [{ stale: true, staleAt: old }],
         hasLikedReference: false,
+        hasDislikedReference: false,
         hasPlaylistReference: false,
         latestPlayedAt: null,
         ...overrides,
@@ -39,6 +40,11 @@ describe("provider track retention policy", () => {
         {
             name: "retains a liked row",
             value: input({ hasLikedReference: true }),
+            expected: "live",
+        },
+        {
+            name: "retains a disliked row",
+            value: input({ hasDislikedReference: true }),
             expected: "live",
         },
         {

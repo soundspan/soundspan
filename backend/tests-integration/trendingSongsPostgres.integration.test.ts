@@ -257,6 +257,49 @@ function testCopies() {
         expect(await titles("bob")).toHaveLength(2);
     });
 
+    it("leaves out a song that is disliked on a streaming service", async () => {
+        await chart([
+            ["Air", "One"],
+            ["Air", "Two"],
+            ["Moby", "Three"],
+            ["Beck", "One"],
+        ]);
+        const facts = { album: "Album", duration: 180 };
+        await prisma.dislikedRemoteTrack.create({
+            data: {
+                user: { connect: { id: "alice" } },
+                trackTidal: {
+                    create: {
+                        tidalId: 1,
+                        title: "One",
+                        artist: "Air",
+                        ...facts,
+                    },
+                },
+            },
+        });
+        await prisma.dislikedRemoteTrack.create({
+            data: {
+                user: { connect: { id: "alice" } },
+                trackYtMusic: {
+                    create: {
+                        videoId: "three",
+                        title: "Three",
+                        artist: "Moby",
+                        ...facts,
+                    },
+                },
+            },
+        });
+        // Something the listener plays keeps the two artists welcome.
+        await seedArtist({ id: "Air" });
+        await seedArtist({ id: "Moby" });
+        await play("alice", "Air", 4);
+        await play("alice", "Moby", 4);
+        expect((await titles()).sort()).toEqual(["One", "Two"]);
+        expect((await list("bob")).length).toBe(4);
+    });
+
     it("fills the places of disliked songs with others of the artist", async () => {
         await seedArtist({ id: "Air", tracks: 4 });
         await play("alice", "Air", 20);

@@ -8,8 +8,8 @@ import {
     recordStationSourceFailure,
 } from "../../metrics";
 import { loadPlayableTracks } from "../listenerTaste/tastePreview";
+import { loadNewestDislikedTrackIds } from "../trackDislikes";
 import { stationArtistKey } from "./stationCandidates";
-import { loadDislikedTrackIds } from "./stationDislikes";
 import { loadStationHistory, type StationTrackRef } from "./stationHistory";
 import { createStationScope } from "./stationLibrary";
 import { rankWithFallback } from "./stationPolicy";
@@ -54,7 +54,7 @@ export interface StationDependencies {
     now: () => number;
     rng: () => number;
     loadTuning: typeof loadStationTuning;
-    loadDislikedTrackIds: typeof loadDislikedTrackIds;
+    loadDislikedTrackIds: typeof loadNewestDislikedTrackIds;
     loadHistory: typeof loadStationHistory;
     buildPool: typeof buildStationPool;
     rank: typeof selectStationTracks;
@@ -68,7 +68,7 @@ const defaultDependencies: StationDependencies = {
     now: Date.now,
     rng: Math.random,
     loadTuning: loadStationTuning,
-    loadDislikedTrackIds,
+    loadDislikedTrackIds: loadNewestDislikedTrackIds,
     loadHistory: loadStationHistory,
     buildPool: buildStationPool,
     rank: selectStationTracks,

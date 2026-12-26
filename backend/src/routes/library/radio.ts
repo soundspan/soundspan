@@ -15,21 +15,12 @@ import {
     TRACK_BROWSE_WHERE,
     TRACK_VISIBLE_WHERE,
 } from "../../utils/librarySorting";
+import { applyTrackPreferenceOrderBias } from "../../services/trackPreference";
+import { buildTrackPreferenceScoreMapForUser } from "../../services/libraryTrackPreferences";
 import {
-    applyTrackPreferenceOrderBias,
-    applyTrackPreferenceSimilarityBias,
-    normalizeTrackPreferenceSignal,
-    resolveTrackPreference,
-    TRACK_DISLIKE_ENTITY_TYPE,
-} from "../../services/trackPreference";
-import {
-    applyTrackPreferenceSignalToTrackIds,
-    buildTrackPreferenceScoreMapForUser,
-    formatAlbumPreferenceResponse,
-    formatTrackPreferenceResponse,
-    hasConnectedProviderToken,
-    toLikedResponseTrack,
-} from "../../services/libraryTrackPreferences";
+    loadNewestDislikedTrackIds,
+    withoutDislikedTracks,
+} from "../../services/trackDislikes";
 import { sendRouteError } from "../../utils/routeErrorResponse";
 import {
     buildMultiTrackRadio,
@@ -331,6 +322,9 @@ export async function handleGetRadio(req: Request, res: Response) {
             }
 
             // Calculate artist's average "vibe" for later matching
+            const dislikedIds = new Set(
+                await loadNewestDislikedTrackIds(userId),
+            );
             const analyzedTracks = artistTracks.filter(
                 (t) => t.bpm || t.energy || t.valence,
             );
@@ -470,14 +464,16 @@ export async function handleGetRadio(req: Request, res: Response) {
                         },
                     },
                 });
-                similarTracks = similarTrackRows.map((track) => ({
-                    id: track.id,
-                    artistId: track.album.artistId,
-                    bpm: track.bpm,
-                    energy: track.energy,
-                    valence: track.valence,
-                    danceability: track.danceability,
-                }));
+                similarTracks = similarTrackRows
+                    .filter((track) => !dislikedIds.has(track.id))
+                    .map((track) => ({
+                        id: track.id,
+                        artistId: track.album.artistId,
+                        bpm: track.bpm,
+                        energy: track.energy,
+                        valence: track.valence,
+                        danceability: track.danceability,
+                    }));
                 logger.debug(
                     `[Radio:artist] Found ${similarTracks.length} tracks from similar artists`,
                 );
@@ -538,9 +534,12 @@ export async function handleGetRadio(req: Request, res: Response) {
             }
 
             // 7. Mix: ~40% original artist, ~60% similar (vibe-boosted)
+            const allowedArtistTracks = artistTracks.filter(
+                ({ id }) => !dislikedIds.has(id),
+            );
             const originalCount = Math.min(
                 Math.ceil(limitNum * 0.4),
-                artistTracks.length,
+                allowedArtistTracks.length,
             );
             const similarCount = Math.min(
                 limitNum - originalCount,
@@ -550,7 +549,7 @@ export async function handleGetRadio(req: Request, res: Response) {
             const relaxedSimilarArtistCap =
                 getRelaxedRadioArtistCapForLimit(limitNum);
 
-            const selectedOriginal = shuffleArray(artistTracks).slice(
+            const selectedOriginal = shuffleArray(allowedArtistTracks).slice(
                 0,
                 originalCount,
             );
@@ -670,8 +669,10 @@ export async function handleGetRadio(req: Request, res: Response) {
             const sourceArtistId = sourceTrack.album.artistId;
 
             // 2. Use embedding similarity to bound the feature re-ranking pool.
-            const annCandidateIds =
-                await loadVibeRadioCandidateIds(sourceTrackId);
+            const annCandidateIds = await withoutDislikedTracks(
+                userId,
+                await loadVibeRadioCandidateIds(sourceTrackId),
+            );
             if (annCandidateIds.length > 0) {
                 // Hydrate only the bounded embedding-ranked pool for the existing
                 // feature and tag re-ranking step.
@@ -950,7 +951,6 @@ export async function handleGetRadio(req: Request, res: Response) {
 
                     // Build source feature vector once
                     const sourceVector = buildFeatureVector(sourceTrack);
-                    const vibePreferenceScores = new Map<string, number>();
 
                     // Check if source track has Enhanced mode data
                     const sourceUsesEnhancedFeatures =
@@ -983,17 +983,10 @@ export async function handleGetRadio(req: Request, res: Response) {
                             t.essentiaGenres || [],
                         );
 
-                        // Final score: 95% cosine similarity + 5% tag bonus,
-                        // plus light thumbs preference weighting.
+                        // Final score: 95% cosine similarity + 5% tag bonus.
                         const finalScore = Math.max(
                             0,
-                            Math.min(
-                                1,
-                                applyTrackPreferenceSimilarityBias(
-                                    score * 0.95 + tagBonus,
-                                    vibePreferenceScores.get(t.id) ?? 0,
-                                ),
-                            ),
+                            Math.min(1, score * 0.95 + tagBonus),
                         );
 
                         return {
@@ -1026,12 +1019,6 @@ export async function handleGetRadio(req: Request, res: Response) {
                             goodMatches.length - enhancedCount
                         }`,
                     );
-                    if (vibePreferenceScores.size > 0) {
-                        logger.debug(
-                            `[Radio:vibe] Applied light preference weighting to ${vibePreferenceScores.size} analyzed candidates`,
-                        );
-                    }
-
                     if (goodMatches.length > 0) {
                         logger.debug(
                             `[Radio:vibe] Top match score: ${goodMatches[0].score.toFixed(
@@ -1297,6 +1284,11 @@ export async function handleGetRadio(req: Request, res: Response) {
                     return allTracks.map((track) => track.id);
                 },
             );
+    }
+
+    // Every other queue is a recommendation, also when a shared pool fills it.
+    if (radioType !== "liked") {
+        trackIds = await withoutDislikedTracks(userId, trackIds);
     }
 
     // Keep deterministic ordering for vibe (similarity-ranked) and liked (likedAt-ranked) queues.

@@ -44,7 +44,7 @@ Select `Skip` on the card, or `Skip for now` on the page, to hide the card on al
 
 - Your choices shape the `Favorites` radio station until you play your first track, from your library or a streaming service. They also start [`Recommended For You`](#recommended-for-you), from the artists you picked and from artists in your picked genres.
 - The influence of your choices fades as you listen. It ends after 50 different tracks.
-- Tracks you dislike stay out of previews and out of radio that uses your choices.
+- Songs you [do not want recommended](#songs-you-do-not-want-recommended) stay out of previews and radio.
 - `Preview choices` and `Save` do not change your history, likes or playlists, and they never download music. Tracks that you play from a preview count as normal listening.
 - A saved radio playlist keeps its tracks when you change your choices. It changes only when you select `Regenerate` or `Add more tracks` on it.
 - Only you can see your choices. They are not shared with other users or with other servers.
@@ -74,7 +74,7 @@ Explore shows up to 20 songs that many people play right now, from the chart of 
 - Before you have a listening history, the row follows your [listening preferences](#listening-preferences). Without those, it follows the artists with the most songs in the library.
 - Select a song to play it. The songs after it follow.
 - A song in the library plays from there. Next come linked servers, and then TIDAL or YouTube Music in the order that the admin set. If no source has the song, selecting it opens the artist.
-- Songs you dislike are left out. So are artists you mostly dislike, and artists you hid with `Not interested` in Recommended For You.
+- Songs you [do not want recommended](#songs-you-do-not-want-recommended) are left out. So are artists you mostly dislike, and artists you hid with `Not interested` in Recommended For You.
 - One artist can have two songs in the row.
 - Select `Show more` to see the whole selection.
 
@@ -112,7 +112,7 @@ Tune the station on the `Radio` page. Changes save by themselves and apply to th
 | `My library` | Plays only files stored on your server |
 | `All sources` | Adds online servers that you are connected to, songs you liked on TIDAL while your TIDAL account or a shared one is connected, and songs you liked on YouTube Music. YouTube Music needs no personal account when an admin has enabled it, because public playback works without one. Remote songs keep their source badge |
 
-- The station leaves out songs you disliked, including other copies of the same recording.
+- The station leaves out songs you [do not want recommended](#songs-you-do-not-want-recommended), including other copies of the same recording.
 - It avoids songs from the last 24 hours and too many songs by one artist. In a small library it loosens these limits step by step and then repeats songs.
 - Songs without audio analysis still play when you set an energy.
 - You can add songs, use `Play next`, skip, shuffle and pause. The station keeps running.
@@ -122,6 +122,19 @@ Tune the station on the `Radio` page. Changes save by themselves and apply to th
 - It never downloads music. Your tuning and history are private to your account.
 
 If the station finds nothing more to play, it says so and tries again when the next song starts. Add music, or choose `All sources`.
+
+### Songs you do not want recommended
+
+Open the menu of a song and select `Don't recommend this song`. Select `Undo` in the message to take it back. To allow the song again later, open its menu and select `Recommend this song again`.
+
+- It works for songs in your library, on linked servers, and for TIDAL and YouTube Music songs that can play.
+- The song stays out of your station, radio, `Shuffle All`, Match Vibe, Made For You mixes and Trending Now. The next Discover Weekly also leaves it out.
+- It counts against its artist. An artist whose songs you mostly dislike is not suggested in [Recommended For You](#recommended-for-you), [Trending Now](#trending-now) and [New Releases For You](#new-releases-for-you).
+- A library song also stays out when you dislike the TIDAL or YouTube Music copy that soundspan has matched to it.
+- It removes your like. A like removes it in turn.
+- The song still plays when you choose it, or when it is in an album or playlist that you play. Songs that are already in your queue stay there. Playlists that were made earlier keep their songs.
+- It affects only this song. It does not find or avoid songs that sound like it.
+- Only you are affected. Other listeners still get the song.
 
 ### Blending songs with Alchemy
 

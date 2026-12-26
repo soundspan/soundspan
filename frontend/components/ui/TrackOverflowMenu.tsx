@@ -20,6 +20,8 @@ import { useAudioControls } from "@/lib/audio-controls-context";
 import type { Track } from "@/lib/audio-state-context";
 import { PlaylistSelector } from "@/components/ui/PlaylistSelector";
 import { ShareLinkModal } from "@/components/ui/ShareLinkModal";
+import { SongRecommendationItem } from "@/components/ui/SongRecommendationItem";
+import { TrackMenuButton } from "@/components/ui/TrackMenuButton";
 import { getArtistHref } from "@/utils/artistRoute";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -27,8 +29,12 @@ import { api } from "@/lib/api";
 import { isRemoteTrack, toAddToPlaylistRef } from "@/lib/trackRef";
 import { canShareTrack } from "@/lib/shareLinks";
 
+export { TrackMenuButton };
+
 interface TrackOverflowMenuProps {
     track: Track;
+    /** Id that likes and dislikes use, when it differs from the track's id. */
+    preferenceTrackId?: string;
     /** Feature flags for which menu items to show */
     /** False for songs that only a catalog lists. The server cannot share them. */
     isShareable?: boolean;
@@ -40,6 +46,8 @@ interface TrackOverflowMenuProps {
     showMatchVibe?: boolean;
     showVibeMap?: boolean;
     showStartRadio?: boolean;
+    /** False for songs that no source has, because they have no stable id. */
+    showRecommendation?: boolean;
     /** Extra menu items injected before/after the standard items */
     extraItemsBefore?: React.ReactNode;
     extraItemsAfter?: React.ReactNode;
@@ -54,6 +62,7 @@ interface TrackOverflowMenuProps {
  */
 export function TrackOverflowMenu({
     track,
+    preferenceTrackId = track.id,
     isShareable = true,
     showPlayNext = true,
     showAddToQueue = true,
@@ -63,6 +72,7 @@ export function TrackOverflowMenu({
     showMatchVibe = true,
     showVibeMap = true,
     showStartRadio = true,
+    showRecommendation = true,
     extraItemsBefore,
     extraItemsAfter,
     className,
@@ -322,7 +332,7 @@ export function TrackOverflowMenu({
                         {extraItemsBefore}
 
                         {showPlayNext && (
-                            <MenuButton
+                            <TrackMenuButton
                                 onClick={handlePlayNext}
                                 icon={<ListEnd className="h-4 w-4" />}
                                 label="Play next"
@@ -330,7 +340,7 @@ export function TrackOverflowMenu({
                         )}
 
                         {showAddToQueue && (
-                            <MenuButton
+                            <TrackMenuButton
                                 onClick={handleAddToQueue}
                                 icon={<ListPlus className="h-4 w-4" />}
                                 label="Add to queue"
@@ -338,7 +348,7 @@ export function TrackOverflowMenu({
                         )}
 
                         {showAddToPlaylist && canReachServer && (
-                            <MenuButton
+                            <TrackMenuButton
                                 onClick={handleAddToPlaylist}
                                 icon={<Plus className="h-4 w-4" />}
                                 label="Add to playlist"
@@ -346,7 +356,7 @@ export function TrackOverflowMenu({
                         )}
 
                         {showShare && (
-                            <MenuButton
+                            <TrackMenuButton
                                 onClick={handleShare}
                                 icon={<Share2 className="h-4 w-4" />}
                                 label="Share"
@@ -354,7 +364,7 @@ export function TrackOverflowMenu({
                         )}
 
                         {trackLinkPath && (
-                            <MenuButton
+                            <TrackMenuButton
                                 onClick={handleCopyTrackLink}
                                 icon={<LinkIcon className="h-4 w-4" />}
                                 label="Copy link to song"
@@ -362,7 +372,7 @@ export function TrackOverflowMenu({
                         )}
 
                         {showGoToArtist && canReachServer && artistHref && (
-                            <MenuButton
+                            <TrackMenuButton
                                 onClick={handleGoToArtist}
                                 icon={<User className="h-4 w-4" />}
                                 label="Go to artist"
@@ -370,7 +380,7 @@ export function TrackOverflowMenu({
                         )}
 
                         {showGoToAlbum && canReachServer && albumHref && (
-                            <MenuButton
+                            <TrackMenuButton
                                 onClick={handleGoToAlbum}
                                 icon={<Disc3 className="h-4 w-4" />}
                                 label="Go to album"
@@ -378,7 +388,7 @@ export function TrackOverflowMenu({
                         )}
 
                         {effectiveShowMatchVibe && track.id && (
-                            <MenuButton
+                            <TrackMenuButton
                                 onClick={handleMatchVibe}
                                 icon={<AudioWaveform className="h-4 w-4" />}
                                 label="Match Vibe"
@@ -386,7 +396,7 @@ export function TrackOverflowMenu({
                         )}
 
                         {effectiveShowVibeMap && track.id && (
-                            <MenuButton
+                            <TrackMenuButton
                                 onClick={handleShowVibeMap}
                                 icon={<MapIcon className="h-4 w-4" />}
                                 label="Show on Vibe Map"
@@ -397,12 +407,20 @@ export function TrackOverflowMenu({
                             canReachServer &&
                             ((isRemote && track.artist?.name) ||
                                 (!isRemote && track.artist?.id)) && (
-                                <MenuButton
+                                <TrackMenuButton
                                     onClick={handleStartRadio}
                                     icon={<Radio className="h-4 w-4" />}
                                     label="Start Radio"
                                 />
                             )}
+
+                        {showRecommendation && canReachServer && (
+                            <SongRecommendationItem
+                                track={track}
+                                trackId={preferenceTrackId}
+                                onSelect={closeMenu}
+                            />
+                        )}
 
                         {extraItemsAfter}
                     </div>
@@ -424,43 +442,3 @@ export function TrackOverflowMenu({
         </>
     );
 }
-
-/** Shared menu item button */
-function MenuButton({
-    onClick,
-    disabled = false,
-    icon,
-    label,
-    disabledTitle,
-    className: customClassName,
-}: {
-    onClick: (e: React.MouseEvent) => void;
-    disabled?: boolean;
-    icon: React.ReactNode;
-    label: string;
-    disabledTitle?: string;
-    className?: string;
-}) {
-    return (
-        <button
-            type="button"
-            onClick={onClick}
-            disabled={disabled}
-            className={cn(
-                "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors",
-                disabled
-                    ? "cursor-not-allowed text-red-300/80"
-                    : "text-gray-200 hover:bg-white/10 hover:text-white",
-                customClassName,
-            )}
-            role="menuitem"
-            title={disabled && disabledTitle ? disabledTitle : label}
-        >
-            {icon}
-            {label}
-        </button>
-    );
-}
-
-/** Re-export MenuButton for use in extraItemsBefore/After slots */
-export { MenuButton as TrackMenuButton };

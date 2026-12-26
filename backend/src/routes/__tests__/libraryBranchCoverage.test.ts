@@ -53,6 +53,7 @@ jest.mock("../../utils/db", () => ({
             createMany: jest.fn(),
             deleteMany: jest.fn(),
         },
+        dislikedRemoteTrack: { deleteMany: jest.fn() },
         likedRemoteTrack: {
             findUnique: jest.fn(),
             upsert: jest.fn(),
@@ -499,6 +500,7 @@ describe("library branch coverage focus", () => {
         mockPlaylistFindUnique.mockResolvedValue(null);
         mockPlaylistItemFindMany.mockResolvedValue([]);
         mockQueryRaw.mockResolvedValue([]);
+        (prisma.trackMapping.findMany as jest.Mock).mockResolvedValue([]);
         mockTrackFindUnique.mockResolvedValue(null);
         mockUserSettingsFindUnique.mockResolvedValue(null);
         mockTrackTidalFindUnique.mockResolvedValue(null);
@@ -512,7 +514,10 @@ describe("library branch coverage focus", () => {
                     count: jest.fn().mockResolvedValue(0),
                 },
             };
-            return callback(tx);
+            // The array form runs its queries together.
+            return Array.isArray(callback)
+                ? Promise.all(callback)
+                : callback(tx);
         });
         mockRemoteBackfillInProgress.mockReturnValue(false);
         mockBackfillRemoteArtistAlbumLinks.mockResolvedValue(undefined);
@@ -841,6 +846,59 @@ describe("library branch coverage focus", () => {
         expect(res.statusCode).toBe(200);
         expect(res.body.tracks).toHaveLength(2);
         expect(mockLikedTrackFindMany).toHaveBeenCalled();
+    });
+
+    it("leaves disliked songs out of artist radio, but keeps the shared pool", async () => {
+        const facts = {
+            bpm: 120,
+            energy: 0.7,
+            valence: 0.6,
+            danceability: 0.5,
+        };
+        mockTrackFindMany
+            .mockResolvedValueOnce([
+                { id: "own-good", ...facts },
+                { id: "own-bad", ...facts },
+            ])
+            .mockResolvedValueOnce(
+                ["sim-good", "sim-bad", "sim-copy"].map((id) => ({
+                    id,
+                    ...facts,
+                    album: { artistId: id },
+                })),
+            )
+            .mockImplementation(async ({ where }: any) =>
+                where.id.in.map((id: string) => makeHydratedTrack(id, id)),
+            );
+        mockOwnedAlbumFindMany.mockResolvedValue([{ artistId: "sim-a" }]);
+        mockSimilarArtistFindMany.mockResolvedValue([
+            { fromArtistId: "artist-main", toArtistId: "sim-a", weight: 0.8 },
+        ]);
+        mockLikedTrackFindMany.mockResolvedValue([]);
+        mockDislikedEntityFindMany.mockResolvedValue(
+            ["own-bad", "sim-bad"].map((entityId) => ({
+                entityId,
+                dislikedAt: new Date(),
+            })),
+        );
+        // The listener dislikes the TIDAL copy of this one.
+        (prisma.trackMapping.findMany as jest.Mock).mockResolvedValue([
+            { trackId: "sim-copy" },
+        ]);
+        const res = createRes();
+
+        await radioHandler(
+            {
+                query: { type: "artist", value: "artist-main", limit: "10" },
+                user: { id: "u1" },
+            } as any,
+            res,
+        );
+
+        expect(res.body.tracks.map(({ id }: any) => id).sort()).toEqual([
+            "own-good",
+            "sim-good",
+        ]);
     });
 
     it("validates liked playlist cursor inputs", async () => {

@@ -68,6 +68,11 @@ const mockPrisma = {
         findMany: jest.fn(),
         count: jest.fn(),
     },
+    dislikedRemoteTrack: {
+        findUnique: jest.fn(),
+        upsert: jest.fn(),
+        deleteMany: jest.fn(),
+    },
     // Stubs required by library.ts imports even though not used in these tests
     track: {
         findUnique: jest.fn(),
@@ -413,6 +418,23 @@ describe("library remote track preference endpoints", () => {
             );
         });
 
+        it("returns the dislike of a song", async () => {
+            mockPrisma.trackTidal.findUnique.mockResolvedValueOnce({
+                id: "tidal-row-1",
+            });
+            mockPrisma.likedRemoteTrack.findUnique.mockResolvedValueOnce(null);
+            mockPrisma.dislikedRemoteTrack.findUnique.mockResolvedValueOnce({
+                dislikedAt: new Date("2026-01-15T10:00:00Z"),
+            });
+
+            const res = await request(app)
+                .get("/api/library/remote-tracks/tidal:123/preference")
+                .set(AUTH_HEADER, AUTH_VALUE);
+
+            expect(res.body.signal).toBe("thumbs_down");
+            expect(res.body.dislikedAt).toBe("2026-01-15T10:00:00.000Z");
+        });
+
         it("requires authentication", async () => {
             const res = await request(app).get(
                 "/api/library/remote-tracks/yt:abc/preference",
@@ -609,12 +631,11 @@ describe("library remote track preference endpoints", () => {
             );
         });
 
-        it("deletes FK likes on thumbs_down", async () => {
-            mockPrisma.trackYtMusic.findUnique.mockResolvedValueOnce({
+        it("stores a dislike and removes the like on thumbs_down", async () => {
+            mockEnsureRemoteTrack.mockResolvedValueOnce({
+                provider: "youtube",
                 id: "yt-row-delete",
-            });
-            mockPrisma.likedRemoteTrack.deleteMany.mockResolvedValueOnce({
-                count: 1,
+                created: true,
             });
 
             const res = await request(app)
@@ -623,9 +644,19 @@ describe("library remote track preference endpoints", () => {
                 .send({ signal: "thumbs_down" });
 
             expect(res.status).toBe(200);
-            // thumbs_down removes the like; resolveTrackPreference returns "clear" since both dates are null
-            expect(res.body.signal).toBe("clear");
-            expect(res.body.state).toBe("neutral");
+            expect(res.body.signal).toBe("thumbs_down");
+            expect(res.body.state).toBe("disliked");
+            expect(res.body.dislikedAt).toBeTruthy();
+            expect(mockPrisma.dislikedRemoteTrack.upsert).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: {
+                        userId_trackYtMusicId: {
+                            userId: TEST_USER_ID,
+                            trackYtMusicId: "yt-row-delete",
+                        },
+                    },
+                }),
+            );
             expect(mockPrisma.likedRemoteTrack.deleteMany).toHaveBeenCalledWith(
                 {
                     where: {
@@ -636,7 +667,40 @@ describe("library remote track preference endpoints", () => {
             );
         });
 
-        it("deletes FK likes on clear signal", async () => {
+        it.each(["tidal:abc", "tidal:0", "tidal:-5"])(
+            "refuses to dislike the invalid id %s",
+            async (id) => {
+                const res = await request(app)
+                    .post(`/api/library/remote-tracks/${id}/preference`)
+                    .set(AUTH_HEADER, AUTH_VALUE)
+                    .send({ signal: "thumbs_down" });
+
+                expect(res.status).toBe(400);
+                expect(mockEnsureRemoteTrack).not.toHaveBeenCalled();
+            },
+        );
+
+        it("removes a like and a dislike on clear", async () => {
+            mockPrisma.trackTidal.findUnique.mockResolvedValueOnce({
+                id: "tt-clear",
+            });
+
+            const res = await request(app)
+                .post("/api/library/remote-tracks/tidal:77/preference")
+                .set(AUTH_HEADER, AUTH_VALUE)
+                .send({ signal: "clear" });
+
+            expect(res.body.signal).toBe("clear");
+            const where = { userId: TEST_USER_ID, trackTidalId: "tt-clear" };
+            expect(mockPrisma.likedRemoteTrack.deleteMany).toHaveBeenCalledWith(
+                { where },
+            );
+            expect(
+                mockPrisma.dislikedRemoteTrack.deleteMany,
+            ).toHaveBeenCalledWith({ where });
+        });
+
+        it("clears nothing for a song that was never stored", async () => {
             mockPrisma.trackYtMusic.findUnique.mockResolvedValueOnce(null);
 
             const res = await request(app)
@@ -666,11 +730,10 @@ describe("library remote track preference endpoints", () => {
         });
 
         it("accepts numeric score as alias (negative → thumbs_down)", async () => {
-            mockPrisma.trackYtMusic.findUnique.mockResolvedValueOnce({
+            mockEnsureRemoteTrack.mockResolvedValueOnce({
+                provider: "youtube",
                 id: "yt-row-neg",
-            });
-            mockPrisma.likedRemoteTrack.deleteMany.mockResolvedValueOnce({
-                count: 1,
+                created: false,
             });
 
             const res = await request(app)
@@ -679,7 +742,7 @@ describe("library remote track preference endpoints", () => {
                 .send({ score: -1 });
 
             expect(res.status).toBe(200);
-            expect(res.body.signal).toBe("clear");
+            expect(res.body.signal).toBe("thumbs_down");
             expect(mockPrisma.likedRemoteTrack.deleteMany).toHaveBeenCalledWith(
                 {
                     where: {
@@ -699,7 +762,7 @@ describe("library remote track preference endpoints", () => {
         });
 
         it("returns 500 when prisma throws on upsert", async () => {
-            mockPrisma.likedRemoteTrack.upsert.mockRejectedValueOnce(
+            mockPrisma.$transaction.mockRejectedValueOnce(
                 new Error("unique constraint"),
             );
 

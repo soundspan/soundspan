@@ -14,6 +14,7 @@ import {
 } from "@/hooks/trackPreferenceOptimistic";
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateLibraryAfterRemoteLike } from "@/lib/libraryBrowseInvalidation";
+import { invalidateAfterDislikeChange } from "@/lib/recommendationInvalidation";
 
 export interface TrackPreferenceMetadata {
     title?: string;
@@ -97,7 +98,7 @@ export function useTrackPreference(
                 nextSignal,
             );
         },
-        onSuccess: (data, _signal, context) => {
+        onSuccess: (data, signal, context) => {
             const canonicalQueryKey =
                 context?.canonicalQueryKey ||
                 (["track-preference", data.trackId] as const);
@@ -109,6 +110,10 @@ export function useTrackPreference(
                 trackId ?? "",
                 data.trackId,
             ]);
+            const previous = context?.previousPreference?.signal;
+            if (signal === "thumbs_down" || previous === "thumbs_down") {
+                invalidateAfterDislikeChange(queryClient);
+            }
         },
         onError: (_error, _signal, context) => {
             if (!context?.canonicalQueryKey) return;

@@ -9,6 +9,7 @@ import {
     applyTrackPreferenceSimilarityBias,
 } from "./trackPreference";
 import { buildTrackPreferenceScoreMapForUser } from "./libraryTrackPreferences";
+import { loadNewestDislikedTrackIds } from "./trackDislikes";
 import { loadScalarRadioCandidatePool } from "./libraryRadioCache";
 import { getMergedGenres } from "../utils/metadataOverrides";
 import { shuffleArray } from "../utils/shuffle";
@@ -142,7 +143,10 @@ export const buildMultiTrackRadio = async (
         if (t.album?.artistId) seedArtistIds.add(t.album.artistId);
     }
 
-    const excludeSet = new Set(excludeTrackIds);
+    const excludeSet = new Set([
+        ...excludeTrackIds,
+        ...(await loadNewestDislikedTrackIds(userId)),
+    ]);
     let resultIds: string[] = [];
 
     // 4. Score candidates via vibe matching (if we have a valid centroid)

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { logger } from "../utils/logger";
 import { requireAuthOrToken, requireAdmin } from "../middleware/auth";
 import { programmaticPlaylistService } from "../services/programmaticPlaylists";
+import { withoutDislikedSongs } from "../services/programmaticPlaylists/dislikedSongs";
 import {
     moodBucketService,
     VALID_MOODS,
@@ -96,7 +97,9 @@ router.get("/", async (req, res) => {
         const cached = await redisClient.get(cacheKey);
 
         if (cached) {
-            return res.json(JSON.parse(cached));
+            return res.json(
+                await withoutDislikedSongs(userId, JSON.parse(cached)),
+            );
         }
 
         // Generate all mixes
@@ -106,7 +109,7 @@ router.get("/", async (req, res) => {
         // Cache for 1 hour
         await redisClient.setEx(cacheKey, 3600, JSON.stringify(mixes));
 
-        res.json(mixes);
+        res.json(await withoutDislikedSongs(userId, mixes));
     } catch (error) {
         logger.error("Get mixes error:", error);
         res.status(500).json({ error: "Failed to get mixes" });
@@ -229,12 +232,13 @@ router.post("/mood", async (req, res) => {
             }
         }
 
-        const mix = await programmaticPlaylistService.generateMoodOnDemand(
-            userId,
-            params,
-        );
+        const generated =
+            await programmaticPlaylistService.generateMoodOnDemand(
+                userId,
+                params,
+            );
 
-        if (!mix) {
+        if (!generated) {
             return res.status(400).json({
                 error: "Not enough tracks matching your criteria",
                 suggestion:
@@ -242,6 +246,7 @@ router.post("/mood", async (req, res) => {
             });
         }
 
+        const [mix] = await withoutDislikedSongs(userId, [generated]);
         const orderedTracks = await loadOrderedMixTracks(mix.trackIds);
 
         logger.debug(
@@ -552,15 +557,19 @@ router.get("/mood/buckets/:mood", async (req, res) => {
             });
         }
 
-        const mix = await moodBucketService.getMoodMix(mood);
+        const generated = await moodBucketService.getMoodMix(mood);
 
-        if (!mix) {
+        if (!generated) {
             return res.status(400).json({
                 error: `Not enough tracks for mood: ${mood}`,
                 suggestion: "Wait for more tracks to be analyzed",
             });
         }
 
+        const userId = getRequestUserId(req);
+        const [mix] = userId
+            ? await withoutDislikedSongs(userId, [generated])
+            : [generated];
         const orderedTracks = await loadOrderedMixTracks(mix.trackIds);
 
         res.json({
@@ -611,9 +620,9 @@ router.post("/mood/buckets/:mood/save", async (req, res) => {
             });
         }
 
-        const savedMix = await moodBucketService.saveUserMoodMix(userId, mood);
+        const saved = await moodBucketService.saveUserMoodMix(userId, mood);
 
-        if (!savedMix) {
+        if (!saved) {
             return res.status(400).json({
                 error: `Not enough tracks for mood: ${mood}`,
                 suggestion: "Wait for more tracks to be analyzed",
@@ -624,6 +633,7 @@ router.post("/mood/buckets/:mood/save", async (req, res) => {
         const cacheKey = `mixes:${userId}`;
         await redisClient.del(cacheKey);
 
+        const [savedMix] = await withoutDislikedSongs(userId, [saved]);
         const orderedTracks = await loadOrderedMixTracks(savedMix.trackIds);
 
         logger.debug(
@@ -731,7 +741,10 @@ router.post("/refresh", async (req, res) => {
         // Cache for 1 hour
         await redisClient.setEx(cacheKey, 3600, JSON.stringify(mixes));
 
-        res.json({ message: "Mixes refreshed", mixes });
+        res.json({
+            message: "Mixes refreshed",
+            mixes: await withoutDislikedSongs(userId, mixes),
+        });
     } catch (error) {
         logger.error("Refresh mixes error:", error);
         res.status(500).json({ error: "Failed to refresh mixes" });
@@ -812,11 +825,12 @@ router.post("/:id/save", async (req, res) => {
             await redisClient.setEx(cacheKey, 3600, JSON.stringify(mixes));
         }
 
-        const mix = mixes.find((m: any) => m.id === mixId);
+        const stored = mixes.find((m: any) => m.id === mixId);
 
-        if (!mix) {
+        if (!stored) {
             return res.status(404).json({ error: "Mix not found" });
         }
+        const [mix] = await withoutDislikedSongs(userId, [stored]);
 
         const existingPlaylist = await prisma.playlist.findFirst({
             where: {
@@ -954,11 +968,12 @@ router.get("/:id", async (req, res) => {
         }
 
         // Find the specific mix
-        const mix = mixes.find((m: any) => m.id === mixId);
+        const stored = mixes.find((m: any) => m.id === mixId);
 
-        if (!mix) {
+        if (!stored) {
             return res.status(404).json({ error: "Mix not found" });
         }
+        const [mix] = await withoutDislikedSongs(userId, [stored]);
 
         const orderedTracks = await loadOrderedMixTracks(mix.trackIds);
 
