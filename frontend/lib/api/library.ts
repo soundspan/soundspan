@@ -93,7 +93,8 @@ export function WithLibrary<TBase extends ApiClientConstructor>(Base: TBase) {
 
         /**
          * Read the state of a scan. The server forgets scheduled and
-         * after-download scans when they end, so an unknown scan has finished.
+         * after-download scans when they complete, but keeps failed ones, so an
+         * unknown scan has completed.
          */
         async getScanStatus(jobId: string): Promise<ScanStatus> {
             try {

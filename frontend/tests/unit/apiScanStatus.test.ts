@@ -23,7 +23,7 @@ test("reports the state of a scan that the server still knows", async (t) => {
     );
 });
 
-test("counts a scan that the server removed as finished", async (t) => {
+test("counts a scan that the server removed as completed", async (t) => {
     const client = stub(t, 404, { error: "Job not found" });
     assert.deepEqual(await client.getScanStatus("coalesced-library-scan"), {
         status: "completed",

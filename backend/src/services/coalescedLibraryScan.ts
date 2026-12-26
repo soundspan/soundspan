@@ -123,7 +123,9 @@ async function addCoalescedScan(request: ScanRequest): Promise<void> {
             jobId: COALESCED_SCAN_JOB_ID,
             delay: SCAN_DELAY_MS,
             removeOnComplete: true,
-            removeOnFail: true,
+            // Status readers take a removed scan for a completed one. The next
+            // request replaces the failed job, so at most one stays.
+            removeOnFail: false,
         },
     );
     log.debug("Coalesced library scan requested", {
