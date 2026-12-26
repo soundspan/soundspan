@@ -32,7 +32,7 @@ async function loadDeezerSimilar(name: string): Promise<SimilarArtist[]> {
     if (!artist) return [];
     return cached(`deezer:similar:${artist.id}`, CACHE_SECONDS, async () => {
         const rows = await deezerService.readList(
-            `/artist/${artist.id}/related`,
+            ["artist", artist.id, "related"],
             { limit: DEEZER_ROWS },
         );
         return parseDeezerArtists(rows).map((similar, index, all) => ({

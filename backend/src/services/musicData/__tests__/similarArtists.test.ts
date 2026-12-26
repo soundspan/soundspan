@@ -50,7 +50,7 @@ describe("lookUpSimilarArtists", () => {
             ["Zero 7", 1],
             ["Moby", 0.3],
         ]);
-        expect(mockList).toHaveBeenCalledWith("/artist/1/related", {
+        expect(mockList).toHaveBeenCalledWith(["artist", "1", "related"], {
             limit: 50,
         });
     });
@@ -67,7 +67,7 @@ describe("lookUpSimilarArtists", () => {
             artist(9, "Air", 70),
         ]);
         await lookUpSimilarArtists("", "Air");
-        expect(mockList.mock.calls[0][0]).toBe("/artist/9/related");
+        expect(mockList.mock.calls[0][0]).toEqual(["artist", "9", "related"]);
     });
 
     it("finds nobody when Deezer lists no artist with that name", async () => {

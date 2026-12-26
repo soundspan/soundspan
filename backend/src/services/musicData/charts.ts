@@ -28,7 +28,9 @@ const deezerSong = z
     }));
 
 async function loadDeezerSongs(limit: number): Promise<ChartRow[]> {
-    const rows = await deezerService.readList("/chart/0/tracks", { limit });
+    const rows = await deezerService.readList(["chart", "0", "tracks"], {
+        limit,
+    });
     return parseRows(rows, deezerSong);
 }
 
@@ -56,7 +58,7 @@ export interface PopularArtist {
 async function loadDeezerChartArtists(limit: number): Promise<PopularArtist[]> {
     return cached(`deezer:chart-artists:${limit}`, ARTIST_CHART_SECONDS, () =>
         deezerService
-            .readList("/chart/0/artists", { limit })
+            .readList(["chart", "0", "artists"], { limit })
             .then(parseDeezerArtists)
             .then((artists) =>
                 artists.map(({ id, name, image }) => ({

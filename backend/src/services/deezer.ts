@@ -530,14 +530,16 @@ class DeezerService {
     }
 
     /**
-     * Read one list of the catalog. A reply without rows is a failure, because
+     * Read one list of the catalog. `path` holds the parts of the address, such
+     * as `["artist", id, "related"]`. A reply without rows is a failure, because
      * an empty result still names an empty list.
      */
     async readList(
-        path: string,
+        path: readonly string[],
         params: Record<string, string | number>,
     ): Promise<unknown[]> {
-        const { data: reply } = await this.get(`${DEEZER_API}${path}`, {
+        const route = path.map(encodeURIComponent).join("/");
+        const { data: reply } = await this.get(`${DEEZER_API}/${route}`, {
             params,
             timeout: 5000,
         });
@@ -552,7 +554,7 @@ class DeezerService {
         query: string,
         page: { limit: number; index: number },
     ): Promise<unknown[]> {
-        return this.readList(`/search/${kind}`, { q: query, ...page });
+        return this.readList(["search", kind], { q: query, ...page });
     }
 }
 

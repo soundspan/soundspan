@@ -34,7 +34,7 @@ describe("loadSongChart", () => {
             { title: "Sexy Boy", duration: 0, artist: { name: "Air" } },
         ]);
         const chart = parseChart(await loadSongChart(200));
-        expect(mockList).toHaveBeenCalledWith("/chart/0/tracks", {
+        expect(mockList).toHaveBeenCalledWith(["chart", "0", "tracks"], {
             limit: 200,
         });
         expect(chart).toMatchObject([
