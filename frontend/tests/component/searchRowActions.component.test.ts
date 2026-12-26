@@ -56,6 +56,7 @@ mock.module("lucide-react", {
         Disc3: trackOverflowIcon,
         AudioWaveform: trackOverflowIcon,
         Radio: trackOverflowIcon,
+        ThumbsDown: trackOverflowIcon,
     },
 });
 
@@ -209,6 +210,7 @@ mock.module("@/hooks/useTrackPreference", {
         buildPreferenceMetadata: () => undefined,
         useTrackPreference: () => ({
             signal: null,
+            isLoading: false,
             isSaving: false,
             toggleLike: async () => undefined,
         }),

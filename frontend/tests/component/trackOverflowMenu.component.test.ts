@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { after, beforeEach, mock, test, type TestContext } from "node:test";
 import React from "react";
 import type { TrackOverflowMenu } from "../../components/ui/TrackOverflowMenu";
@@ -20,6 +21,22 @@ const startVibeMode = mock.fn(async (_options: unknown) => ({
     trackCount: 10,
 }));
 
+type Toast = {
+    message: string;
+    options?: { action: { label: string; onClick: () => void } };
+};
+const toasts: Toast[] = [];
+const errors: string[] = [];
+const preference = {
+    signal: "clear",
+    isKnown: true,
+    isSupported: true,
+    failure: null as Error | null,
+    isSessionCurrent: true,
+    ids: [] as string[],
+    saved: [] as string[],
+};
+
 mock.module("lucide-react", {
     namedExports: {
         EllipsisVertical: trackOverflowIcon,
@@ -33,6 +50,7 @@ mock.module("lucide-react", {
         Disc3: trackOverflowIcon,
         AudioWaveform: trackOverflowIcon,
         Radio: trackOverflowIcon,
+        ThumbsDown: trackOverflowIcon,
     },
 });
 
@@ -46,13 +64,49 @@ installTrackOverflowHarness(mock, {
     useAudioState: () => ({ playbackType: "track", currentTrack: null }),
 });
 
+// sonner ships separate CJS and ESM builds, and the component loads the CJS one.
+const { toast } = createRequire(import.meta.url)(
+    "sonner",
+) as typeof import("sonner");
+mock.method(toast, "success", (message: string, options?: Toast["options"]) =>
+    toasts.push({ message, options }),
+);
+mock.method(toast, "error", (message: string) => errors.push(message));
+
+mock.module("@/hooks/useTrackPreference", {
+    namedExports: {
+        buildPreferenceMetadata: () => undefined,
+        useTrackPreference: (id: string) => {
+            preference.ids.push(id);
+            return {
+                preference: preference.isKnown ? {} : null,
+                signal: preference.signal,
+                readPreference: () => ({
+                    updatedAt: preference.saved.length,
+                }),
+                isSaving: false,
+                setSignal: async (signal: string) => {
+                    if (preference.failure) throw preference.failure;
+                    return {
+                        signal: preference.isSupported ? signal : "clear",
+                        updatedAt: preference.saved.push(signal),
+                    };
+                },
+            };
+        },
+    },
+});
+
 mock.module("next/navigation", {
     namedExports: { useRouter: () => ({ push: () => undefined }) },
 });
 
 mock.module("@/lib/api", {
     namedExports: {
-        api: { addTrackToPlaylist: async () => undefined },
+        api: {
+            addTrackToPlaylist: async () => undefined,
+            captureSession: () => () => preference.isSessionCurrent,
+        },
     },
 });
 
@@ -60,6 +114,17 @@ after(() => GlobalRegistrator.unregister());
 
 beforeEach(() => {
     copied.length = 0;
+    toasts.length = 0;
+    errors.length = 0;
+    Object.assign(preference, {
+        signal: "clear",
+        isKnown: true,
+        isSupported: true,
+        failure: null,
+        isSessionCurrent: true,
+        ids: [],
+        saved: [],
+    });
     playTrack.mock.resetCalls();
     startVibeMode.mock.resetCalls();
     Object.defineProperty(window.navigator, "clipboard", {
@@ -184,4 +249,96 @@ test("tracks without an album id hide the copy action", async (t) => {
         track: { ...localTrack, album: { title: "Test Album" } },
     });
     assert.ok(!menuItem(container, "Copy link to song"));
+});
+
+const DISLIKE = "Don't recommend this song";
+const ALLOW = "Recommend this song again";
+
+async function choose(container: HTMLElement, title: string) {
+    const item = menuItem(container, title);
+    assert.ok(item);
+    await React.act(async () => {
+        item.click();
+        // Let the save and its toast finish.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.ok(!container.querySelector('[role="menu"]'));
+}
+
+for (const before of ["clear", "thumbs_up"]) {
+    test(`a dislike can be undone and restores "${before}"`, async (t) => {
+        preference.signal = before;
+        const container = await openMenu(t);
+        await choose(container, DISLIKE);
+        assert.deepEqual(preference.saved, ["thumbs_down"]);
+        assert.equal(toasts[0].message, "Test Track will not be recommended");
+        const action = toasts[0].options?.action;
+        assert.equal(action?.label, "Undo");
+        await React.act(async () => action?.onClick());
+        assert.deepEqual(preference.saved, ["thumbs_down", before]);
+    });
+}
+
+test("a disliked song can be recommended again", async (t) => {
+    preference.signal = "thumbs_down";
+    const container = await openMenu(t);
+    assert.ok(!menuItem(container, DISLIKE));
+    await choose(container, ALLOW);
+    assert.deepEqual(preference.saved, ["clear"]);
+    assert.equal(toasts[0].message, "Test Track can be recommended again");
+});
+
+test("a failed dislike says so and offers no undo", async (t) => {
+    preference.failure = new Error("offline");
+    await choose(await openMenu(t), DISLIKE);
+    assert.deepEqual(errors, [
+        "Could not change recommendations for Test Track",
+    ]);
+    assert.equal(toasts.length, 0);
+});
+
+test("a server that stores no dislike is not reported as a success", async (t) => {
+    preference.isSupported = false;
+    await choose(await openMenu(t), DISLIKE);
+    assert.equal(errors.length, 1);
+    assert.equal(toasts.length, 0);
+});
+
+test("a streaming song is named by its service, a file by its own id", async (t) => {
+    const streamed = {
+        ...localTrack,
+        id: "mb-group-1",
+        streamSource: "tidal" as const,
+        tidalTrackId: 7,
+    };
+    await openMenu(t, { track: streamed });
+    await openMenu(t, { track: { ...streamed, filePath: "song.flac" } });
+    assert.deepEqual([...new Set(preference.ids)], ["tidal:7", "mb-group-1"]);
+});
+
+test("an undo after a sign-out changes nothing", async (t) => {
+    await choose(await openMenu(t), DISLIKE);
+    preference.isSessionCurrent = false;
+    await React.act(async () => toasts[0].options?.action.onClick());
+    assert.deepEqual(preference.saved, ["thumbs_down"]);
+});
+
+test("an undo keeps a choice that was made after the dislike", async (t) => {
+    await choose(await openMenu(t), DISLIKE);
+    preference.saved.push("thumbs_up");
+    await React.act(async () => toasts[0].options?.action.onClick());
+    assert.deepEqual(preference.saved, ["thumbs_down", "thumbs_up"]);
+});
+
+test("the dislike waits until the stored signal is known", async (t) => {
+    preference.isKnown = false;
+    const container = await openMenu(t);
+    assert.equal(menuItem(container, DISLIKE)?.disabled, true);
+});
+
+test("the dislike uses the preference id and can be left out", async (t) => {
+    await openMenu(t, { preferenceTrackId: "tidal:7" });
+    assert.deepEqual([...new Set(preference.ids)], ["tidal:7"]);
+    const container = await openMenu(t, { showRecommendation: false });
+    assert.ok(!menuItem(container, DISLIKE));
 });

@@ -75,6 +75,9 @@ const remoteTrack: TestTrack = {
 const preferences = new Map<string, PreferenceResponse>();
 const getCalls: string[] = [];
 const setCalls: PreferenceCall[] = [];
+const session = { isCurrent: true };
+/** Runs before a save fails. Null lets every save succeed. */
+let beforeFailure: (() => void) | null = null;
 
 function preferenceResponse(
     trackId: string,
@@ -97,6 +100,7 @@ function preferenceResponse(
 mock.module("@/lib/api", {
     namedExports: {
         api: {
+            captureSession: () => () => session.isCurrent,
             getTrackPreference: async (trackId: string) => {
                 getCalls.push(trackId);
                 return (
@@ -110,6 +114,10 @@ mock.module("@/lib/api", {
                 metadata?: Record<string, unknown>,
             ) => {
                 setCalls.push({ trackId, signal, metadata });
+                if (beforeFailure) {
+                    beforeFailure();
+                    throw new Error("Session changed");
+                }
                 const response = preferenceResponse(trackId, signal);
                 preferences.set(trackId, response);
                 return response;
@@ -128,6 +136,8 @@ beforeEach(() => {
         "local-track-id",
         preferenceResponse("local-track-id", "thumbs_up"),
     );
+    session.isCurrent = true;
+    beforeFailure = null;
     getCalls.length = 0;
     setCalls.length = 0;
 });
@@ -260,3 +270,53 @@ test("artist preferences preserve local identity and persist remote provider ide
         },
     ]);
 });
+
+/** Save a dislike through the hook, on a song that the listener likes. */
+async function saveAfterRead(queryClient: QueryClient) {
+    const { useTrackPreference } =
+        await import("../../hooks/useTrackPreference");
+    const { createRoot } = await import("react-dom/client");
+    let save: () => Promise<unknown> = async () => undefined;
+    function Probe() {
+        const { setSignal } = useTrackPreference("local-track-id");
+        save = () => setSignal("thumbs_down");
+        return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    await React.act(async () => {
+        root.render(
+            React.createElement(
+                QueryClientProvider,
+                { client: queryClient },
+                React.createElement(Probe),
+            ),
+        );
+    });
+    await flushQueries();
+    await React.act(async () => {
+        await assert.rejects(save(), /Session changed/);
+    });
+    await React.act(async () => root.unmount());
+}
+
+for (const endsSession of [false, true]) {
+    const outcome = endsSession
+        ? "leaves the next listener's preference alone"
+        : "restores the listener's own preference";
+    test(`a failed save ${outcome}`, async (testContext) => {
+        const queryClient = new QueryClient();
+        testContext.after(() => queryClient.clear());
+        const key = ["track-preference", "local-track-id"];
+        const next = preferenceResponse("local-track-id", "clear");
+        beforeFailure = () => {
+            if (!endsSession) return;
+            session.isCurrent = false;
+            queryClient.setQueryData(key, next);
+        };
+        await saveAfterRead(queryClient);
+        assert.equal(
+            queryClient.getQueryData<PreferenceResponse>(key)?.signal,
+            endsSession ? "clear" : "thumbs_up",
+        );
+    });
+}

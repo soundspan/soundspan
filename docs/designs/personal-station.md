@@ -31,7 +31,7 @@ Except for the last-played and provider lanes, each lane reads tracks that can p
 
 Copies of one recording collapse into one candidate. The evidence is `dedupOfTrackId`, an active `TrackMapping` (one that joins TIDAL and YouTube Music without a library track also counts), `recordingMbid` or `audioHash`, directly or through another copy. The server follows stored links until nothing new appears, also through copies outside the pool. Each resolution, which is the first pool or one fallback page, follows at most 12 rounds. One request looks up at most 20,000 identities in total. A recording that exceeds this budget is left out. Deduplication, dislikes and repeat checks use the same complete identities. Titles are never evidence, so live versions and remixes stay separate. The local copy wins, then a peer, then a provider. A copy that cannot play now, such as one on an offline peer, does not hide a provider copy.
 
-A disliked recording leaves the pool before ranking. The check covers all its copies, removed and hidden ones too. A like at least as recent as the dislike wins for the same track.
+A disliked recording leaves the pool before ranking. The check covers all its copies, removed and hidden ones too, and dislikes of TIDAL and YouTube Music rows (`DislikedRemoteTrack`). A like at least as recent as the dislike wins for the same track.
 
 ## Ranking
 

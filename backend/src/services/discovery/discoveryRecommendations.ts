@@ -11,6 +11,7 @@ import {
     resolveTrackPreference,
     TRACK_DISLIKE_ENTITY_TYPE,
 } from "../trackPreference";
+import { findDislikedTrackIds } from "../trackDislikes";
 import { separateArtists } from "../../utils/separateArtists";
 import { applyArtistCap } from "../programmaticPlaylistArtistCap";
 
@@ -190,6 +191,18 @@ function dedupeTracksByAlbum<T extends { albumId: string }>(tracks: T[]): T[] {
         deduped.push(track);
     }
     return deduped;
+}
+
+/** Leave out the songs that the listener does not want recommended. */
+async function withoutDislikedCandidates<T extends { id: string }>(
+    userId: string,
+    tracks: T[],
+): Promise<T[]> {
+    const disliked = await findDislikedTrackIds(
+        userId,
+        tracks.map(({ id }) => id),
+    );
+    return tracks.filter(({ id }) => !disliked.has(id));
 }
 
 /** Map a selected library track into the persisted Discover Weekly shape. */
@@ -655,10 +668,13 @@ export class DiscoveryRecommendationsService {
         const selectedAlbumIds = new Set(
             primaryTracks.map((track) => track.albumId),
         );
-        const fallbackTracks = await this.findFallbackCandidateTracks(
-            targetCount,
-            selectedTrackIds,
-            excludedAlbumMbids,
+        const fallbackTracks = await withoutDislikedCandidates(
+            userId,
+            await this.findFallbackCandidateTracks(
+                targetCount,
+                selectedTrackIds,
+                excludedAlbumMbids,
+            ),
         );
         const preferenceScores = await this.getTrackPreferenceScoreMap(
             userId,
@@ -689,11 +705,14 @@ export class DiscoveryRecommendationsService {
         const prioritizedArtistIds = Array.from(artistScores.keys());
         const { recentTrackIds, excludedAlbumMbids } =
             await this.getSelectionFilters(userId);
-        const candidateTracks = await this.findPrimaryCandidateTracks(
-            targetCount,
-            prioritizedArtistIds,
-            recentTrackIds,
-            excludedAlbumMbids,
+        const candidateTracks = await withoutDislikedCandidates(
+            userId,
+            await this.findPrimaryCandidateTracks(
+                targetCount,
+                prioritizedArtistIds,
+                recentTrackIds,
+                excludedAlbumMbids,
+            ),
         );
         const preferenceScores = await this.getTrackPreferenceScoreMap(
             userId,

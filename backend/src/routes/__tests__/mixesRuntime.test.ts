@@ -51,6 +51,11 @@ jest.mock("../../utils/db", () => ({
     prisma,
 }));
 
+const mockFindDislikedTrackIds = jest.fn();
+jest.mock("../../services/trackDislikes", () => ({
+    findDislikedTrackIds: mockFindDislikedTrackIds,
+}));
+
 const redisClient = {
     get: jest.fn(),
     setEx: jest.fn(),
@@ -105,6 +110,7 @@ describe("mixes route runtime", () => {
     beforeEach(() => {
         jest.clearAllMocks();
 
+        mockFindDislikedTrackIds.mockResolvedValue(new Set());
         redisClient.get.mockResolvedValue(null);
         redisClient.setEx.mockResolvedValue("OK");
         redisClient.del.mockResolvedValue(1);
@@ -165,6 +171,42 @@ describe("mixes route runtime", () => {
             name: "Mix One",
         });
         prisma.playlistItem.createMany.mockResolvedValue({ count: 2 });
+    });
+
+    it("leaves a disliked song out of every mix, also of a cached one", async () => {
+        mockFindDislikedTrackIds.mockResolvedValue(new Set(["t-1"]));
+        const user = { id: "u1" };
+        const answer = async (
+            handler: typeof getMixes,
+            req: Record<string, unknown> = {},
+        ) => {
+            const res = createRes();
+            await handler({ user, ...req } as any, res);
+            expect(res.statusCode).toBe(200);
+            return res.body;
+        };
+        const rest = { trackIds: ["t-2"], trackCount: 1 };
+        const params = { mood: "happy" };
+
+        expect(await answer(getMixes)).toEqual([expect.objectContaining(rest)]);
+        redisClient.get.mockResolvedValueOnce(
+            redisClient.setEx.mock.calls[0][2],
+        );
+        expect(await answer(getMixes)).toEqual([expect.objectContaining(rest)]);
+        expect((await answer(refreshMixes)).mixes[0]).toMatchObject(rest);
+        for (const mix of [
+            await answer(generateMood, { body: {} }),
+            await answer(getMoodBucketMix, { params }),
+            (await answer(saveMoodBucketMix, { params })).mix,
+            await answer(getSingleMix, { params: { id: "mix-1" } }),
+        ]) {
+            expect(mix).toMatchObject(rest);
+            expect(mix.tracks.map(({ id }: any) => id)).toEqual(["t-2"]);
+        }
+        await answer(saveMixAsPlaylist, { params: { id: "mix-1" }, body: {} });
+        expect(prisma.playlistItem.createMany).toHaveBeenCalledWith({
+            data: [{ playlistId: "pl-1", trackId: "t-2", sort: 0 }],
+        });
     });
 
     it("returns mixes from cache and falls back to generation", async () => {

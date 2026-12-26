@@ -43,6 +43,7 @@ jest.mock("../../../utils/db", () => ({
         likedTrack: {
             findMany: jest.fn(),
         },
+        trackMapping: { findMany: jest.fn(async () => []) },
         dislikedEntity: {
             findMany: jest.fn(),
         },
@@ -732,7 +733,7 @@ describe("DiscoveryRecommendationsService", () => {
             ]);
         });
 
-        it("applies light thumbs weighting when ranking discovery candidates", async () => {
+        it("leaves out disliked candidates and lifts liked ones", async () => {
             jest.spyOn(service as any, "buildArtistScoreMap").mockResolvedValue(
                 new Map([
                     ["artist-disliked", 0.6],
@@ -796,7 +797,7 @@ describe("DiscoveryRecommendationsService", () => {
                 },
             ]);
 
-            const result = await (service as any).selectTracks("user-1", 1);
+            const result = await (service as any).selectTracks("user-1", 2);
 
             expect(result).toHaveLength(1);
             expect(result[0].trackId).toBe("track-liked");

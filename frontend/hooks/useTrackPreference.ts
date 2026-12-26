@@ -14,6 +14,7 @@ import {
 } from "@/hooks/trackPreferenceOptimistic";
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateLibraryAfterRemoteLike } from "@/lib/libraryBrowseInvalidation";
+import { refreshAfterDislikeChange } from "@/lib/recommendationInvalidation";
 
 export interface TrackPreferenceMetadata {
     title?: string;
@@ -91,13 +92,16 @@ export function useTrackPreference(
         },
         onMutate: async (nextSignal) => {
             if (!trackId) return null;
-            return applyOptimisticTrackPreferenceMutation(
-                queryClient as TrackPreferenceOptimisticQueryClient,
-                trackId,
-                nextSignal,
-            );
+            return {
+                isCurrent: api.captureSession(),
+                ...applyOptimisticTrackPreferenceMutation(
+                    queryClient as TrackPreferenceOptimisticQueryClient,
+                    trackId,
+                    nextSignal,
+                ),
+            };
         },
-        onSuccess: (data, _signal, context) => {
+        onSuccess: (data, signal, context) => {
             const canonicalQueryKey =
                 context?.canonicalQueryKey ||
                 (["track-preference", data.trackId] as const);
@@ -109,9 +113,14 @@ export function useTrackPreference(
                 trackId ?? "",
                 data.trackId,
             ]);
+            const previous = context?.previousPreference?.signal;
+            if (signal === "thumbs_down" || previous === "thumbs_down") {
+                void refreshAfterDislikeChange(queryClient);
+            }
         },
         onError: (_error, _signal, context) => {
-            if (!context?.canonicalQueryKey) return;
+            // The cache can belong to another listener by now.
+            if (!context?.isCurrent()) return;
             queryClient.setQueryData(
                 context.canonicalQueryKey,
                 context.previousPreference ?? null,
@@ -130,6 +139,10 @@ export function useTrackPreference(
         return preferenceMutation.mutateAsync(nextSignal);
     };
 
+    /** The preference as it is now, also after the component is gone. */
+    const readPreference = () =>
+        queryClient.getQueryData<TrackPreferenceResponse>(queryKey);
+
     const toggleLike = async () => {
         const nextSignal = getNextTrackPreferenceSignal(signal);
         return setSignal(nextSignal);
@@ -143,6 +156,7 @@ export function useTrackPreference(
         isSaving: preferenceMutation.isPending,
         error: preferenceQuery.error || preferenceMutation.error || null,
         setSignal,
+        readPreference,
         toggleLike,
     };
 }

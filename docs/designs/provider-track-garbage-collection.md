@@ -7,7 +7,7 @@ collection and parent-catalog liveness.
 
 A provider row is retained when it has an active `TrackMapping`, a mapping
 whose stale timestamp is within the retention window, a `LikedRemoteTrack`, a
-`PlaylistItem`, a `Play` within the retention window, or a creation timestamp
+`DislikedRemoteTrack`, a `PlaylistItem`, a `Play` within the retention window, or a creation timestamp
 within the window. A stale mapping without `staleAt` is retained fail-safe.
 Old unmapped rows are collectable after the same window.
 
@@ -38,6 +38,6 @@ empty. When federation is disabled, parent cleanup mirrors track purge and does
 not write tombstones.
 
 Direct foreign-key references are `TrackMapping`, `LikedRemoteTrack`,
-`PlaylistItem`, and `Play`. Offline cache rows reference local `Track` rows.
+`DislikedRemoteTrack`, `PlaylistItem`, and `Play`. Offline cache rows reference local `Track` rows.
 Playback, Listen Together, and sync queues store JSON or generic identifiers;
 they do not hold provider-row foreign keys and are not durable retention edges.

@@ -127,6 +127,7 @@ export const DiscoverTrackRow = memo(function DiscoverTrackRow({
                     showPlayNext={playable}
                     showAddToQueue={playable}
                     showAddToPlaylist={playable}
+                    showRecommendation={playable}
                     showMatchVibe={libraryTrack !== undefined}
                     showVibeMap={libraryTrack !== undefined}
                     // First, because a late match adds playback items below.

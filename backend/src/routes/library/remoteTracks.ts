@@ -1,26 +1,15 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../../middleware/asyncHandler";
-import { prisma, Prisma } from "../../utils/db";
-import path from "path";
+import { normalizeTrackPreferenceSignal } from "../../services/trackPreference";
+import { formatTrackPreferenceResponse } from "../../services/libraryTrackPreferences";
 import {
-    applyTrackPreferenceOrderBias,
-    applyTrackPreferenceSimilarityBias,
-    normalizeTrackPreferenceSignal,
-    resolveTrackPreference,
-    TRACK_DISLIKE_ENTITY_TYPE,
-} from "../../services/trackPreference";
-import {
-    applyTrackPreferenceSignalToTrackIds,
-    buildTrackPreferenceScoreMapForUser,
-    formatAlbumPreferenceResponse,
-    formatTrackPreferenceResponse,
-    hasConnectedProviderToken,
-    toLikedResponseTrack,
-} from "../../services/libraryTrackPreferences";
-import {
-    sendInternalRouteError,
-    sendRouteError,
-} from "../../utils/routeErrorResponse";
+    clearRemoteTrackPreference,
+    findRemoteTrackRow,
+    loadRemoteTrackPreference,
+    saveRemoteTrackPreference,
+    type RemoteTrackIdentity,
+} from "../../services/remoteTrackPreference";
+import { sendRouteError } from "../../utils/routeErrorResponse";
 import { trackMappingService } from "../../services/trackMappingService";
 import { resolveRemoteTrackMetadataForRequest } from "../../services/remoteTrackMetadataResolver";
 
@@ -30,18 +19,22 @@ import { resolveRemoteTrackMetadataForRequest } from "../../services/remoteTrack
 export const remoteTracksRouter = Router();
 // ── Remote Track Preference (YT Music / TIDAL) ─────────────────
 
-function parseRemoteTrackId(
-    compositeId: string,
-): { provider: "youtube" | "tidal"; externalId: string } | null {
+/** Largest value of the integer column that stores TIDAL ids. */
+const MAX_TIDAL_ID = 2_147_483_647;
+const INVALID_ID_ERROR =
+    "Invalid remote track ID. Use yt:videoId or tidal:trackId format.";
+
+function parseRemoteTrackId(compositeId: string): RemoteTrackIdentity | null {
     if (compositeId.startsWith("yt:")) {
-        const externalId = compositeId.slice(3).trim();
-        return externalId.length > 0
-            ? { provider: "youtube", externalId }
-            : null;
+        const videoId = compositeId.slice(3).trim();
+        return videoId.length > 0 ? { provider: "youtube", videoId } : null;
     }
     if (compositeId.startsWith("tidal:")) {
-        const externalId = compositeId.slice(6).trim();
-        return externalId.length > 0 ? { provider: "tidal", externalId } : null;
+        const digits = compositeId.slice(6).trim();
+        const tidalId = Number(digits);
+        return /^[1-9]\d*$/.test(digits) && tidalId <= MAX_TIDAL_ID
+            ? { provider: "tidal", tidalId }
+            : null;
     }
     return null;
 }
@@ -81,62 +74,10 @@ export async function handleGetRemoteTrackPreference(
         return sendRouteError(res, 401, "Authentication required");
     }
 
-    const parsed = parseRemoteTrackId(req.params.id);
-    if (!parsed) {
-        return res.status(400).json({
-            error: "Invalid remote track ID. Use yt:videoId or tidal:trackId format.",
-        });
-    }
+    const identity = parseRemoteTrackId(req.params.id);
+    if (!identity) return sendRouteError(res, 400, INVALID_ID_ERROR);
 
-    let likedAt: Date | null = null;
-    if (parsed.provider === "tidal") {
-        const tidalTrackId = Number.parseInt(parsed.externalId, 10);
-        if (!Number.isFinite(tidalTrackId) || tidalTrackId <= 0) {
-            return res.status(400).json({
-                error: "Invalid remote track ID. Use yt:videoId or tidal:trackId format.",
-            });
-        }
-
-        const trackTidal = await prisma.trackTidal.findUnique({
-            where: { tidalId: tidalTrackId },
-            select: { id: true },
-        });
-        if (trackTidal) {
-            const liked = await prisma.likedRemoteTrack.findUnique({
-                where: {
-                    userId_trackTidalId: {
-                        userId,
-                        trackTidalId: trackTidal.id,
-                    },
-                },
-                select: { likedAt: true },
-            });
-            likedAt = liked?.likedAt ?? null;
-        }
-    } else {
-        const trackYtMusic = await prisma.trackYtMusic.findUnique({
-            where: { videoId: parsed.externalId },
-            select: { id: true },
-        });
-        if (trackYtMusic) {
-            const liked = await prisma.likedRemoteTrack.findUnique({
-                where: {
-                    userId_trackYtMusicId: {
-                        userId,
-                        trackYtMusicId: trackYtMusic.id,
-                    },
-                },
-                select: { likedAt: true },
-            });
-            likedAt = liked?.likedAt ?? null;
-        }
-    }
-
-    const preference = resolveTrackPreference({
-        likedAt,
-        dislikedAt: null,
-    });
-
+    const preference = await loadRemoteTrackPreference(userId, identity);
     res.json(formatTrackPreferenceResponse(req.params.id, preference));
 }
 
@@ -145,7 +86,6 @@ remoteTracksRouter.get(
     asyncHandler(handleGetRemoteTrackPreference),
 );
 
-type ParsedRemoteTrackId = NonNullable<ReturnType<typeof parseRemoteTrackId>>;
 type RemotePreferenceMetadata = {
     title?: string;
     artist?: string;
@@ -166,36 +106,22 @@ function readRemotePreferenceMetadata(body: unknown): RemotePreferenceMetadata {
     return source as RemotePreferenceMetadata;
 }
 
-function parseTidalId(parsed: ParsedRemoteTrackId): number | undefined {
-    if (parsed.provider !== "tidal") return undefined;
-    const tidalId = Number.parseInt(parsed.externalId, 10);
-    return Number.isFinite(tidalId) && tidalId > 0 ? tidalId : undefined;
-}
-
-async function resolveLikedRemoteTrack(
-    parsed: ParsedRemoteTrackId,
+/** Store the song itself, so that a signal can refer to it. */
+async function ensureRemoteTrack(
+    identity: RemoteTrackIdentity,
     userId: string,
-    tidalId: number | undefined,
     metadata: RemotePreferenceMetadata,
 ) {
     const resolved = await resolveRemoteTrackMetadataForRequest({
-        provider: parsed.provider,
+        ...identity,
         userId,
-        ...(parsed.provider === "tidal"
-            ? { tidalId: tidalId as number }
-            : { videoId: parsed.externalId }),
         fetchArtworkIfMissing: true,
         metadata,
     });
-    return parsed.provider === "tidal"
-        ? trackMappingService.ensureRemoteTrack({
-              provider: "tidal",
-              tidalId: tidalId as number,
-              ...resolved,
-          })
+    return identity.provider === "tidal"
+        ? trackMappingService.ensureRemoteTrack({ ...identity, ...resolved })
         : trackMappingService.ensureRemoteTrack({
-              provider: "youtube",
-              videoId: parsed.externalId,
+              ...identity,
               title: resolved.title,
               artist: resolved.artist,
               album: resolved.album,
@@ -204,64 +130,12 @@ async function resolveLikedRemoteTrack(
           });
 }
 
-async function saveRemoteTrackLike(
-    userId: string,
-    ensured: Awaited<ReturnType<typeof resolveLikedRemoteTrack>>,
-    likedAt: Date,
-): Promise<void> {
-    if (ensured.provider === "tidal") {
-        await prisma.likedRemoteTrack.upsert({
-            where: {
-                userId_trackTidalId: { userId, trackTidalId: ensured.id },
-            },
-            create: { userId, trackTidalId: ensured.id, likedAt },
-            update: { likedAt },
-        });
-        return;
-    }
-    await prisma.likedRemoteTrack.upsert({
-        where: {
-            userId_trackYtMusicId: { userId, trackYtMusicId: ensured.id },
-        },
-        create: { userId, trackYtMusicId: ensured.id, likedAt },
-        update: { likedAt },
-    });
-}
-
-async function clearRemoteTrackLike(
-    parsed: ParsedRemoteTrackId,
-    userId: string,
-): Promise<void> {
-    if (parsed.provider === "tidal") {
-        const tidalId = parseTidalId(parsed);
-        if (!tidalId) return;
-        const track = await prisma.trackTidal.findUnique({
-            where: { tidalId },
-            select: { id: true },
-        });
-        if (track) {
-            await prisma.likedRemoteTrack.deleteMany({
-                where: { userId, trackTidalId: track.id },
-            });
-        }
-        return;
-    }
-    const track = await prisma.trackYtMusic.findUnique({
-        where: { videoId: parsed.externalId },
-        select: { id: true },
-    });
-    if (track) {
-        await prisma.likedRemoteTrack.deleteMany({
-            where: { userId, trackYtMusicId: track.id },
-        });
-    }
-}
-
 /**
  * @openapi
  * /api/library/remote-tracks/{id}/preference:
  *   post:
  *     summary: Set preference for a remote (YT/TIDAL) track
+ *     description: A song has at most one signal. `thumbs_down` keeps it out of the user's recommendations and removes a like. `clear` removes either.
  *     tags: [Library]
  *     security:
  *       - apiKeyAuth: []
@@ -317,12 +191,8 @@ export async function handleSetRemoteTrackPreference(
         return sendRouteError(res, 401, "Authentication required");
     }
 
-    const parsed = parseRemoteTrackId(req.params.id);
-    if (!parsed) {
-        return res.status(400).json({
-            error: "Invalid remote track ID. Use yt:videoId or tidal:trackId format.",
-        });
-    }
+    const identity = parseRemoteTrackId(req.params.id);
+    if (!identity) return sendRouteError(res, 400, INVALID_ID_ERROR);
 
     const signal = normalizeTrackPreferenceSignal(
         req.body?.signal ?? req.body?.score ?? req.body?.action,
@@ -333,32 +203,28 @@ export async function handleSetRemoteTrackPreference(
         });
     }
 
-    const metadata = readRemotePreferenceMetadata(req.body);
-    const now = new Date();
-    const tidalId = parseTidalId(parsed);
-    if (signal === "thumbs_up" && parsed.provider === "tidal" && !tidalId) {
-        return res.status(400).json({
-            error: "Invalid remote track ID. Use yt:videoId or tidal:trackId format.",
-        });
+    if (signal === "clear") {
+        const cleared = await clearRemoteTrackPreference(userId, identity);
+        return res.json(formatTrackPreferenceResponse(req.params.id, cleared));
     }
-    if (signal === "thumbs_up") {
-        const ensured = await resolveLikedRemoteTrack(
-            parsed,
+
+    // A like can repair the stored facts of a song. A dislike needs only its row.
+    const known =
+        signal === "thumbs_down" ? await findRemoteTrackRow(identity) : null;
+    const row =
+        known ??
+        (await ensureRemoteTrack(
+            identity,
             userId,
-            tidalId,
-            metadata,
-        );
-        await saveRemoteTrackLike(userId, ensured, now);
-    } else {
-        await clearRemoteTrackLike(parsed, userId);
-    }
-
-    const preference = resolveTrackPreference({
-        likedAt: signal === "thumbs_up" ? now : null,
-        dislikedAt: null,
-    });
-
-    res.json(formatTrackPreferenceResponse(req.params.id, preference));
+            readRemotePreferenceMetadata(req.body),
+        ));
+    const saved = await saveRemoteTrackPreference(
+        userId,
+        row,
+        signal,
+        new Date(),
+    );
+    res.json(formatTrackPreferenceResponse(req.params.id, saved));
 }
 
 remoteTracksRouter.post(

@@ -762,7 +762,8 @@ export function useDiscoverWeeklySummaryQuery(enabled: boolean = true) {
 export function useMixesQuery(enabled: boolean = true) {
     return useQuery({
         queryKey: queryKeys.mixes(),
-        queryFn: () => api.getMixes(),
+        // The signal keeps a refresh from joining a request that began earlier.
+        queryFn: ({ signal }) => api.getMixes(signal),
         staleTime: 5 * 60 * 1000, // 5 minutes
         enabled,
     });
@@ -777,9 +778,9 @@ export function useMixesQuery(enabled: boolean = true) {
 export function useMixQuery(id: string | undefined) {
     return useQuery({
         queryKey: queryKeys.mix(id || ""),
-        queryFn: async () => {
+        queryFn: async ({ signal }) => {
             if (!id) throw new Error("Mix ID is required");
-            return await api.getMix(id);
+            return await api.getMix(id, signal);
         },
         enabled: !!id,
         staleTime: 5 * 60 * 1000, // 5 minutes

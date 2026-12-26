@@ -292,6 +292,7 @@ describeWithPostgres(
                 old,
             );
             const likedId = await createTidalTrack("liked", 649002, old);
+            const dislikedId = await createTidalTrack("disliked", 649005, old);
             const recentPlayId = await createTidalTrack(
                 "recent-play",
                 649003,
@@ -321,6 +322,9 @@ describeWithPostgres(
 
             await prisma.likedRemoteTrack.create({
                 data: { userId, trackTidalId: likedId },
+            });
+            await prisma.dislikedRemoteTrack.create({
+                data: { userId, trackTidalId: dislikedId },
             });
             await prisma.playlistItem.create({
                 data: {
@@ -366,7 +370,7 @@ describeWithPostgres(
 
             expect(first.deleted).toEqual({ tidal: 2, youtube: 0 });
             await expect(existingProviderIds()).resolves.toEqual({
-                tidal: [likedId, recentPlayId].sort(),
+                tidal: [likedId, dislikedId, recentPlayId].sort(),
                 youtube: [activeId, parentId, playlistIdRef, racedId].sort(),
             });
             await expect(

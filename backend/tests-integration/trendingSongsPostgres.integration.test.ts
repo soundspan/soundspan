@@ -257,6 +257,76 @@ function testCopies() {
         expect(await titles("bob")).toHaveLength(2);
     });
 
+    it("leaves out a song that is disliked on a streaming service", async () => {
+        await chart([
+            ["Air", "One"],
+            ["Air", "Two"],
+            ["Moby", "Three"],
+            ["Beck", "One"],
+        ]);
+        const facts = { album: "Album", duration: 180 };
+        await prisma.dislikedRemoteTrack.create({
+            data: {
+                user: { connect: { id: "alice" } },
+                trackTidal: {
+                    create: {
+                        tidalId: 1,
+                        title: "One",
+                        artist: "Air",
+                        ...facts,
+                    },
+                },
+            },
+        });
+        await prisma.dislikedRemoteTrack.create({
+            data: {
+                user: { connect: { id: "alice" } },
+                trackYtMusic: {
+                    create: {
+                        videoId: "three",
+                        title: "Three",
+                        artist: "Moby",
+                        ...facts,
+                    },
+                },
+            },
+        });
+        // Something the listener plays keeps the two artists welcome.
+        await seedArtist({ id: "Air" });
+        await seedArtist({ id: "Moby" });
+        await play("alice", "Air", 4);
+        await play("alice", "Moby", 4);
+        expect((await titles()).sort()).toEqual(["One", "Two"]);
+        expect((await list("bob")).length).toBe(4);
+    });
+
+    it("leaves out a song whose mapped copy has another title and is disliked", async () => {
+        await seedArtist({ id: "Air", tracks: 2 });
+        await play("alice", "Air", 10);
+        await chart([0, 1].map((n): Song => ["Air", `Air ${n}`]));
+        const video = await prisma.trackYtMusic.create({
+            data: {
+                videoId: "video",
+                title: "A fan upload",
+                artist: "Uploader",
+                album: "",
+                duration: 180,
+            },
+        });
+        await prisma.trackMapping.create({
+            data: {
+                trackId: "Air-0",
+                trackYtMusicId: video.id,
+                confidence: 1,
+                source: "manual",
+            },
+        });
+        await prisma.dislikedRemoteTrack.create({
+            data: { userId: "alice", trackYtMusicId: video.id },
+        });
+        expect(await titles()).toEqual(["Air 1"]);
+    });
+
     it("fills the places of disliked songs with others of the artist", async () => {
         await seedArtist({ id: "Air", tracks: 4 });
         await play("alice", "Air", 20);

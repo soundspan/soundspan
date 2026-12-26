@@ -42,6 +42,7 @@ model User {
   hiddenPlaylists           HiddenPlaylist[]
   likedTracks               LikedTrack[]
   likedRemoteTracks         LikedRemoteTrack[]
+  dislikedRemoteTracks      DislikedRemoteTrack[]
   listeningState            ListeningState[]
   notifications             Notification[]
   plays                     Play[]
@@ -1204,6 +1205,24 @@ model LikedRemoteTrack {
   @@index([likedAt])
 }
 
+/// A TIDAL or YouTube Music song that the listener does not want recommended.
+/// Exactly one provider row is set. Setting a like removes the row.
+model DislikedRemoteTrack {
+  id             String        @id @default(cuid())
+  userId         String
+  trackTidalId   String?
+  trackYtMusicId String?
+  dislikedAt     DateTime      @default(now())
+  trackTidal     TrackTidal?   @relation(fields: [trackTidalId], references: [id], onDelete: Cascade)
+  trackYtMusic   TrackYtMusic? @relation(fields: [trackYtMusicId], references: [id], onDelete: Cascade)
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, trackTidalId])
+  @@unique([userId, trackYtMusicId])
+  @@index([trackTidalId])
+  @@index([trackYtMusicId])
+}
+
 model DislikedEntity {
   id         String   @id @default(cuid())
   userId     String
@@ -1704,6 +1723,7 @@ model TrackTidal {
   artistEntity  Artist?            @relation(fields: [artistId], references: [id], onDelete: SetNull)
   albumEntity   Album?             @relation(fields: [albumId], references: [id], onDelete: SetNull)
   likedBy       LikedRemoteTrack[]
+  dislikedBy    DislikedRemoteTrack[]
   mappings      TrackMapping[]
   plays         Play[]
   playlistItems PlaylistItem[]
@@ -1727,6 +1747,7 @@ model TrackYtMusic {
   artistEntity  Artist?            @relation(fields: [artistId], references: [id], onDelete: SetNull)
   albumEntity   Album?             @relation(fields: [albumId], references: [id], onDelete: SetNull)
   likedBy       LikedRemoteTrack[]
+  dislikedBy    DislikedRemoteTrack[]
   mappings      TrackMapping[]
   plays         Play[]
   playlistItems PlaylistItem[]

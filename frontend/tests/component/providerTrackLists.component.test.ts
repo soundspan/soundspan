@@ -236,6 +236,12 @@ test("album TrackList shows preview controls, queue badges, and provider badges"
     assert.match(html, /YT/);
     assert.match(html, /#7/);
     assert.equal((html.match(/Track actions/g) || []).length, 2);
+    // Likes and dislikes name the song by the id of its service.
+    assert.match(html, /data-track-id="yt:yt-id"/);
+    assert.deepEqual(
+        state.overflowTracks.map((props) => props.preferenceTrackId),
+        ["yt:yt-id", "tidal:42"],
+    );
 });
 
 test("artist PopularTracks limits visible items and renders provider states", async () => {

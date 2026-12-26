@@ -12,6 +12,7 @@ jest.mock("../../../utils/db", () => ({
         track: { findMany: trackFindMany },
         dislikedEntity: { findMany: dislikedFindMany },
         likedTrack: { findMany: async () => [] },
+        trackMapping: { findMany: async () => [] },
     },
 }));
 jest.mock("../../libraryRadioGenreCandidates", () => ({ selectGenreIds }));

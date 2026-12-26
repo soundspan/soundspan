@@ -8,6 +8,7 @@
 import type { Prisma } from "@prisma/client";
 import { extractPrimaryArtist } from "../../utils/artistNormalization";
 import { prisma } from "../../utils/db";
+import { MAX_PROVIDER_DISLIKES, providerDislikeWhere } from "../trackDislikes";
 import { loadGenreTrackIds } from "./genreTracks";
 import { PLAYABLE_ARTIST_WHERE } from "./playableArtists";
 import {
@@ -72,7 +73,7 @@ const toSignal = (
 function toRemoteSignals(
     row: RemoteRow,
     weight: number,
-    origin: SeedOrigin,
+    origin?: SeedOrigin,
 ): TasteSignal[] {
     if (!row) return [];
     if (row.artistEntity) return [toSignal(row.artistEntity, weight, origin)];
@@ -174,11 +175,26 @@ async function loadTrackArtists(trackIds: string[]): Promise<ArtistRow[]> {
     return tracks.map((track) => track.album.artist);
 }
 
-async function loadDislikeSignals(userId: string): Promise<TasteSignal[]> {
+async function loadLibraryDislikes(userId: string): Promise<TasteSignal[]> {
     const artists = await loadTrackArtists(
         await loadDislikedTrackIds(prisma, userId),
     );
     return artists.map((artist) => toSignal(artist, DISLIKE_WEIGHT));
+}
+
+async function loadRemoteDislikes(userId: string): Promise<TasteSignal[]> {
+    const dislikes = await prisma.dislikedRemoteTrack.findMany({
+        where: providerDislikeWhere(userId),
+        orderBy: { dislikedAt: "desc" },
+        take: MAX_PROVIDER_DISLIKES,
+        select: {
+            trackTidal: remoteArtistSelect,
+            trackYtMusic: remoteArtistSelect,
+        },
+    });
+    return dislikes.flatMap(({ trackTidal, trackYtMusic }) =>
+        toRemoteSignals(trackTidal ?? trackYtMusic, DISLIKE_WEIGHT),
+    );
 }
 
 /** Artists of the picked genres. The listener did not pick them by name. */
@@ -260,7 +276,8 @@ export async function loadTasteProfile(
         await Promise.all([
             loadPlaySignals(userId, now),
             loadLikeSignals(userId),
-            loadDislikeSignals(userId),
+            loadLibraryDislikes(userId),
+            loadRemoteDislikes(userId),
             loadPickSignals(userId, now),
         ])
     ).flat();

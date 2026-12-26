@@ -214,6 +214,8 @@ export const PopularTracks: React.FC<PopularTracksProps> = ({
                                 source: track.source,
                                 peer: track.peer,
                             }}
+                            preferenceTrackId={preferenceTrackId}
+                            showRecommendation={isPlayable}
                             showPlayNext={isPlayable}
                             showAddToQueue={isPlayable}
                             showAddToPlaylist={isPlayable}

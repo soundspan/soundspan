@@ -26,6 +26,7 @@ import {
 import { buildTrackPreferenceScoreMapForUser } from "../libraryTrackPreferences";
 import { sampleUniform } from "../artistSlotAllocation";
 import { sampleTrackIds } from "../libraryRadioRandomSample";
+import { findDislikedTrackIds } from "../trackDislikes";
 import { TRACK_DISLIKE_ENTITY_TYPE } from "../trackPreference";
 import { loadArtistsForSavedRows } from "./playableArtists";
 import { readSavedChoices } from "./savedChoices";
@@ -159,7 +160,7 @@ async function loadAllowedCandidates(
 ): Promise<Map<string, TasteCandidate>> {
     const ids = [...new Set(trackIds)];
     if (ids.length === 0) return new Map();
-    const [rows, scores] = await Promise.all([
+    const [rows, disliked] = await Promise.all([
         client.track.findMany({
             where: {
                 ...selectableTrackWhere(),
@@ -167,11 +168,11 @@ async function loadAllowedCandidates(
             },
             select: { id: true, album: { select: { artistId: true } } },
         }),
-        buildTrackPreferenceScoreMapForUser(userId, ids, client),
+        findDislikedTrackIds(userId, ids, client),
     ]);
     return new Map(
         rows
-            .filter((row) => (scores.get(row.id) ?? 0) >= 0)
+            .filter((row) => !disliked.has(row.id))
             .map((row) => [
                 row.id,
                 { id: row.id, artistId: row.album.artistId },
