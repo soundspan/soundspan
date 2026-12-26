@@ -93,6 +93,11 @@ import { processRequestFulfillmentBatch } from "./processors/requestFulfillmentP
 import { processCatalogRetention } from "./processors/catalogRetentionProcessor";
 import { processListenerSuggestions } from "./processors/listenerSuggestionsProcessor";
 import { processTrendingChart } from "./processors/trendingChartProcessor";
+import {
+    isFiveMinuteRepeat,
+    removeFailedStartupJob,
+    type SchedulerRegistrationInput,
+} from "./schedulerRegistration";
 import { queueReleaseLookups } from "../services/listenerDiscovery/releaseLookupJobs";
 import {
     REQUEST_FULFILLMENT_INTERVAL_MS,
@@ -755,21 +760,7 @@ async function registerSchedulerJobs(): Promise<void> {
     );
 }
 
-type SchedulerRegistrationInput = {
-    type: string;
-    data: Record<string, unknown>;
-    opts: Bull.JobOptions;
-};
-
 type SchedulerBullQueue = typeof schedulerQueue;
-
-function isFiveMinuteRepeat(opts: Bull.JobOptions): boolean {
-    return Boolean(
-        opts.repeat &&
-        "every" in opts.repeat &&
-        opts.repeat.every === REQUEST_FULFILLMENT_INTERVAL_MS,
-    );
-}
 
 function prepareSchedulerRegistration<T extends SchedulerRegistrationInput>(
     job: T,
@@ -834,6 +825,10 @@ async function registerSchedulerJob(
     await runSchedulerRegistrationStep(
         `remove old fast-queue repeat for ${prepared.type}`,
         () => removeSlowRepeatFromFastQueue(prepared),
+    );
+    await runSchedulerRegistrationStep(
+        `remove failed startup job for ${prepared.type}`,
+        () => removeFailedStartupJob(targetQueue, prepared.opts),
     );
     await runSchedulerRegistrationStep(`register ${prepared.type}`, () =>
         targetQueue.add(prepared.type, prepared.data, prepared.opts),
