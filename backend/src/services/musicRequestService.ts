@@ -5,6 +5,10 @@ import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
 import {
+    acquireUserScopedLock,
+    USER_LOCK_NAMESPACES,
+} from "../utils/advisoryLocks";
+import {
     createAlbumDownloadJob,
     resolveAlbumDownloadArtistName,
     type AlbumDownloadJobResult,
@@ -13,6 +17,14 @@ import {
 import { ALBUM_DOWNLOAD_QUEUE_OWNER } from "./albumDownloadQueueOwnership";
 import { hasAlbumStop } from "./download/youtubeStopPolicy";
 import { ACTIVE_DOWNLOAD_JOB_STATUSES } from "./downloadJobStatus";
+import {
+    findReachedLimit,
+    loadRequestAllowances,
+    ONE_DAY_MS,
+    OPEN_REQUEST_STATUSES,
+    remainingRequests,
+    type RequestLimitCode,
+} from "./musicRequestLimits";
 import {
     isPlayRequest,
     isSongRequest,
@@ -30,7 +42,6 @@ const log = logger.child("MusicRequestService");
 /** A request as an administrator sees it, without the listener of a play. */
 type ReviewedRequest = Omit<MusicRequest, "userId"> & { userId: string | null };
 const DEFAULT_REQUEST_LIST_LIMIT = 50;
-const OPEN_REQUEST_STATUSES = ["pending", "approved"] as const;
 
 type RequestLibraryLinks = {
     albumId: string | null;
@@ -65,7 +76,7 @@ export type MusicRequestErrorCode =
     | "already_requested"
     | "already_downloading"
     | "recently_denied"
-    | "daily_cap";
+    | RequestLimitCode;
 
 /** Stable service failure used by the route's HTTP conflict mapping. */
 export class MusicRequestServiceError extends Error {
@@ -137,9 +148,15 @@ export type ApprovalResult =
           dispatch: DownloadDispatch | null;
       };
 
-/** Optional values resolved by a bounded bulk-approval caller. */
+/** Optional values that change how a request is approved. */
 export interface ApproveRequestOptions {
+    /** Name resolved earlier by a bounded bulk-approval caller. */
     verifiedArtistName?: string;
+    /**
+     * The requester's policy approves this request, so no administrator
+     * reviewed it. The given administrator only owns the download.
+     */
+    automatic?: boolean;
 }
 
 function isP2002(error: unknown): boolean {
@@ -150,9 +167,6 @@ function isP2002(error: unknown): boolean {
         error.code === "P2002"
     );
 }
-
-/** Milliseconds in one 24-hour request policy window. */
-export const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Trim optional text and collapse blank input to undefined. */
 export function normalizeOptionalText(value?: string): string | undefined {
@@ -220,27 +234,22 @@ async function rejectIfCoolingDown(rgMbid: string): Promise<void> {
     if (denied?.cooldownUntil) cooldownError(denied.cooldownUntil);
 }
 
-function dailyCutoff(now = new Date()): Date {
-    return new Date(now.getTime() - ONE_DAY_MS);
-}
-
-async function requestsInLastDay(userId: string): Promise<number> {
-    return prisma.musicRequest.count({
-        where: { userId, origin: "user", createdAt: { gt: dailyCutoff() } },
-    });
-}
-
-async function rejectIfAtDailyCap(userId: string): Promise<void> {
-    const count = await requestsInLastDay(userId);
-    if (count < config.requests.dailyCapPerUser) return;
-    recordMusicRequestAction("rejected_cap");
-    throw new MusicRequestServiceError(
-        "daily_cap",
-        "Daily request limit reached",
+async function rejectIfAtLimit(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+): Promise<void> {
+    const reached = findReachedLimit(
+        await loadRequestAllowances(transaction, userId),
     );
+    if (!reached) return;
+    recordMusicRequestAction("rejected_cap");
+    throw new MusicRequestServiceError(reached.code, reached.message);
 }
 
-async function notifyAdminsOfSubmission(request: MusicRequest): Promise<void> {
+/** Ask every administrator to review a request. Never fails the submission. */
+export async function notifyAdminsOfSubmission(
+    request: MusicRequest,
+): Promise<void> {
     try {
         const [requester, adminIds] = await Promise.all([
             prisma.user.findUnique({
@@ -272,22 +281,22 @@ async function notifyAdminsOfSubmission(request: MusicRequest): Promise<void> {
     }
 }
 
-/** Create one pending album request after ordered deduplication and quota checks. */
-export async function createRequest(
+/**
+ * Store a pending request while the user is below every limit. The lock makes
+ * parallel submissions of one user wait, so that none of them can pass a limit.
+ */
+function storeWithinLimits(
     userId: string,
     input: CreateMusicRequestInput,
 ): Promise<MusicRequest> {
-    // These deduplication and quota reads are intentionally best effort. Races
-    // may create cross-user duplicates or exceed the daily cap; approval shares
-    // active jobs and re-checks ownership before starting a download.
-    await rejectIfOwned(input.rgMbid);
-    await rejectIfOpenRequest(input.rgMbid);
-    await rejectIfDownloading(input.rgMbid);
-    await rejectIfCoolingDown(input.rgMbid);
-    await rejectIfAtDailyCap(userId);
-    let request: MusicRequest;
-    try {
-        request = await prisma.musicRequest.create({
+    return prisma.$transaction(async (transaction) => {
+        await acquireUserScopedLock(
+            transaction,
+            USER_LOCK_NAMESPACES.musicRequestCreate,
+            userId,
+        );
+        await rejectIfAtLimit(transaction, userId);
+        return transaction.musicRequest.create({
             data: {
                 userId,
                 type: "album",
@@ -298,6 +307,26 @@ export async function createRequest(
                 note: normalizeOptionalText(input.note),
             },
         });
+    });
+}
+
+/** Create one pending album request after ordered deduplication and limit checks. */
+export async function createRequest(
+    userId: string,
+    input: CreateMusicRequestInput,
+): Promise<MusicRequest> {
+    // The deduplication reads are intentionally best effort. Races may create
+    // cross-user duplicates; approval shares active jobs and re-checks ownership
+    // before starting a download.
+    await rejectIfOwned(input.rgMbid);
+    await rejectIfOpenRequest(input.rgMbid);
+    await rejectIfDownloading(input.rgMbid);
+    await rejectIfCoolingDown(input.rgMbid);
+    try {
+        const request = await storeWithinLimits(userId, input);
+        recordMusicRequestAction("created");
+        log.info("Music request created", { requestId: request.id, userId });
+        return request;
     } catch (error) {
         if (isP2002(error)) {
             duplicateError(
@@ -307,10 +336,6 @@ export async function createRequest(
         }
         throw error;
     }
-    recordMusicRequestAction("created");
-    log.info("Music request created", { requestId: request.id, userId });
-    await notifyAdminsOfSubmission(request);
-    return request;
 }
 
 function mapPreferredAlbums(albums: AlbumLink[]): Map<string, AlbumLink> {
@@ -454,19 +479,34 @@ export async function listRequestsForUser(
     };
 }
 
-/** Return current feature availability and the rolling 24-hour allowance. */
-export async function getRequestAvailability(userId: string): Promise<{
+/** Current feature availability and what the caller may still request. */
+export interface RequestAvailability {
     enabled: true;
-    remainingToday: number;
-    dailyCap: number;
+    /** Null while a personal weekly limit replaces the daily cap. */
+    remainingToday: number | null;
+    dailyCap: number | null;
+    /** Null without a personal weekly limit. */
+    remainingThisWeek: number | null;
+    weeklyCap: number | null;
+    /** Null without a personal limit for open requests. */
+    remainingOpen: number | null;
+    openCap: number | null;
     deniedCooldownDays: number;
-}> {
-    const dailyCap = config.requests.dailyCapPerUser;
-    const used = await requestsInLastDay(userId);
+}
+
+/** Return current feature availability and the caller's request limits. */
+export async function getRequestAvailability(
+    userId: string,
+): Promise<RequestAvailability> {
+    const { daily, weekly, open } = await loadRequestAllowances(prisma, userId);
     return {
         enabled: true,
-        remainingToday: Math.max(0, dailyCap - used),
-        dailyCap,
+        remainingToday: remainingRequests(daily),
+        dailyCap: daily?.limit ?? null,
+        remainingThisWeek: remainingRequests(weekly),
+        weeklyCap: weekly?.limit ?? null,
+        remainingOpen: remainingRequests(open),
+        openCap: open?.limit ?? null,
         deniedCooldownDays: config.requests.deniedCooldownDays,
     };
 }
@@ -606,12 +646,19 @@ function approvalDispatch(
     };
 }
 
+/** Who owns the download, and who reviewed the request. */
+interface Approver {
+    ownerId: string;
+    /** Null when the requester's policy approved the request. */
+    reviewerId: string | null;
+}
+
 class ApprovalStatusConflict extends Error {}
 class ApprovalStopConflict extends Error {}
 
 async function transitionToApproved(
     transaction: Prisma.TransactionClient,
-    adminId: string,
+    reviewerId: string | null,
     requestId: string,
     observedStatus: ReviewableRequestStatus,
 ): Promise<boolean> {
@@ -620,7 +667,7 @@ async function transitionToApproved(
             where: { id: requestId, status: observedStatus },
             data: {
                 status: "approved",
-                reviewedById: adminId,
+                reviewedById: reviewerId,
                 reviewedAt: new Date(),
             },
         });
@@ -632,7 +679,7 @@ async function transitionToApproved(
 }
 
 async function approveWithJob(
-    adminId: string,
+    approver: Approver,
     request: MusicRequest,
     rootFolderPath: string,
     observedStatus: ReviewableRequestStatus,
@@ -641,14 +688,14 @@ async function approveWithJob(
     return prisma.$transaction(async (transaction) => {
         const changed = await transitionToApproved(
             transaction,
-            adminId,
+            approver.reviewerId,
             request.id,
             observedStatus,
         );
         if (!changed)
             return { kind: "conflict", reason: "not_reviewable" } as const;
         const jobResult = await createAlbumDownloadJob(
-            approvalJobParams(request, adminId, rootFolderPath),
+            approvalJobParams(request, approver.ownerId, rootFolderPath),
             transaction,
             verifiedArtistName,
         );
@@ -701,7 +748,7 @@ async function bestEffortFulfillmentNotification(
 }
 
 async function fulfillOwnedRequest(
-    adminId: string,
+    reviewerId: string | null,
     request: MusicRequest,
     observedStatus: ReviewableRequestStatus,
     albumId: string,
@@ -710,7 +757,7 @@ async function fulfillOwnedRequest(
         where: { id: request.id, status: observedStatus },
         data: {
             status: "fulfilled",
-            reviewedById: adminId,
+            reviewedById: reviewerId,
             reviewedAt: new Date(),
         },
     });
@@ -724,7 +771,7 @@ async function fulfillOwnedRequest(
     recordMusicRequestAction("fulfilled");
     log.info("Owned music request fulfilled during approval", {
         requestId: request.id,
-        adminId,
+        reviewerId,
     });
     await bestEffortFulfillmentNotification(updated, albumId);
     return {
@@ -754,7 +801,7 @@ async function hasOtherOpenRequest(request: MusicRequest): Promise<boolean> {
 }
 
 async function approveWithActiveJobFallback(
-    adminId: string,
+    approver: Approver,
     request: MusicRequest,
     observedStatus: ReviewableRequestStatus,
     rootFolderPath: string,
@@ -765,7 +812,7 @@ async function approveWithActiveJobFallback(
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             return await approveWithJob(
-                adminId,
+                approver,
                 request,
                 rootFolderPath,
                 observedStatus,
@@ -790,13 +837,19 @@ export async function approveRequest(
 ): Promise<ApprovalResult> {
     const request = await prisma.musicRequest.findUnique({ where: { id } });
     if (!request) return { kind: "not_found" };
-    if (!isReviewableStatus(request.status)) {
+    // Only an administrator's decision may retry a failed download.
+    const isRetryByPolicy = options?.automatic && request.status === "failed";
+    if (!isReviewableStatus(request.status) || isRetryByPolicy) {
         return { kind: "conflict", reason: "not_reviewable" };
     }
     const observedStatus = request.status;
+    const approver: Approver = {
+        ownerId: adminId,
+        reviewerId: options?.automatic ? null : adminId,
+    };
     if (isSongRequest(request))
         return finishApproval(
-            adminId,
+            approver,
             await approveSongRequest(adminId, request),
         );
     const owned = await prisma.album.findFirst({
@@ -804,7 +857,12 @@ export async function approveRequest(
         select: { id: true },
     });
     if (owned) {
-        return fulfillOwnedRequest(adminId, request, observedStatus, owned.id);
+        return fulfillOwnedRequest(
+            approver.reviewerId,
+            request,
+            observedStatus,
+            owned.id,
+        );
     }
     if (await hasOtherOpenRequest(request)) {
         return { kind: "conflict", reason: "open_request_exists" };
@@ -815,29 +873,33 @@ export async function approveRequest(
         options?.verifiedArtistName ??
         (await resolveAlbumDownloadArtistName(request.artistName));
     const result = await approveWithActiveJobFallback(
-        adminId,
+        approver,
         request,
         observedStatus,
         rootFolderPath,
         verifiedArtistName,
     );
-    return finishApproval(adminId, result);
+    return finishApproval(approver, result);
 }
 
 async function finishApproval(
-    adminId: string,
+    { ownerId, reviewerId }: Approver,
     result: ApprovalResult,
 ): Promise<ApprovalResult> {
     if (result.kind !== "updated") return result;
     const { request } = result;
-    const action = request.status === "fulfilled" ? "fulfilled" : "approved";
+    const isAutomatic = reviewerId === null;
+    const approved = isAutomatic ? "auto_approved" : "approved";
+    const action = request.status === "fulfilled" ? "fulfilled" : approved;
     recordMusicRequestAction(action);
     log.info("Music request approved", {
         requestId: request.id,
-        adminId,
+        adminId: ownerId,
         action,
     });
-    if (!isPlayRequest(request)) await bestEffortApprovalNotification(request);
+    // The answer to an automatic request already says that it was approved.
+    if (!isAutomatic && !isPlayRequest(request))
+        await bestEffortApprovalNotification(request);
     return result;
 }
 

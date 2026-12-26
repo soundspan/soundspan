@@ -108,6 +108,12 @@ export interface User {
     email: string | null;
     role: "user" | "admin";
     createdAt: string;
+    /** Album requests of this user skip the admin review. */
+    requestAutoApprove: boolean;
+    /** Most requests that can be open at once; null for no limit. */
+    requestOpenLimit: number | null;
+    /** Most requests in 7 days; null keeps the server-wide daily cap. */
+    requestWeeklyLimit: number | null;
     hasPassword: boolean;
     linkedProviders: string[];
 }

@@ -5,7 +5,6 @@ import { requireAdmin, requireAuth } from "../middleware/auth";
 import {
     approveRequest,
     cancelOwnRequest,
-    createRequest,
     denyRequest,
     type DownloadDispatch,
     getRequestAvailability,
@@ -22,6 +21,8 @@ import {
     MAX_BULK_APPROVALS,
 } from "../services/musicRequestBulkActions";
 import { enqueueAlbumDownloadInBackground } from "../services/albumDownloadQueueService";
+import type { RequestLimitCode } from "../services/musicRequestLimits";
+import { submitRequest } from "../services/musicRequestSubmission";
 import {
     MUSIC_REQUEST_ORIGINS,
     withoutListener,
@@ -67,13 +68,19 @@ const bulkDenyStaleBodySchema = z.strictObject({
     reason: z.string().trim().max(500).optional(),
 });
 
+const LIMIT_CODES: ReadonlySet<string> = new Set<RequestLimitCode>([
+    "daily_cap",
+    "weekly_cap",
+    "open_cap",
+]);
+
 router.use(requireAuth);
 
 function sendCreateRejection(
     error: MusicRequestServiceError,
     res: Parameters<typeof sendRouteError>[0],
 ) {
-    const status = error.code === "daily_cap" ? 429 : 409;
+    const status = LIMIT_CODES.has(error.code) ? 429 : 409;
     return sendRouteError(res, status, error.message, {
         code: error.code,
         ...(error.retryAfter
@@ -116,7 +123,11 @@ async function handleCreate(req: Request, res: Response) {
     if (!parsed.success)
         return sendRouteError(res, 400, "Invalid request body");
     try {
-        const request = await createRequest(req.user!.id, parsed.data);
+        const { request, dispatch } = await submitRequest(
+            req.user!.id,
+            parsed.data,
+        );
+        if (dispatch) dispatchApprovedDownload(dispatch);
         return res.status(201).json(request);
     } catch (error) {
         if (error instanceof MusicRequestServiceError) {
@@ -287,22 +298,26 @@ async function handleDeny(req: Request, res: Response) {
  * @openapi
  * /api/requests/availability:
  *   get:
- *     summary: Check request-queue availability and the caller's rolling quota
+ *     summary: Check request-queue availability and the caller's request limits
  *     tags: [Music Requests]
  *     security:
  *       - apiKeyAuth: []
  *     responses:
  *       200:
- *         description: Feature availability, daily cap, and remaining requests
+ *         description: Feature availability, the limits that apply to the caller, and what is left of them. A limit that does not apply is null. A personal weekly limit replaces the daily cap.
  *         content:
  *           application/json:
  *             schema:
  *               type: object
- *               required: [enabled, remainingToday, dailyCap, deniedCooldownDays]
+ *               required: [enabled, remainingToday, dailyCap, remainingThisWeek, weeklyCap, remainingOpen, openCap, deniedCooldownDays]
  *               properties:
  *                 enabled: { type: boolean }
- *                 remainingToday: { type: integer }
- *                 dailyCap: { type: integer }
+ *                 remainingToday: { type: integer, nullable: true }
+ *                 dailyCap: { type: integer, nullable: true }
+ *                 remainingThisWeek: { type: integer, nullable: true }
+ *                 weeklyCap: { type: integer, nullable: true }
+ *                 remainingOpen: { type: integer, nullable: true }
+ *                 openCap: { type: integer, nullable: true }
  *                 deniedCooldownDays: { type: integer }
  *       401:
  *         description: Not authenticated
@@ -332,11 +347,11 @@ router.get("/availability", asyncHandler(handleAvailability));
  *               artistMbid: { type: string, format: uuid }
  *               note: { type: string, maxLength: 500 }
  *     responses:
- *       201: { description: Request created }
+ *       201: { description: "Request created. Its status is pending while it waits for a review, approved when the caller skips the review, or the status that somebody gave it in the meantime" }
  *       400: { description: Invalid request body }
  *       401: { description: Not authenticated }
  *       409: { description: Album is owned, requested, downloading, or in a denial cooldown }
- *       429: { description: Daily request cap reached }
+ *       429: { description: "Daily, weekly, or open request limit reached (code daily_cap, weekly_cap, or open_cap)" }
  */
 router.post("/", asyncHandler(handleCreate));
 

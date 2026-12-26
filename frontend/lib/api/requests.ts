@@ -115,8 +115,15 @@ export function buildRequestListQuery(
 /** Availability + quota answer for the request feature gate. */
 export interface RequestAvailability {
     enabled: boolean;
-    remainingToday: number;
-    dailyCap: number;
+    /** Null while a personal weekly limit replaces the daily cap. */
+    remainingToday: number | null;
+    dailyCap: number | null;
+    /** Null without a personal weekly limit. */
+    remainingThisWeek?: number | null;
+    weeklyCap?: number | null;
+    /** Null without a personal limit for open requests. */
+    remainingOpen?: number | null;
+    openCap?: number | null;
     /** Days a declined album cannot be requested again; 0 means no cooldown. */
     deniedCooldownDays?: number;
 }

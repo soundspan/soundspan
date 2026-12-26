@@ -41,7 +41,7 @@ Node process defaults (memory, CPU, event loop, GC) are exported under the
 | Metric                                            | Type      | Labels               | Meaning                                                                                |
 | ------------------------------------------------- | --------- | -------------------- | -------------------------------------------------------------------------------------- |
 | `soundspan_album_downloads_total`                 | Counter   | `outcome`            | Album-download queue attempts by outcome.                                              |
-| `soundspan_music_requests_total`                  | Counter   | `action`             | Music request state changes and rejected submissions.                                  |
+| `soundspan_music_requests_total`                  | Counter   | `action`             | Music request state changes and rejected submissions. `auto_approved` counts approvals by a user's policy, and `approved` those by an admin. `rejected_cap` counts every request limit. |
 | `soundspan_soulseek_album_folder_decisions_total` | Counter   | `outcome`            | `folder_selected` or `per_track_fallback` decisions.                                   |
 | `soundspan_soulseek_album_coherence_score`        | Histogram | —                    | Best selected Soulseek album-folder coherence score, 0 to 1.                           |
 | `soundspan_scrobble_forwarding_total`             | Counter   | `service`, `outcome` | `lastfm`/`listenbrainz` results: `submitted`, `retried`, `dropped`, or `invalid_auth`. `dropped` includes now-playing updates skipped because a later song started. |

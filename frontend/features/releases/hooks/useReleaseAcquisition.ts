@@ -12,6 +12,7 @@ import type { ReleaseItem } from "@/lib/api/recommendations";
 import { useDownloadContext } from "@/lib/download-context";
 import {
     describeRequestSubmitError,
+    describeSubmittedRequest,
     formatRequestDate,
 } from "@/lib/musicRequests";
 import { queryKeys } from "@/lib/queryKeys";
@@ -40,13 +41,13 @@ function useReleaseRequests() {
         const { title, artistName, artistMbid, albumMbid } = release;
         setRunning((ids) => [...ids, albumMbid]);
         try {
-            await mutateAsync({
+            const request = await mutateAsync({
                 artistName,
                 albumTitle: title,
                 rgMbid: albumMbid,
                 ...(artistMbid ? { artistMbid } : {}),
             });
-            toast.success(`Requested ${title} — an admin will review it`);
+            toast.success(describeSubmittedRequest(title, request));
         } catch (error) {
             toast.error(describeRequestSubmitError(error, formatRequestDate));
         } finally {

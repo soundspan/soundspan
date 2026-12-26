@@ -13,8 +13,8 @@ const prisma = {
 };
 
 jest.mock("../../utils/db", () => ({ prisma }));
+jest.mock("../musicRequestLimits", () => ({ ONE_DAY_MS: 24 * 60 * 60 * 1000 }));
 jest.mock("../musicRequestService", () => ({
-    ONE_DAY_MS: 24 * 60 * 60 * 1000,
     approveRequest: (...args: unknown[]) => mockApproveRequest(...args),
     normalizeOptionalText: (value?: string) => value?.trim() || undefined,
 }));

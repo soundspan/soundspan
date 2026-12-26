@@ -27,6 +27,7 @@ const prisma = {
         updateMany: jest.fn(),
     },
     user: { findMany: jest.fn(), findUnique: jest.fn() },
+    $executeRaw: jest.fn(),
     $transaction: jest.fn(),
 };
 
@@ -95,6 +96,7 @@ import {
     listAllRequests,
     listRequestsForUser,
     MusicRequestServiceError,
+    notifyAdminsOfSubmission,
 } from "../musicRequestService";
 
 const input = {
@@ -146,7 +148,11 @@ describe("musicRequestService", () => {
             status: "approved",
             downloadJobId: "job-1",
         });
-        prisma.user.findUnique.mockResolvedValue({ username: "listener" });
+        prisma.user.findUnique.mockResolvedValue({
+            username: "listener",
+            requestOpenLimit: null,
+            requestWeeklyLimit: null,
+        });
         prisma.user.findMany.mockResolvedValue([{ id: "admin-1" }]);
         mockGetSystemSettings.mockResolvedValue({ musicPath: "/library" });
         mockCreateAlbumDownloadJob.mockResolvedValue({
@@ -291,6 +297,11 @@ describe("musicRequestService", () => {
             data: expect.objectContaining({ note: "Please add this" }),
         });
         expect(mockRecordMusicRequestAction).toHaveBeenCalledWith("created");
+    });
+
+    it("asks every admin to review a submission", async () => {
+        await notifyAdminsOfSubmission(pendingRequest as never);
+
         expect(mockNotifyRequestSubmitted).toHaveBeenCalledWith(
             "admin-1",
             "listener",
@@ -739,6 +750,18 @@ describe("musicRequestService", () => {
         expect(mockNotifyRequestApproved).toHaveBeenCalled();
     });
 
+    it("never retries a failed request by policy", async () => {
+        prisma.musicRequest.findUnique.mockResolvedValueOnce({
+            ...pendingRequest,
+            status: "failed",
+        });
+
+        await expect(
+            approveRequest("admin-1", "request-1", { automatic: true }),
+        ).resolves.toEqual({ kind: "conflict", reason: "not_reviewable" });
+        expect(mockCreateAlbumDownloadJob).not.toHaveBeenCalled();
+    });
+
     it("fulfills a failed request during re-approval when already owned", async () => {
         const failedRequest = { ...pendingRequest, status: "failed" };
         const fulfilledRequest = { ...failedRequest, status: "fulfilled" };
@@ -951,7 +974,31 @@ describe("musicRequestService", () => {
             enabled: true,
             remainingToday: 7,
             dailyCap: 10,
+            remainingThisWeek: null,
+            weeklyCap: null,
+            remainingOpen: null,
+            openCap: null,
             deniedCooldownDays: 30,
+        });
+    });
+
+    it("reports personal limits in place of the daily cap", async () => {
+        prisma.user.findUnique.mockResolvedValueOnce({
+            requestOpenLimit: 2,
+            requestWeeklyLimit: 20,
+        });
+        prisma.musicRequest.count
+            .mockResolvedValueOnce(5)
+            .mockResolvedValueOnce(4);
+
+        await expect(getRequestAvailability("user-1")).resolves.toMatchObject({
+            remainingToday: null,
+            dailyCap: null,
+            remainingThisWeek: 15,
+            weeklyCap: 20,
+            // A limit below the current use leaves nothing, never less.
+            remainingOpen: 0,
+            openCap: 2,
         });
     });
 

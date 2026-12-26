@@ -155,7 +155,7 @@ restart, as with any earlier restart. Choose `Add song to library` again.
 
 ## Unreleased: database migrations, containers and API clients
 
-Six database migrations run at startup. They add columns and tables, and mark
+Eight database migrations run at startup. They add columns and tables, and mark
 some artists for another lookup. They remove no data.
 
 A separate worker waits up to 15 minutes for the migrations of its release, and
@@ -174,7 +174,9 @@ instead of `essentia.upf.edu`.
 **If you use an API client:** `GET /api/recommendations/for-you` returns
 suggestions without `heroUrl` and `albumCount`, and `id` is not an artist id.
 `GET /api/requests` and `GET /api/requests/mine` list songs that were saved from
-plays only with `origin=play`.
+plays only with `origin=play`. `GET /api/requests/availability` returns `null`
+for `dailyCap` and `remainingToday` when a user has a personal 7-day limit, and
+`POST /api/requests` can answer `429` with the codes `weekly_cap` and `open_cap`.
 
 ## Unreleased: music data without Last.fm Pro
 

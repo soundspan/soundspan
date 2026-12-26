@@ -1,4 +1,4 @@
-const mockCreateRequest = jest.fn();
+const mockSubmitRequest = jest.fn();
 const mockListRequestsForUser = jest.fn();
 const mockCancelOwnRequest = jest.fn();
 const mockListAllRequests = jest.fn();
@@ -44,7 +44,6 @@ jest.mock("../../services/musicRequestService", () => ({
         "failed",
         "cancelled",
     ],
-    createRequest: (...args: unknown[]) => mockCreateRequest(...args),
     listRequestsForUser: (...args: unknown[]) =>
         mockListRequestsForUser(...args),
     cancelOwnRequest: (...args: unknown[]) => mockCancelOwnRequest(...args),
@@ -54,6 +53,9 @@ jest.mock("../../services/musicRequestService", () => ({
     getRequestAvailability: (...args: unknown[]) =>
         mockGetRequestAvailability(...args),
     getRequestCounts: (...args: unknown[]) => mockGetRequestCounts(...args),
+}));
+jest.mock("../../services/musicRequestSubmission", () => ({
+    submitRequest: (...args: unknown[]) => mockSubmitRequest(...args),
 }));
 jest.mock("../../services/musicRequestBulkActions", () => ({
     MAX_BULK_APPROVALS: 25,
@@ -141,7 +143,10 @@ const validBody = {
 describe("requests route runtime", () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        mockCreateRequest.mockResolvedValue({ id: "request-1", ...validBody });
+        mockSubmitRequest.mockResolvedValue({
+            request: { id: "request-1", ...validBody, status: "pending" },
+            dispatch: null,
+        });
         mockListRequestsForUser.mockResolvedValue([]);
         mockCancelOwnRequest.mockResolvedValue({
             kind: "updated",
@@ -288,12 +293,12 @@ describe("requests route runtime", () => {
 
             expect(res.statusCode).toBe(400);
             expect(res.body).toEqual({ error: "Invalid request body" });
-            expect(mockCreateRequest).not.toHaveBeenCalled();
+            expect(mockSubmitRequest).not.toHaveBeenCalled();
         },
     );
 
     it("normalizes mixed-case MBIDs before checking for an open request", async () => {
-        mockCreateRequest.mockRejectedValueOnce(
+        mockSubmitRequest.mockRejectedValueOnce(
             new MockMusicRequestServiceError(
                 "already_requested",
                 "Album has already been requested",
@@ -319,7 +324,7 @@ describe("requests route runtime", () => {
             error: "Album has already been requested",
             code: "already_requested",
         });
-        expect(mockCreateRequest).toHaveBeenCalledWith("user-1", validBody);
+        expect(mockSubmitRequest).toHaveBeenCalledWith("user-1", validBody);
     });
 
     it.each([
@@ -327,8 +332,10 @@ describe("requests route runtime", () => {
         ["already_requested", 409, "Album has already been requested"],
         ["already_downloading", 409, "Album is already downloading"],
         ["daily_cap", 429, "Daily request limit reached"],
+        ["weekly_cap", 429, "Weekly request limit reached (3 in 7 days)"],
+        ["open_cap", 429, "Open request limit reached (3)"],
     ])("maps %s create rejection", async (code, status, message) => {
-        mockCreateRequest.mockRejectedValueOnce(
+        mockSubmitRequest.mockRejectedValueOnce(
             new MockMusicRequestServiceError(code, message),
         );
         const res = createRes();
@@ -343,9 +350,65 @@ describe("requests route runtime", () => {
         expect(res.body).toEqual({ error: message, code });
     });
 
+    it("returns a request that waits for review without starting a download", async () => {
+        const res = createRes();
+
+        await finalHandler("/", "post")(
+            { user: { id: "user-1" }, body: validBody },
+            res,
+            jest.fn(),
+        );
+
+        expect(res.statusCode).toBe(201);
+        expect(res.body).toMatchObject({ id: "request-1", status: "pending" });
+        expect(mockEnqueueAlbumDownloadInBackground).not.toHaveBeenCalled();
+    });
+
+    it("starts the download of an automatically approved request", async () => {
+        const dispatch = {
+            jobId: "job-1",
+            type: "album",
+            mbid: validBody.rgMbid,
+            subject: "Massive Attack - Mezzanine",
+        };
+        mockSubmitRequest.mockResolvedValueOnce({
+            request: { id: "request-1", status: "approved" },
+            dispatch,
+        });
+        const res = createRes();
+
+        await finalHandler("/", "post")(
+            { user: { id: "user-1" }, body: validBody },
+            res,
+            jest.fn(),
+        );
+
+        expect(res.statusCode).toBe(201);
+        expect(res.body).toEqual({ id: "request-1", status: "approved" });
+        expect(mockEnqueueAlbumDownloadInBackground).toHaveBeenCalledWith(
+            expect.objectContaining(dispatch),
+        );
+    });
+
+    it("refuses a body that asks for automatic approval", async () => {
+        const res = createRes();
+
+        await finalHandler("/", "post")(
+            {
+                user: { id: "user-1" },
+                body: { ...validBody, requestAutoApprove: true },
+            },
+            res,
+            jest.fn(),
+        );
+
+        expect(res.statusCode).toBe(400);
+        expect(mockSubmitRequest).not.toHaveBeenCalled();
+    });
+
     it("maps an active cooldown with retry guidance", async () => {
         const retryAfter = new Date("2026-11-01T00:00:00.000Z");
-        mockCreateRequest.mockRejectedValueOnce(
+        mockSubmitRequest.mockRejectedValueOnce(
             new MockMusicRequestServiceError(
                 "recently_denied",
                 "This album was declined recently and can be requested again later",
@@ -369,7 +432,7 @@ describe("requests route runtime", () => {
     });
 
     it("returns a static canonical 500 for unexpected create failures", async () => {
-        mockCreateRequest.mockRejectedValueOnce(
+        mockSubmitRequest.mockRejectedValueOnce(
             new Error("secret database detail"),
         );
         const res = createRes();

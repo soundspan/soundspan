@@ -215,6 +215,20 @@ export function describeRequestSubmitError(
         : "Failed to submit the request";
 }
 
+/** Tell the requester what happens next with a submitted album request. */
+export function describeSubmittedRequest(
+    albumTitle: string,
+    { status }: { status: string },
+): string {
+    if (status === "fulfilled")
+        return `${albumTitle} is already in the library`;
+    if (status === "approved")
+        return `Requested ${albumTitle} — it downloads now`;
+    return status === "pending"
+        ? `Requested ${albumTitle} — an admin will review it`
+        : `Requested ${albumTitle} — see My Requests for its status`;
+}
+
 /** Count-bubble text: hidden at zero, capped at 99+. */
 export function formatCountBadge(
     count: number | null | undefined,

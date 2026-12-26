@@ -37,7 +37,9 @@ const getReleaseCover = mock.fn(async (_release: ReleaseItem) => ({
 }));
 const getReleaseRadar = mock.fn(async (): Promise<ReleaseRadar> => radar());
 const downloadAlbum = mock.fn();
-const createRequest = mock.fn(async (_input: unknown) => ({}));
+const createRequest = mock.fn(async (_input: unknown) => ({
+    status: "pending",
+}));
 const toastSuccess = mock.fn(
     (_message: string, _options?: { action: { onClick: () => void } }) => 1,
 );
@@ -322,7 +324,9 @@ test("requests a release and reports a refusal", async () => {
 test("keeps two running requests apart", async () => {
     const answers: (() => void)[] = [];
     const wait = () =>
-        new Promise<object>((resolve) => answers.push(() => resolve({})));
+        new Promise<{ status: string }>((resolve) =>
+            answers.push(() => resolve({ status: "pending" })),
+        );
     createRequest.mock.mockImplementationOnce(wait, 0);
     createRequest.mock.mockImplementationOnce(wait, 1);
     const host = await renderShelf([
