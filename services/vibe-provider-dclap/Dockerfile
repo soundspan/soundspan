@@ -1,5 +1,5 @@
 # DCLAP student ONNX provider for CPU-first vibe embeddings
-FROM python:3.12-slim@sha256:876416ecde9aca2bcc90e1fb0c7a9500bbf749f5788b70f82d4c5a5c2357f8b4
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 ENV DEBIAN_FRONTEND=noninteractive \
     TZ=UTC \

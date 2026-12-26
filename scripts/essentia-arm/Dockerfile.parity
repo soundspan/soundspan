@@ -1,0 +1,29 @@
+# Test image for the analyzer parity check. It is never published.
+# The base is the one of the analyzer image.
+FROM ghcr.io/soundspan/soundspan-essentia-models:musicnn-1@sha256:844bb0ff92310cd67182645e9e7ac242239045cbefd5dc824a88b31e0f396a47 AS models
+
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
+RUN apt-get update --error-on=any && apt-get install -y --no-install-recommends \
+    ffmpeg libchromaprint-tools libgomp1 libatomic1 qemu-user \
+    && rm -rf /var/lib/apt/lists/*
+ENV TF_NUM_INTRAOP_THREADS=1 TF_NUM_INTEROP_THREADS=1 OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 TF_CPP_MIN_LOG_LEVEL=2 PYTHONPATH=/app
+COPY services/audio-analyzer/requirements.lock /tmp/requirements.lock
+# The build context holds a wheel only on ARM. Without one, use the locked wheel.
+COPY essentia-wheel/ /tmp/essentia-wheel/
+RUN set -eu; \
+    if ls /tmp/essentia-wheel/*.whl >/dev/null 2>&1; then \
+        python3 -c "import re; text = open('/tmp/requirements.lock').read(); open('/tmp/rest.lock', 'w').write(re.sub(r'(?ms)^essentia-tensorflow==.*?(?=^[a-z])', '', text))"; \
+        pip install --no-cache-dir --require-hashes -r /tmp/rest.lock; \
+        pip install --no-cache-dir /tmp/essentia-wheel/*.whl; \
+    else \
+        pip install --no-cache-dir --require-hashes -r /tmp/requirements.lock; \
+    fi; \
+    pip list
+COPY --from=models /models/ /app/models/
+COPY services/audio-analyzer/models/SHA256SUMS /app/models/
+RUN cd /app/models && sha256sum --strict -c SHA256SUMS
+COPY services/audio-analyzer/*.py /app/
+COPY services/common /app/services/common
+COPY scripts/essentia-arm/analysis_parity.py /app/
+WORKDIR /app

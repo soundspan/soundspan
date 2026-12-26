@@ -6,6 +6,11 @@ on:
     release:
         types: [published]
     workflow_dispatch:
+        inputs:
+            publish:
+                description: "Point the image tags to the tested build"
+                type: boolean
+                default: true
 
 jobs:
     validate-release-tag:
@@ -42,17 +47,27 @@ jobs:
                   echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
 
     build-images:
-        name: ${{ matrix.job_name }}
-        runs-on: ${{ matrix.runs_on }}
+        name: ${{ matrix.job_name }} (${{ matrix.arch }})
+        runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
         timeout-minutes: 60
         needs: [validate-release-tag]
         strategy:
             fail-fast: false
             matrix:
+                arch: [amd64, arm64]
+                id:
+                    - aio
+                    - backend
+                    - backend-worker
+                    - frontend
+                    - audio-analyzer
+                    - vibe-provider-dclap
+                    - tidal-streamer
+                    - ytmusic-streamer
+                # Each entry adds its settings to both architectures of the same id.
                 include:
                     - id: aio
-                      job_name: Build & Push AIO Image
-                      runs_on: ubuntu-latest
+                      job_name: Build AIO Image
                       image_name: ""
                       image_repo_mode: root
                       context: .
@@ -65,9 +80,9 @@ jobs:
                       cache_scope: aio
                       smoke_import: ""
                       smoke_user: ""
+                      smoke_boot: true
                     - id: backend
-                      job_name: Build & Push Backend Image
-                      runs_on: ubuntu-latest
+                      job_name: Build Backend Image
                       image_name: backend
                       image_repo_mode: suffixed
                       context: ./backend
@@ -81,8 +96,7 @@ jobs:
                       smoke_import: ""
                       smoke_user: ""
                     - id: backend-worker
-                      job_name: Build & Push Backend Worker Image
-                      runs_on: ubuntu-latest
+                      job_name: Build Backend Worker Image
                       image_name: backend-worker
                       image_repo_mode: suffixed
                       context: ./backend
@@ -96,8 +110,7 @@ jobs:
                       smoke_import: ""
                       smoke_user: ""
                     - id: frontend
-                      job_name: Build & Push Frontend Image
-                      runs_on: ubuntu-latest
+                      job_name: Build Frontend Image
                       image_name: frontend
                       image_repo_mode: suffixed
                       context: ./frontend
@@ -111,8 +124,7 @@ jobs:
                       smoke_import: ""
                       smoke_user: ""
                     - id: audio-analyzer
-                      job_name: Build & Push Audio Analyzer Image
-                      runs_on: ubuntu-latest
+                      job_name: Build Audio Analyzer Image
                       image_name: audio-analyzer
                       image_repo_mode: suffixed
                       context: .
@@ -126,8 +138,7 @@ jobs:
                       smoke_import: import analyzer
                       smoke_user: ""
                     - id: vibe-provider-dclap
-                      job_name: Build & Push DCLAP Provider Image
-                      runs_on: ubuntu-latest
+                      job_name: Build DCLAP Provider Image
                       image_name: vibe-provider-dclap
                       image_repo_mode: suffixed
                       context: .
@@ -142,8 +153,7 @@ jobs:
                       smoke_import: import importlib.util as u; s = u.spec_from_file_location('smoke_entry', '/app/__main__.py'); m = u.module_from_spec(s); s.loader.exec_module(m)
                       smoke_user: ""
                     - id: tidal-streamer
-                      job_name: Build & Push TIDAL Streamer Image
-                      runs_on: ubuntu-latest
+                      job_name: Build TIDAL Streamer Image
                       image_name: tidal-streamer
                       # Rename back-compat: keep publishing identical tags under the old image name.
                       alias_image_name: tidal-downloader
@@ -159,8 +169,7 @@ jobs:
                       smoke_import: import app
                       smoke_user: ""
                     - id: ytmusic-streamer
-                      job_name: Build & Push YTMusic Streamer Image
-                      runs_on: ubuntu-latest
+                      job_name: Build YTMusic Streamer Image
                       image_name: ytmusic-streamer
                       image_repo_mode: suffixed
                       context: .
@@ -208,6 +217,181 @@ jobs:
               # git rev-parse --short picks a length per clone, so matrix legs can disagree.
               run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
+            - name: Determine image metadata
+              id: image-meta
+              run: |
+                  IMAGE_REPO="${GHCR_REPO}"
+                  if [ "${{ matrix.image_repo_mode }}" = "suffixed" ]; then
+                    IMAGE_REPO="${GHCR_REPO}-${{ matrix.image_name }}"
+                  fi
+                  echo "image_repo=${IMAGE_REPO}" >> "$GITHUB_OUTPUT"
+
+                  if [ "${GITHUB_EVENT_NAME}" = "release" ]; then
+                    RELEASE_TAG="${{ needs.validate-release-tag.outputs.release_tag }}"
+                    if [ -z "${RELEASE_TAG}" ]; then
+                      echo "Release tag is missing." >&2
+                      exit 1
+                    fi
+                    {
+                      echo "version_label=${RELEASE_TAG}"
+                      echo "frontend_build_type=release"
+                      echo "frontend_app_version=${RELEASE_TAG}"
+                    } >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+
+                  CHANNEL="develop"
+                  if [ "${GITHUB_REF_NAME}" = "main" ]; then
+                    CHANNEL="main"
+                  fi
+                  {
+                    echo "version_label=${CHANNEL}-${{ steps.sha.outputs.short }}"
+                    echo "frontend_build_type=nightly"
+                    echo "frontend_app_version="
+                  } >> "$GITHUB_OUTPUT"
+
+            - name: Prepare optional build inputs
+              id: build-inputs
+              run: |
+                  {
+                    echo "build_args<<EOF"
+                    # Change the cache key at the first apt layer on every release.
+                    # Preserve the Node build cache and ordinary push builds.
+                    if [ "$GITHUB_EVENT_NAME" = "release" ]; then
+                      echo "DEBIAN_REFRESH=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+                    fi
+                    if [ "${{ matrix.include_frontend_build_args }}" = "true" ]; then
+                      echo "NEXT_PUBLIC_BUILD_TYPE=${{ steps.image-meta.outputs.frontend_build_type }}"
+                      echo "NEXT_PUBLIC_APP_VERSION=${{ steps.image-meta.outputs.frontend_app_version }}"
+                    fi
+                    echo "EOF"
+                  } >> "$GITHUB_OUTPUT"
+
+            # Push by digest only. An image without a tag is not visible to users, so
+            # nothing is published until the publish-images job adds the tags.
+            - name: Build and push image without a tag
+              id: build
+              uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+              with:
+                  context: ${{ matrix.context }}
+                  file: ${{ matrix.file }}
+                  build-contexts: ${{ matrix.build_contexts }}
+                  target: ${{ matrix.target }}
+                  build-args: ${{ steps.build-inputs.outputs.build_args }}
+                  # Pass HF_TOKEN straight from the secrets context to the build-secret
+                  # mount; never transit GITHUB_OUTPUT/step outputs. False legs mount no
+                  # secret; an unset token mounts empty exactly as before.
+                  secrets: ${{ matrix.include_hf_token && format('hf_token={0}', secrets.HF_TOKEN) || '' }}
+                  labels: |
+                      org.opencontainers.image.revision=${{ github.sha }}
+                      org.opencontainers.image.version=${{ steps.image-meta.outputs.version_label }}
+                  cache-from: type=gha,scope=${{ matrix.cache_scope }}-${{ matrix.arch }}
+                  # ignore-error: a cache-write failure must not fail a leg whose image already pushed (#66).
+                  cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }}-${{ matrix.arch }},ignore-error=true
+                  platforms: linux/${{ matrix.arch }}
+                  outputs: type=image,name=${{ steps.image-meta.outputs.image_repo }},push-by-digest=true,name-canonical=true,push=true
+
+            - name: Container-layout import smoke test
+              if: ${{ matrix.smoke_import != '' }}
+              env:
+                  IMAGE: ${{ steps.image-meta.outputs.image_repo }}@${{ steps.build.outputs.digest }}
+                  SMOKE_IMPORT: ${{ matrix.smoke_import }}
+                  SMOKE_USER: ${{ matrix.smoke_user }}
+              run: |
+                  USER_ARGS=()
+                  if [ -n "${SMOKE_USER}" ]; then
+                    USER_ARGS=(--user "${SMOKE_USER}")
+                  fi
+                  docker run --rm "${USER_ARGS[@]}" --entrypoint python3 "${IMAGE}" -c "${SMOKE_IMPORT}"
+
+            - name: Startup smoke test
+              if: ${{ matrix.smoke_boot }}
+              env:
+                  IMAGE: ${{ steps.image-meta.outputs.image_repo }}@${{ steps.build.outputs.digest }}
+              run: ./scripts/ci/aio-startup-smoke.sh "${IMAGE}"
+
+            - name: Record the tested digest
+              env:
+                  DIGEST: ${{ steps.build.outputs.digest }}
+              run: |
+                  mkdir -p digests
+                  printf '%s' "${DIGEST}" > "digests/${{ matrix.arch }}"
+
+            - name: Upload the tested digest
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: digest-${{ matrix.id }}-${{ matrix.arch }}
+                  path: digests/${{ matrix.arch }}
+                  if-no-files-found: error
+                  retention-days: 7
+
+    publish-images:
+        name: Publish ${{ matrix.id }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        needs: [validate-release-tag, build-images]
+        # One failed image must not hold back the others. Each leg fails on its own
+        # when one of its two architectures has no tested digest.
+        if: ${{ !cancelled() && needs.validate-release-tag.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - id: aio
+                      image_repo_mode: root
+                      image_name: ""
+                    - id: backend
+                      image_repo_mode: suffixed
+                      image_name: backend
+                    - id: backend-worker
+                      image_repo_mode: suffixed
+                      image_name: backend-worker
+                    - id: frontend
+                      image_repo_mode: suffixed
+                      image_name: frontend
+                    - id: audio-analyzer
+                      image_repo_mode: suffixed
+                      image_name: audio-analyzer
+                    - id: vibe-provider-dclap
+                      image_repo_mode: suffixed
+                      image_name: vibe-provider-dclap
+                    - id: tidal-streamer
+                      image_repo_mode: suffixed
+                      image_name: tidal-streamer
+                      # Rename back-compat: keep publishing identical tags under the old image name.
+                      alias_image_name: tidal-downloader
+                    - id: ytmusic-streamer
+                      image_repo_mode: suffixed
+                      image_name: ytmusic-streamer
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - name: Job env setup (repo name)
+              run: |
+                  echo "GHCR_REPO=ghcr.io/${GITHUB_REPOSITORY@L}" >> "$GITHUB_ENV"
+
+            - name: Download the tested digests
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: digest-${{ matrix.id }}-*
+                  path: digests
+                  merge-multiple: true
+
+            - name: Set up Buildx
+              uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+            - name: Login to GitHub Container Registry
+              uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Get short SHA
+              id: sha
+              run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
             - name: Determine image tags
               id: tag-config
               run: |
@@ -238,12 +422,6 @@ jobs:
                       exit 1
                     fi
 
-                    if [ "${{ matrix.include_frontend_build_args }}" = "true" ]; then
-                      echo "frontend_build_type=release" >> "$GITHUB_OUTPUT"
-                      echo "frontend_app_version=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-                    fi
-
-                    echo "version_label=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
                     if [[ "${RELEASE_TAG}" == *-* ]]; then
                       {
                         echo "tags<<EOF"
@@ -265,11 +443,6 @@ jobs:
                       CHANNEL="develop"
                     fi
 
-                    echo "version_label=${CHANNEL}-${{ steps.sha.outputs.short }}" >> "$GITHUB_OUTPUT"
-                    if [ "${{ matrix.include_frontend_build_args }}" = "true" ]; then
-                      echo "frontend_build_type=nightly" >> "$GITHUB_OUTPUT"
-                      echo "frontend_app_version=" >> "$GITHUB_OUTPUT"
-                    fi
                     {
                       echo "tags<<EOF"
                       emit_tag "${CHANNEL}"
@@ -278,134 +451,23 @@ jobs:
                     } >> "$GITHUB_OUTPUT"
                   fi
 
-            - name: Prepare optional build inputs
-              id: build-inputs
-              run: |
-                  {
-                    echo "build_args<<EOF"
-                    # Change the cache key at the first apt layer on every release.
-                    # Preserve the Node build cache and ordinary push builds.
-                    if [ "$GITHUB_EVENT_NAME" = "release" ]; then
-                      echo "DEBIAN_REFRESH=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-                    fi
-                    if [ "${{ matrix.include_frontend_build_args }}" = "true" ]; then
-                      echo "NEXT_PUBLIC_BUILD_TYPE=${{ steps.tag-config.outputs.frontend_build_type }}"
-                      echo "NEXT_PUBLIC_APP_VERSION=${{ steps.tag-config.outputs.frontend_app_version }}"
-                    fi
-                    echo "EOF"
-                  } >> "$GITHUB_OUTPUT"
-
-            # Load sidecars locally first so their container-layout imports gate
-            # GHCR publication while the exported cache stays warm for future builds.
-            - name: Build image for smoke test
-              if: ${{ matrix.smoke_import != '' }}
-              uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-              with:
-                  context: ${{ matrix.context }}
-                  file: ${{ matrix.file }}
-                  build-contexts: ${{ matrix.build_contexts }}
-                  push: false
-                  load: true
-                  build-args: ${{ steps.build-inputs.outputs.build_args }}
-                  # Pass HF_TOKEN straight from the secrets context to the build-secret
-                  # mount; never transit GITHUB_OUTPUT/step outputs. False legs mount no
-                  # secret; an unset token mounts empty exactly as before.
-                  secrets: ${{ matrix.include_hf_token && format('hf_token={0}', secrets.HF_TOKEN) || '' }}
-                  tags: soundspan-smoke-${{ matrix.id }}:${{ github.run_id }}
-                  labels: |
-                      org.opencontainers.image.revision=${{ github.sha }}
-                      org.opencontainers.image.version=${{ steps.tag-config.outputs.version_label }}
-                  cache-from: type=gha,scope=${{ matrix.cache_scope }}
-                  # ignore-error: a cache-write failure must not fail a leg whose image built successfully.
-                  cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }},ignore-error=true
-                  # ARM64 disabled due to QEMU emulation issues with npm packages
-                  platforms: linux/amd64
-
-            - name: Container-layout import smoke test (${{ matrix.id }})
-              if: ${{ matrix.smoke_import != '' }}
-              run: |
-                  PYTHON_BINARY=python
-                  SMOKE_USER="${{ matrix.smoke_user }}"
-                  USER_ARGS=()
-                  if [ "${{ matrix.id }}" = "audio-analyzer" ]; then
-                    PYTHON_BINARY=python3
-                  fi
-                  if [ -n "${SMOKE_USER}" ]; then
-                    USER_ARGS=(--user "${SMOKE_USER}")
-                  fi
-
-                  if ! docker run --rm \
-                    "${USER_ARGS[@]}" \
-                    --entrypoint "${PYTHON_BINARY}" \
-                    "soundspan-smoke-${{ matrix.id }}:${{ github.run_id }}" \
-                    -c "${{ matrix.smoke_import }}"; then
-                    echo "Container-layout import smoke test failed for ${{ matrix.id }}." >&2
-                    exit 1
-                  fi
-
-            # Push the exact image that passed the smoke test, never a rebuild. The
-            # last push wins when several runs publish the same tag, so every tag
-            # still points to a smoke-tested image.
-            # Accepted trade-off: plain docker push emits no buildx provenance
-            # attestation for these four sidecar images.
-            - name: Promote smoke-tested image
-              if: ${{ matrix.smoke_import != '' }}
+            # The last writer wins when several runs publish the same tag. Every tag
+            # still points to images that passed their smoke tests.
+            - name: Tag the tested images
+              env:
+                  IMAGE_REPO: ${{ steps.tag-config.outputs.image_repo }}
+                  TAGS: ${{ steps.tag-config.outputs.tags }}
               run: |
                   set -euo pipefail
-                  SMOKE_IMAGE="soundspan-smoke-${{ matrix.id }}:${{ github.run_id }}"
-                  while IFS= read -r tag; do
-                    if [ -z "${tag}" ]; then
-                      continue
+                  SOURCES=()
+                  for ARCH in amd64 arm64; do
+                    if [ ! -s "digests/${ARCH}" ]; then
+                      echo "No tested ${ARCH} image. Nothing is published." >&2
+                      exit 1
                     fi
-                    docker tag "${SMOKE_IMAGE}" "${tag}"
-                    docker push "${tag}"
-                  done <<'EOF'
-                  ${{ steps.tag-config.outputs.tags }}
-                  EOF
-
-            - name: Build and push image (with target)
-              if: ${{ matrix.target != '' }}
-              uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-              with:
-                  context: ${{ matrix.context }}
-                  file: ${{ matrix.file }}
-                  build-contexts: ${{ matrix.build_contexts }}
-                  target: ${{ matrix.target }}
-                  push: true
-                  build-args: ${{ steps.build-inputs.outputs.build_args }}
-                  # Pass HF_TOKEN straight from the secrets context to the build-secret
-                  # mount; never transit GITHUB_OUTPUT/step outputs. False legs mount no
-                  # secret; an unset token mounts empty exactly as before.
-                  secrets: ${{ matrix.include_hf_token && format('hf_token={0}', secrets.HF_TOKEN) || '' }}
-                  tags: ${{ steps.tag-config.outputs.tags }}
-                  labels: |
-                      org.opencontainers.image.revision=${{ github.sha }}
-                      org.opencontainers.image.version=${{ steps.tag-config.outputs.version_label }}
-                  cache-from: type=gha,scope=${{ matrix.cache_scope }}
-                  # ignore-error: a cache-write failure must not fail a leg whose image already pushed (#66).
-                  cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }},ignore-error=true
-                  # ARM64 disabled due to QEMU emulation issues with npm packages
-                  platforms: linux/amd64
-
-            - name: Build and push image
-              if: ${{ matrix.target == '' && matrix.smoke_import == '' }}
-              uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-              with:
-                  context: ${{ matrix.context }}
-                  file: ${{ matrix.file }}
-                  build-contexts: ${{ matrix.build_contexts }}
-                  push: true
-                  build-args: ${{ steps.build-inputs.outputs.build_args }}
-                  # Pass HF_TOKEN straight from the secrets context to the build-secret
-                  # mount; never transit GITHUB_OUTPUT/step outputs. False legs mount no
-                  # secret; an unset token mounts empty exactly as before.
-                  secrets: ${{ matrix.include_hf_token && format('hf_token={0}', secrets.HF_TOKEN) || '' }}
-                  tags: ${{ steps.tag-config.outputs.tags }}
-                  labels: |
-                      org.opencontainers.image.revision=${{ github.sha }}
-                      org.opencontainers.image.version=${{ steps.tag-config.outputs.version_label }}
-                  cache-from: type=gha,scope=${{ matrix.cache_scope }}
-                  # ignore-error: a cache-write failure must not fail a leg whose image already pushed (#66).
-                  cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }},ignore-error=true
-                  # ARM64 disabled due to QEMU emulation issues with npm packages
-                  platforms: linux/amd64
+                    SOURCES+=("${IMAGE_REPO}@$(cat "digests/${ARCH}")")
+                  done
+                  while IFS= read -r tag; do
+                    [ -n "${tag}" ] || continue
+                    docker buildx imagetools create --tag "${tag}" "${SOURCES[@]}"
+                  done <<< "${TAGS}"

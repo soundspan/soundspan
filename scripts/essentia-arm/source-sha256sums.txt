@@ -1,0 +1,11 @@
+# Source archives of the static libraries in the wheel. The upstream recipes
+# download some of them over plain HTTP and verify none.
+a1aad8fa3b8b18b78d3755b3767faff9abb67242e01b478ec9a64e190f335e1c  chromaprint-1.5.1.tar.gz
+d56fbad95abf993f8af608484729e3d87ef611dd85b3380a8bad1d5cbc373a57  eigen-3.3.7.tar.gz
+9a6e57a446b671012612aaeb9df5126794d5ac8f2015ca220934f99a6a4e0601  ffmpeg-7.1.1.tar.gz
+56c932549852cddcfafdab3820b0200c7742675be92179e59e6215b340e26467  fftw-3.3.10.tar.gz
+ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e  lame-3.100.tar.gz
+0a7eb168e2f21353fb6d84da152e4512126f7dc48ccb0be80578c565413444c1  libsamplerate-0.1.9.tar.gz
+b6d1a5a610aae6ff39d93de5efd0fdc787aa9e9dc1e7026fa4c961b26563526b  taglib-1.11.1.tar.gz
+fa87ee8fb7b936ec04457bc044cd561155e1000a4d25029867752e543c2d3bef  yaml-0.1.5.tar.gz
+91844808532e5ce316b3c010929493c0244f3d37593afd6de04f71821d5136d9  zlib-1.2.12.tar.gz
