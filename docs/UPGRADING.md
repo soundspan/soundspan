@@ -168,7 +168,7 @@ Deletions and downloads behave differently in some places:
 - Deleting an artist removes the files of its tracks, also files that you added
   yourself, and folders that are empty afterwards. Artwork,
   playlists, and files that are new or changed since the last scan stay on disk.
-  Lidarr stops managing the artist and deletes nothing itself. If soundspan cannot
+  soundspan asks Lidarr to stop managing the artist, and Lidarr deletes nothing itself. If soundspan cannot
   write to the music folder, delete the files yourself, or the next scan adds
   them again.
 - A TIDAL download keeps a file that is already there. To get a song in another
@@ -219,8 +219,9 @@ A separate worker waits up to 15 minutes for the migrations of its release, and
 then stops with an error. If you set `RUN_DB_MIGRATIONS_ON_STARTUP=false`, run
 `npm run db:migrate` from the upgraded backend before you start the services.
 
-The split Compose containers run as `SOUNDSPAN_UID` and `SOUNDSPAN_GID`, `1000`
-by default, and join group `0`, except YouTube Music. You do not need to act when you keep the
+In the split Compose stack, the soundspan containers run as `SOUNDSPAN_UID` and
+`SOUNDSPAN_GID`, `1000` by default. All but YouTube Music also join group `0`.
+PostgreSQL and Redis keep their own users. You do not need to act when you keep the
 defaults. Before you change the IDs, change the owner of the volumes: see
 [File ownership](DEPLOYMENT.md#file-ownership-uid-and-gid). If you added your own
 `user:` override, remove it.

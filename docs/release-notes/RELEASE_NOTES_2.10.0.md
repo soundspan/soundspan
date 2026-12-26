@@ -88,7 +88,7 @@ None documented in this release.
 
 - New optional variables: `SOUNDSPAN_UID`, `SOUNDSPAN_GID` and `REQUESTS_FROM_PLAYS_PER_USER_PER_DAY` (default 500).
 - Failed downloads that do not belong to a running request of soundspan stay in the Lidarr queue. Remove them in Lidarr.
-- Automatically approved requests download under the oldest admin account. Albums that the library may already have still wait for a review.
+- Album requests that are approved automatically download under the oldest admin account. Albums that the library may already have still wait for a review.
 - If soundspan cannot write to the music folder, delete an artist's files yourself. Otherwise the next scan adds them again.
 - With `DISCOVERY_MODE=legacy`, albums that Discover Weekly downloaded before this upgrade become library albums at its next run, because nothing proves who added their files. Delete the ones you do not want.
 - New Prometheus metrics cover saved songs. See the [metric reference](https://github.com/soundspan/soundspan/blob/2.10.0/docs/observability/README.md).
