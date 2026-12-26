@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **ARM support.** All images run on 64-bit ARM Linux as well as on Intel and AMD, and Docker selects the correct one. Tempo, key and moods match on both in our test songs. See [supported hardware](docs/DEPLOYMENT.md#supported-hardware) (#915).
+
 ### Changed
 
 - **Newer base for the images.** The All-in-One, backend and frontend images use Debian 13. The audio analyzer and the All-in-One image run Python 3.14, NumPy 2 and Essentia 2.1b6.dev1438. Existing analysis and vibe data stay valid, and nothing is analyzed again. The All-in-One image also moves from Redis 7.0 to 8.0. Read [how to go back to an earlier version](docs/UPGRADING.md#unreleased-debian-13-images) before you downgrade it.

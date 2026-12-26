@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   trivy-image:
-    name: Trivy Image Scan (${{ matrix.name }})
+    name: Trivy Image Scan (${{ matrix.name }}, ${{ matrix.arch }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # non-blocking day one; ratchet to blocking in 1.10.0 (#59)
@@ -37,7 +37,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        arch: [amd64, arm64]
+        name:
+          - aio
+          - backend
+          - backend-worker
+          - frontend
+          - audio-analyzer
+          - vibe-provider-dclap
+          - tidal-streamer
+          - ytmusic-streamer
         include:
+          # The amd64 categories have no suffix, so their alert history continues.
+          - arch: arm64
+            category_suffix: -arm64
           - name: aio
             image: soundspan
           - name: backend
@@ -76,16 +89,22 @@ jobs:
           # Skip gracefully: a matrix entry can outrun what's actually been
           # published (e.g. a brand-new image name), so don't hard-fail --
           # just note it and move on.
-          if docker manifest inspect "${IMAGE_REF}" >/dev/null 2>&1; then
+          # An image without an index is a single amd64 image.
+          PLATFORMS=$(docker manifest inspect "${IMAGE_REF}" 2>/dev/null \
+            | jq -r '.manifests[]?.platform.architecture // empty' || true)
+          if grep -qx "${{ matrix.arch }}" <<< "${PLATFORMS:-amd64}" \
+            && docker manifest inspect "${IMAGE_REF}" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::${IMAGE_REF} not found in GHCR yet, skipping scan."
+            echo "::warning::${IMAGE_REF} (${{ matrix.arch }}) not found in GHCR yet, skipping scan."
           fi
 
       - name: Run Trivy image scan
         if: steps.check.outputs.exists == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/${{ matrix.arch }}
         with:
           scan-type: image
           image-ref: ${{ steps.check.outputs.image_ref }}
@@ -103,13 +122,13 @@ jobs:
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-image-${{ matrix.name }}.sarif
-          category: trivy-image-${{ matrix.name }}
+          category: trivy-image-${{ matrix.name }}${{ matrix.category_suffix }}
 
       - name: Publish finding count to job summary
         if: always()
         run: |
           {
-            echo "## Trivy Image Scan: ${{ matrix.image }}:latest"
+            echo "## Trivy Image Scan: ${{ matrix.image }}:latest (${{ matrix.arch }})"
             echo ""
             if [ "${{ steps.check.outputs.exists }}" != "true" ]; then
               echo "Image not found in GHCR yet -- skipped."
@@ -117,7 +136,7 @@ jobs:
               COUNT=$(python3 -c "import json; d=json.load(open('trivy-image-${{ matrix.name }}.sarif')); print(sum(len(r.get('results', [])) for r in d.get('runs', [])))")
               echo "Findings (CRITICAL/HIGH, ignore-unfixed, after .trivyignore): **${COUNT}**"
               echo ""
-              echo "Full results: Security tab, category \`trivy-image-${{ matrix.name }}\`."
+              echo "Full results: Security tab, category \`trivy-image-${{ matrix.name }}${{ matrix.category_suffix }}\`."
             else
               echo "No SARIF output produced."
             fi

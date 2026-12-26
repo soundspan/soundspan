@@ -2,6 +2,16 @@
 # Contains: Backend, Frontend, PostgreSQL, Redis, Audio Analyzer, DCLAP Vibe Provider
 # Usage: docker run -d -p 3030:3030 -v /path/to/music:/music ghcr.io/soundspan/soundspan-aio:latest
 
+# PyPI has an Essentia wheel for amd64 only. The ARM64 build takes the wheel that
+# soundspan builds from source; the amd64 build does not download it.
+FROM scratch AS essentia-wheel-amd64
+WORKDIR /wheels
+WORKDIR /licenses
+
+FROM ghcr.io/soundspan/soundspan-essentia-arm64:2.1b6.dev1485-cp314-1@sha256:7cf7acf14201e4576393f89ed804c560b91533c3ec5a59bff9fdf4c0928ca9af AS essentia-wheel-arm64
+
+FROM essentia-wheel-${TARGETARCH} AS essentia-wheel
+
 # Debian ships an older Python than the analyzer needs, so take the interpreter
 # from the official image. Both images use the same Debian release.
 FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS python
@@ -88,9 +98,11 @@ WORKDIR /app/audio-analyzer
 # `tensorflow` package: MusiCNN runs through the TensorFlow C runtime bundled in
 # the Essentia wheel (#717). Regenerate: see the lock header.
 COPY requirements-aio.lock /tmp/requirements-aio.lock
-RUN python3 -m pip install --no-cache-dir \
-    --require-hashes -r /tmp/requirements-aio.lock \
-    && rm -f /tmp/requirements-aio.lock \
+COPY --from=essentia-wheel /wheels/ /tmp/essentia-arm64/
+COPY --from=essentia-wheel /licenses/ /app/licenses/essentia-arm64/
+COPY services/audio-analyzer/essentia-arm64/SHA256SUMS services/audio-analyzer/essentia-arm64/install.sh /tmp/essentia-arm64/
+RUN /tmp/essentia-arm64/install.sh /tmp/requirements-aio.lock /tmp/essentia-arm64 \
+    && rm -rf /tmp/requirements-aio.lock /tmp/essentia-arm64 \
     && python3 -c "import numpy, onnxruntime; import importlib.util as i; assert i.find_spec('essentia'); assert i.find_spec('tensorflow') is None" \
     && python3 -m pip uninstall -y pip
 

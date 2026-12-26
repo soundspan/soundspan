@@ -1,0 +1,347 @@
+name: Build and Publish One Image
+
+# Build one image for amd64 and arm64, test both, and only then add the tags.
+# image-builds.yml calls this workflow for each image.
+on:
+    workflow_call:
+        inputs:
+            id:
+                description: "Short image id for artifacts and caches"
+                type: string
+                required: true
+            release_tag:
+                description: "Validated release tag. Empty for a branch build"
+                type: string
+                default: ""
+            publish:
+                description: "Point the image tags to the tested build"
+                type: boolean
+                required: true
+            image_name:
+                description: "Suffix of the image name. Empty for the All-in-One image"
+                type: string
+                default: ""
+            alias_image_name:
+                description: "Second image name that gets the same tags"
+                type: string
+                default: ""
+            context:
+                type: string
+                default: ""
+            file:
+                type: string
+                default: ""
+            target:
+                type: string
+                default: ""
+            build_contexts:
+                type: string
+                default: ""
+            include_hf_token:
+                type: boolean
+                default: false
+            needs_node:
+                type: boolean
+                default: false
+            include_frontend_build_args:
+                type: boolean
+                default: false
+            smoke_runtime:
+                description: "Interpreter of smoke_import: node or python3"
+                type: string
+                default: ""
+            smoke_import:
+                description: "Code that must run in the image"
+                type: string
+                default: ""
+            smoke_user:
+                type: string
+                default: ""
+            smoke_startup:
+                description: "Start the image and wait until it is healthy"
+                type: boolean
+                default: false
+            smoke_services:
+                description: "Supervisor services that must run after startup"
+                type: string
+                default: ""
+        secrets:
+            HF_TOKEN:
+                required: false
+
+jobs:
+    build:
+        name: Build ${{ matrix.arch }}
+        runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+        timeout-minutes: 60
+        strategy:
+            fail-fast: false
+            matrix:
+                arch: [amd64, arm64]
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - id: lower-repo
+              name: Job env setup (repo name)
+              run: |
+                  echo "GHCR_REPO=ghcr.io/${GITHUB_REPOSITORY@L}" >> "$GITHUB_ENV"
+
+            - name: Checkout code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Set up Node.js
+              if: ${{ inputs.needs_node }}
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: "24"
+
+            - name: Set up Buildx
+              uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+              with:
+                  cleanup: true
+
+            - name: Login to GitHub Container Registry
+              uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Get short SHA
+              id: sha
+              # git rev-parse --short picks a length per clone, so matrix legs can disagree.
+              run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+            - name: Determine image metadata
+              id: image-meta
+              run: |
+                  IMAGE_NAME="${{ inputs.image_name }}"
+                  IMAGE_REPO="${GHCR_REPO}${IMAGE_NAME:+-${IMAGE_NAME}}"
+                  echo "image_repo=${IMAGE_REPO}" >> "$GITHUB_OUTPUT"
+
+                  if [ "${GITHUB_EVENT_NAME}" = "release" ]; then
+                    RELEASE_TAG="${{ inputs.release_tag }}"
+                    if [ -z "${RELEASE_TAG}" ]; then
+                      echo "Release tag is missing." >&2
+                      exit 1
+                    fi
+                    {
+                      echo "version_label=${RELEASE_TAG}"
+                      echo "frontend_build_type=release"
+                      echo "frontend_app_version=${RELEASE_TAG}"
+                    } >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+
+                  CHANNEL="develop"
+                  if [ "${GITHUB_REF_NAME}" = "main" ]; then
+                    CHANNEL="main"
+                  fi
+                  {
+                    echo "version_label=${CHANNEL}-${{ steps.sha.outputs.short }}"
+                    echo "frontend_build_type=nightly"
+                    echo "frontend_app_version="
+                  } >> "$GITHUB_OUTPUT"
+
+            - name: Prepare optional build inputs
+              id: build-inputs
+              run: |
+                  {
+                    echo "build_args<<EOF"
+                    # Change the cache key at the first apt layer on every release.
+                    # Preserve the Node build cache and ordinary push builds.
+                    if [ "$GITHUB_EVENT_NAME" = "release" ]; then
+                      echo "DEBIAN_REFRESH=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+                    fi
+                    if [ "${{ inputs.include_frontend_build_args }}" = "true" ]; then
+                      echo "NEXT_PUBLIC_BUILD_TYPE=${{ steps.image-meta.outputs.frontend_build_type }}"
+                      echo "NEXT_PUBLIC_APP_VERSION=${{ steps.image-meta.outputs.frontend_app_version }}"
+                    fi
+                    echo "EOF"
+                  } >> "$GITHUB_OUTPUT"
+
+            # Push by digest only. The registry stores the image, but no tag points to it
+            # until the publish job runs, so pulls by tag never get an untested image.
+            - name: Build and push image without a tag
+              id: build
+              uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+              with:
+                  context: ${{ inputs.context }}
+                  file: ${{ inputs.file }}
+                  build-contexts: ${{ inputs.build_contexts }}
+                  target: ${{ inputs.target }}
+                  build-args: ${{ steps.build-inputs.outputs.build_args }}
+                  # Pass HF_TOKEN straight from the secrets context to the build-secret
+                  # mount; never transit GITHUB_OUTPUT/step outputs. False legs mount no
+                  # secret; an unset token mounts empty exactly as before.
+                  secrets: ${{ inputs.include_hf_token && format('hf_token={0}', secrets.HF_TOKEN) || '' }}
+                  labels: |
+                      org.opencontainers.image.revision=${{ github.sha }}
+                      org.opencontainers.image.version=${{ steps.image-meta.outputs.version_label }}
+                  cache-from: type=gha,scope=${{ inputs.id }}-${{ matrix.arch }}
+                  # ignore-error: a cache-write failure must not fail a leg whose image already pushed (#66).
+                  cache-to: type=gha,mode=max,scope=${{ inputs.id }}-${{ matrix.arch }},ignore-error=true
+                  platforms: linux/${{ matrix.arch }}
+                  outputs: type=image,name=${{ steps.image-meta.outputs.image_repo }},push-by-digest=true,name-canonical=true,push=true
+
+            - name: Container-layout import smoke test
+              if: ${{ inputs.smoke_import != '' }}
+              env:
+                  IMAGE: ${{ steps.image-meta.outputs.image_repo }}@${{ steps.build.outputs.digest }}
+                  SMOKE_IMPORT: ${{ inputs.smoke_import }}
+                  SMOKE_USER: ${{ inputs.smoke_user }}
+                  SMOKE_RUNTIME: ${{ inputs.smoke_runtime || 'python3' }}
+              run: |
+                  USER_ARGS=()
+                  if [ -n "${SMOKE_USER}" ]; then
+                    USER_ARGS=(--user "${SMOKE_USER}")
+                  fi
+                  if [ "${SMOKE_RUNTIME}" = "node" ]; then
+                    COMMAND=(node --eval)
+                  else
+                    COMMAND=(python3 -c)
+                  fi
+                  docker run --rm "${USER_ARGS[@]}" --entrypoint "${COMMAND[0]}" "${IMAGE}" \
+                    "${COMMAND[1]}" "${SMOKE_IMPORT}"
+
+            - name: Startup smoke test
+              if: ${{ inputs.smoke_startup }}
+              env:
+                  IMAGE: ${{ steps.image-meta.outputs.image_repo }}@${{ steps.build.outputs.digest }}
+                  SERVICES: ${{ inputs.smoke_services }}
+              run: |
+                  read -ra SERVICE_ARGS <<< "${SERVICES}"
+                  ./scripts/ci/image-startup-smoke.sh "${IMAGE}" "${SERVICE_ARGS[@]}"
+
+            - name: Record the tested digest
+              env:
+                  DIGEST: ${{ steps.build.outputs.digest }}
+              run: |
+                  mkdir -p digests
+                  printf '%s' "${DIGEST}" > "digests/${{ matrix.arch }}"
+
+            - name: Upload the tested digest
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  # The dots keep "backend" apart from "backend-worker" in the download pattern.
+                  name: digest.${{ inputs.id }}.${{ matrix.arch }}
+                  path: digests/${{ matrix.arch }}
+                  if-no-files-found: error
+                  # A rerun of a failed leg replaces its earlier digest.
+                  overwrite: true
+                  # GitHub allows a rerun for 30 days.
+                  retention-days: 30
+
+    publish:
+        name: Publish
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        needs: [build]
+        if: ${{ inputs.publish }}
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - name: Job env setup (repo name)
+              run: |
+                  echo "GHCR_REPO=ghcr.io/${GITHUB_REPOSITORY@L}" >> "$GITHUB_ENV"
+
+            - name: Download the tested digests
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: digest.${{ inputs.id }}.*
+                  path: digests
+                  merge-multiple: true
+
+            - name: Set up Buildx
+              uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+            - name: Login to GitHub Container Registry
+              uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Get short SHA
+              id: sha
+              run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+            - name: Determine image tags
+              id: tag-config
+              run: |
+                  IMAGE_NAME="${{ inputs.image_name }}"
+                  IMAGE_REPO="${GHCR_REPO}${IMAGE_NAME:+-${IMAGE_NAME}}"
+                  echo "image_repo=${IMAGE_REPO}" >> "$GITHUB_OUTPUT"
+
+                  ALIAS_IMAGE_NAME="${{ inputs.alias_image_name }}"
+                  ALIAS_IMAGE_REPO=""
+                  if [ -n "${ALIAS_IMAGE_NAME}" ]; then
+                    ALIAS_IMAGE_REPO="${GHCR_REPO}-${ALIAS_IMAGE_NAME}"
+                  fi
+
+                  emit_tag() {
+                    local tag="$1"
+                    echo "${IMAGE_REPO}:${tag}"
+                    if [ -n "${ALIAS_IMAGE_REPO}" ]; then
+                      echo "${ALIAS_IMAGE_REPO}:${tag}"
+                    fi
+                  }
+
+                  if [ "${GITHUB_EVENT_NAME}" = "release" ]; then
+                    RELEASE_TAG="${{ inputs.release_tag }}"
+                    if [ -z "${RELEASE_TAG}" ]; then
+                      echo "Release tag is missing." >&2
+                      exit 1
+                    fi
+
+                    if [[ "${RELEASE_TAG}" == *-* ]]; then
+                      {
+                        echo "tags<<EOF"
+                        emit_tag "${RELEASE_TAG}"
+                        echo "EOF"
+                      } >> "$GITHUB_OUTPUT"
+                    else
+                      {
+                        echo "tags<<EOF"
+                        emit_tag "latest"
+                        emit_tag "${RELEASE_TAG}"
+                        echo "EOF"
+                      } >> "$GITHUB_OUTPUT"
+                    fi
+                  else
+                    if [ "${GITHUB_REF_NAME}" = "main" ]; then
+                      CHANNEL="main"
+                    else
+                      CHANNEL="develop"
+                    fi
+
+                    {
+                      echo "tags<<EOF"
+                      emit_tag "${CHANNEL}"
+                      emit_tag "${CHANNEL}-${{ steps.sha.outputs.short }}"
+                      echo "EOF"
+                    } >> "$GITHUB_OUTPUT"
+                  fi
+
+            # The last writer wins when several runs publish the same tag. Every tag
+            # still points to images that passed their smoke tests.
+            - name: Tag the tested images
+              env:
+                  IMAGE_REPO: ${{ steps.tag-config.outputs.image_repo }}
+                  TAGS: ${{ steps.tag-config.outputs.tags }}
+              run: |
+                  set -euo pipefail
+                  SOURCES=()
+                  for ARCH in amd64 arm64; do
+                    if [ ! -s "digests/${ARCH}" ]; then
+                      echo "No tested ${ARCH} image. Nothing is published." >&2
+                      exit 1
+                    fi
+                    SOURCES+=("${IMAGE_REPO}@$(cat "digests/${ARCH}")")
+                  done
+                  while IFS= read -r tag; do
+                    [ -n "${tag}" ] || continue
+                    docker buildx imagetools create --tag "${tag}" "${SOURCES[@]}"
+                  done <<< "${TAGS}"

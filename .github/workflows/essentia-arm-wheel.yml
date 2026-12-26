@@ -1,0 +1,285 @@
+name: Essentia ARM Wheel
+
+# Builds the Linux aarch64 essentia-tensorflow wheel from source and compares its
+# analysis results with the published amd64 wheel. Upstream publishes no aarch64
+# wheel (MTG/essentia#1542). This workflow publishes nothing outside its own run.
+# docs/DEPLOYMENT.md has the procedure to publish a wheel that passed. #1296 tracks
+# the switch to an official wheel.
+on:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        # An explicit bash adds pipefail, so a failure before "| tee" fails the step.
+        shell: bash
+
+concurrency:
+    group: essentia-arm-wheel-${{ github.ref }}
+    cancel-in-progress: true
+
+env:
+    # The last commit of MTG/essentia#1542 before its rebase onto the ONNX build,
+    # which fails on ARM. Its aarch64 wheel jobs passed in upstream CI.
+    ESSENTIA_COMMIT: b0471014132a3ad5707a2cc32fe8e3dcac342b9f
+    ESSENTIA_AUDIO_COMMIT: 4c874103641d5b1146471210ad3e6761d3bef0c4
+    LIBROSA_DATA_COMMIT: d151e0470d92f6bd3c8822e0f255e4376bdf6184
+
+jobs:
+    build-wheel:
+        name: Build aarch64 wheel
+        runs-on: ubuntu-24.04-arm
+        timeout-minutes: 45
+        steps:
+            - name: Checkout Essentia
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  repository: MTG/essentia
+                  ref: ${{ env.ESSENTIA_COMMIT }}
+                  # The wheel version comes from git describe.
+                  fetch-depth: 0
+                  fetch-tags: true
+                  persist-credentials: false
+
+            - name: Fetch the source checksums
+              env:
+                  RAW: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}
+              run: |
+                  mkdir -p /tmp/soundspan/scripts/essentia-arm
+                  curl -fsSL --retry 3 --max-time 60 -o /tmp/soundspan/scripts/essentia-arm/source-sha256sums.txt \
+                    "$RAW/scripts/essentia-arm/source-sha256sums.txt"
+
+            - name: Build static dependencies
+              run: |
+                  set -euo pipefail
+                  IMAGE=$(python3 -c 'import tomllib; print(tomllib.load(open("cibuildwheel-tensorflow.toml", "rb"))["tool"]["cibuildwheel"]["linux"]["manylinux-aarch64-image"])')
+                  # Verify every source archive right after its download. sha256sum fails
+                  # when no listed file is present, so an unlisted archive stops the build.
+                  cp /tmp/soundspan/scripts/essentia-arm/source-sha256sums.txt packaging/debian_3rdparty/
+                  sed -i '/^curl /a sha256sum --check --strict --ignore-missing ../source-sha256sums.txt' packaging/debian_3rdparty/build_*.sh
+                  test "$(grep -l source-sha256sums packaging/debian_3rdparty/build_*.sh | wc -l)" -ge 9
+                  docker run --rm --volume "$PWD":/project --workdir /project "$IMAGE" \
+                    ./packaging/build_3rdparty_static_aarch64_manylinux.sh > deps.log 2>&1 \
+                    || { tail -n 200 deps.log; exit 1; }
+                  sudo chown -R "$(id -u):$(id -g)" packaging/debian_3rdparty
+
+            - name: Build wheel
+              env:
+                  CIBW_BUILD: cp314-manylinux_aarch64
+              run: |
+                  set -euo pipefail
+                  # The upstream test skips its own model when the file is empty. The
+                  # parity jobs run the MusiCNN models that soundspan uses.
+                  : > discogs-effnet-bs64-1.pb
+                  python3 -m venv /tmp/cibw
+                  /tmp/cibw/bin/pip install --quiet cibuildwheel==3.2.1
+                  /tmp/cibw/bin/cibuildwheel --config-file cibuildwheel-tensorflow.toml
+                  sha256sum wheelhouse/*.whl | tee -a "$GITHUB_STEP_SUMMARY"
+
+            - name: Check library alignment
+              # Raspberry Pi 5 kernels use 16 KiB pages. The glibc loader rejects a library
+              # when the declared segment alignment is not a multiple of the page size.
+              run: |
+                  set -euo pipefail
+                  mkdir /tmp/wheel && unzip -q wheelhouse/*.whl -d /tmp/wheel
+                  find /tmp/wheel -name '*.so*' -type f -print0 > /tmp/libs
+                  test -s /tmp/libs
+                  BAD=0
+                  while IFS= read -r -d '' lib; do
+                    MIN=$(readelf -lW "$lib" | awk '$1 == "LOAD" {print $NF}' | while read -r a; do echo $((a)); done | sort -n | head -n 1)
+                    echo "${MIN} $(basename "$lib")"
+                    [ "$MIN" -ge 16384 ] || BAD=1
+                  done < /tmp/libs
+                  if [ "$BAD" -ne 0 ]; then
+                    echo "::error::A library in the wheel is not aligned for 16 KiB pages."
+                    exit 1
+                  fi
+
+            - name: Upload wheel
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: essentia-wheel-aarch64
+                  path: wheelhouse/*.whl
+                  if-no-files-found: error
+
+    analyze-amd64:
+        name: Analyze songs (amd64, published wheel)
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Fetch test songs
+              run: |
+                  set -euo pipefail
+                  fetch() {
+                    git init -q "$1"
+                    git -C "$1" fetch -q --depth 1 "https://github.com/$2" "$3"
+                    git -C "$1" checkout -q FETCH_HEAD
+                  }
+                  fetch /tmp/essentia-audio MTG/essentia-audio "$ESSENTIA_AUDIO_COMMIT" &
+                  AUDIO_PID=$!
+                  fetch /tmp/librosa-data librosa/data "$LIBROSA_DATA_COMMIT" &
+                  LIBROSA_PID=$!
+                  wait "$AUDIO_PID"
+                  wait "$LIBROSA_PID"
+                  mkdir -p songs results essentia-wheel
+                  find /tmp/essentia-audio/recorded -maxdepth 1 -type f -exec cp -t songs {} +
+                  cp -L /tmp/librosa-data/audio/*.hq.ogg songs/
+
+            - name: Build test image
+              run: docker build -f scripts/essentia-arm/Dockerfile.parity -t essentia-parity .
+
+            - name: Analyze songs
+              run: |
+                  docker run --rm --init --user "$(id -u)" -e HOME=/tmp --network none \
+                    -v "$PWD/songs:/audio:ro" -v "$PWD/results:/out" essentia-parity \
+                    python3 analysis_parity.py analyze /audio --label amd64 --output /out/amd64.json
+
+            - name: Upload results
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: results-amd64
+                  path: results/amd64.json
+                  if-no-files-found: error
+
+    analyze-arm64:
+        name: Analyze songs (arm64, built wheel)
+        needs: build-wheel
+        runs-on: ubuntu-24.04-arm
+        timeout-minutes: 20
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Fetch test songs
+              run: |
+                  set -euo pipefail
+                  fetch() {
+                    git init -q "$1"
+                    git -C "$1" fetch -q --depth 1 "https://github.com/$2" "$3"
+                    git -C "$1" checkout -q FETCH_HEAD
+                  }
+                  fetch /tmp/essentia-audio MTG/essentia-audio "$ESSENTIA_AUDIO_COMMIT" &
+                  AUDIO_PID=$!
+                  fetch /tmp/librosa-data librosa/data "$LIBROSA_DATA_COMMIT" &
+                  LIBROSA_PID=$!
+                  wait "$AUDIO_PID"
+                  wait "$LIBROSA_PID"
+                  mkdir -p songs results essentia-wheel
+                  find /tmp/essentia-audio/recorded -maxdepth 1 -type f -exec cp -t songs {} +
+                  cp -L /tmp/librosa-data/audio/*.hq.ogg songs/
+
+            - name: Download wheel
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: essentia-wheel-aarch64
+                  path: essentia-wheel
+
+            - name: Build test image
+              run: docker build -f scripts/essentia-arm/Dockerfile.parity -t essentia-parity .
+
+            - name: Analyze songs
+              run: |
+                  docker run --rm --init --user "$(id -u)" -e HOME=/tmp --network none \
+                    -v "$PWD/songs:/audio:ro" -v "$PWD/results:/out" essentia-parity \
+                    python3 analysis_parity.py analyze /audio --label arm64 --output /out/arm64.json
+
+            - name: Upload results
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: results-arm64
+                  path: results/arm64.json
+                  if-no-files-found: error
+
+    raspberry-pi-4:
+        name: Analyze a song on an emulated Raspberry Pi 4 CPU
+        needs: build-wheel
+        runs-on: ubuntu-24.04-arm
+        timeout-minutes: 30
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Fetch test songs
+              run: |
+                  set -euo pipefail
+                  fetch() {
+                    git init -q "$1"
+                    git -C "$1" fetch -q --depth 1 "https://github.com/$2" "$3"
+                    git -C "$1" checkout -q FETCH_HEAD
+                  }
+                  fetch /tmp/essentia-audio MTG/essentia-audio "$ESSENTIA_AUDIO_COMMIT" &
+                  AUDIO_PID=$!
+                  fetch /tmp/librosa-data librosa/data "$LIBROSA_DATA_COMMIT" &
+                  LIBROSA_PID=$!
+                  wait "$AUDIO_PID"
+                  wait "$LIBROSA_PID"
+                  mkdir -p songs results essentia-wheel
+                  find /tmp/essentia-audio/recorded -maxdepth 1 -type f -exec cp -t songs {} +
+                  cp -L /tmp/librosa-data/audio/*.hq.ogg songs/
+
+            - name: Download wheel
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: essentia-wheel-aarch64
+                  path: essentia-wheel
+
+            - name: Build test image
+              run: docker build -f scripts/essentia-arm/Dockerfile.parity -t essentia-parity .
+
+            - name: Prove that the emulator rejects newer instructions
+              run: |
+                  set -euo pipefail
+                  mkdir control
+                  printf '%s\n' 'int main(void) { long v = 0; __asm__ volatile("mov x1, #1\n ldadd x1, x2, [%0]" : : "r"(&v) : "x1", "x2", "memory"); return v != 1; }' > control/lse.c
+                  gcc -march=armv8.1-a -static -o control/lse control/lse.c
+                  # Without --init the emulator is PID 1, which ignores its own fatal signal.
+                  RUN=(docker run --rm --init -v "$PWD/control:/control:ro" essentia-parity)
+                  "${RUN[@]}" /control/lse
+                  "${RUN[@]}" qemu-aarch64 -cpu max /control/lse
+                  STATUS=0
+                  "${RUN[@]}" qemu-aarch64 -cpu cortex-a72 /control/lse || STATUS=$?
+                  # 132 is 128 + SIGILL. Any other status proves nothing about the CPU.
+                  [ "$STATUS" -eq 132 ] || { echo "Expected status 132, got ${STATUS}." >&2; exit 1; }
+
+            - name: Analyze one song
+              # One process only: a child process would run on the real CPU.
+              run: |
+                  docker run --rm --init --user "$(id -u)" -e HOME=/tmp --network none \
+                    -v "$PWD/songs:/audio:ro" -v "$PWD/results:/out" essentia-parity \
+                    qemu-aarch64 -cpu cortex-a72 /usr/local/bin/python3 analysis_parity.py \
+                    analyze /audio/dubstep.wav --workers 0 --label cortex-a72 --output /out/cortex-a72.json
+                  cat results/cortex-a72.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+    compare:
+        name: Compare results
+        needs: [analyze-amd64, analyze-arm64]
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Download results
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: results-*
+                  path: results
+                  merge-multiple: true
+
+            - name: Compare
+              run: |
+                  python3 scripts/essentia-arm/analysis_parity.py compare \
+                    results/amd64.json results/arm64.json | tee -a "$GITHUB_STEP_SUMMARY"

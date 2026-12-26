@@ -7,6 +7,7 @@ import path from "node:path";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const modelMirrorDirectory = "services/audio-analyzer/models";
+const essentiaWheelDirectory = "services/audio-analyzer/essentia-arm64";
 const dockerfilePaths = [
     "Dockerfile",
     "backend/Dockerfile",
@@ -16,6 +17,7 @@ const dockerfilePaths = [
     "services/ytmusic-streamer/Dockerfile",
     "services/vibe-provider-dclap/Dockerfile",
     `${modelMirrorDirectory}/Dockerfile`,
+    `${essentiaWheelDirectory}/Dockerfile`,
 ];
 
 const serviceDockerfilePaths = [
@@ -48,7 +50,8 @@ const chartComponentDockerfiles = new Map([
 ]);
 
 // Local directories that image-builds.yml, Compose and Bake pass as named contexts.
-const namedBuildContexts = new Set(["media-metadata-contract"]);
+// The publishing procedure of the Essentia wheel image passes "wheel".
+const namedBuildContexts = new Set(["media-metadata-contract", "wheel"]);
 
 const binaryPackageProviders = new Map([["pgrep", "procps"]]);
 
@@ -228,25 +231,25 @@ function dockerfileInstallsPackage(dockerfile, packageName) {
 }
 
 function dockerfileProvesBinary(relativePath, binary) {
-    const dockerfile = readRepoFile(relativePath);
-    const baseImages = fromImageReferences(dockerfile);
+    return runtimeStageProvesBinary(readRepoFile(relativePath), binary);
+}
 
-    // Fail closed on multi-stage files. Searching every stage could mistake a
-    // build-only package for a runtime binary; add explicit stage handling when
-    // a multi-stage chart image gains an exec probe.
-    assert.equal(
-        baseImages.length,
-        1,
-        `${relativePath}: exec-probe guard requires explicit runtime-stage handling`,
-    );
+function runtimeStageProvesBinary(dockerfile, binary) {
+    // Only the last stage reaches the image. A package that an earlier stage
+    // installs is not available at runtime.
+    const runtimeStage = dockerfileStages(dockerfile).at(-1);
     const packageName = binaryPackageProviders.get(binary);
-    if (packageName && dockerfileInstallsPackage(dockerfile, packageName)) {
+    if (
+        packageName &&
+        dockerfileInstallsPackage(runtimeStage.text, packageName)
+    ) {
         return true;
     }
 
     return baseImageFamilyBinaries.some(
         (family) =>
-            family.pattern.test(baseImages[0]) && family.binaries.has(binary),
+            family.pattern.test(runtimeStage.base) &&
+            family.binaries.has(binary),
     );
 }
 
@@ -989,6 +992,24 @@ test("15. final Node runtime stages remove npm tooling", () => {
             `${label}: runtime commands must not invoke npm or npx`,
         );
     }
+});
+
+test("13a. a build stage does not prove a runtime binary", () => {
+    const install = "RUN apt-get install -y procps";
+    const build = `FROM python:3.14-slim@sha256:0 AS build\n${install}`;
+
+    assert.equal(
+        runtimeStageProvesBinary(`${build}\nFROM scratch`, "pgrep"),
+        false,
+    );
+    assert.equal(
+        runtimeStageProvesBinary(`${build}\nFROM scratch`, "python3"),
+        false,
+    );
+    assert.equal(
+        runtimeStageProvesBinary(`FROM scratch AS a\n${build}`, "pgrep"),
+        true,
+    );
 });
 
 test("16. runtime images take the MusiCNN models from one verified mirror", () => {

@@ -22,7 +22,8 @@ jobs:
   publish-helm-chart:
     name: Package and Publish Helm Chart
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Longer than the wait for the images, so the wait can report what is missing.
+    timeout-minutes: 110
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,12 +83,15 @@ jobs:
             soundspan-vibe-provider-dclap
           )
 
-          max_wait_seconds=1800
+          # Tags appear only after an image is built and tested on both architectures.
+          max_wait_seconds=5400
           poll_interval_seconds=20
+
+          # One deadline for all images. A deadline for each image could outlast the job.
+          deadline=$(( $(date +%s) + max_wait_seconds ))
 
           for image in "${images[@]}"; do
             image_ref="ghcr.io/${REPO_OWNER_LOWER}/${image}:${RELEASE_TAG}"
-            image_deadline=$(( $(date +%s) + max_wait_seconds ))
             echo "Waiting for ${image_ref}..."
 
             while true; do
@@ -97,12 +101,12 @@ jobs:
               fi
 
               now="$(date +%s)"
-              if [ "${now}" -ge "${image_deadline}" ]; then
+              if [ "${now}" -ge "${deadline}" ]; then
                 echo "Timed out waiting for ${image_ref} after ${max_wait_seconds}s." >&2
                 exit 1
               fi
 
-              remaining="$(( image_deadline - now ))"
+              remaining="$(( deadline - now ))"
               echo "Still waiting for ${image_ref} (${remaining}s remaining)..."
               sleep "${poll_interval_seconds}"
             done

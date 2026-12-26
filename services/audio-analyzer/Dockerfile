@@ -1,4 +1,15 @@
 # Audio Analyzer Service - Essentia with TensorFlow (MusiCNN)
+
+# PyPI has an Essentia wheel for amd64 only. The ARM64 build takes the wheel that
+# soundspan builds from source; the amd64 build does not download it.
+FROM scratch AS essentia-wheel-amd64
+WORKDIR /wheels
+WORKDIR /licenses
+
+FROM ghcr.io/soundspan/soundspan-essentia-arm64:2.1b6.dev1485-cp314-1@sha256:7cf7acf14201e4576393f89ed804c560b91533c3ec5a59bff9fdf4c0928ca9af AS essentia-wheel-arm64
+
+FROM essentia-wheel-${TARGETARCH} AS essentia-wheel
+
 # Python 3.14 is the validated interpreter for this analysis stack (Essentia
 # dev1438 + NumPy 2). Essentia dev1438 publishes CPython 3.14 wheels only.
 # Moving the interpreter needs a fresh analysis-output validation.
@@ -41,7 +52,11 @@ WORKDIR /app
 # redis/psycopg2-binary/numpy (formerly installed inline below the model downloads).
 # Regenerate: see the header of requirements.lock.
 COPY services/audio-analyzer/requirements.lock ./requirements.lock
-RUN pip3 install --no-cache-dir --require-hashes -r requirements.lock
+COPY --from=essentia-wheel /wheels/ /tmp/essentia-arm64/
+COPY --from=essentia-wheel /licenses/ /app/licenses/essentia-arm64/
+COPY services/audio-analyzer/essentia-arm64/SHA256SUMS services/audio-analyzer/essentia-arm64/install.sh /tmp/essentia-arm64/
+RUN /tmp/essentia-arm64/install.sh requirements.lock /tmp/essentia-arm64 \
+    && rm -rf /tmp/essentia-arm64
 
 # pip, setuptools, and wheel are build-time tooling only; nothing in the lock
 # imports them at runtime. Removing them from the runtime image drops the base

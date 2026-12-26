@@ -6,6 +6,25 @@ For Kubernetes deployments, see [`KUBERNETES.md`](KUBERNETES.md).
 For reverse proxy/tunnel routing, see [`REVERSE_PROXY_AND_TUNNELS.md`](REVERSE_PROXY_AND_TUNNELS.md).
 For container-by-container environment variables (required/optional, defaults, and purpose), see [`ENVIRONMENT_VARIABLES.md`](ENVIRONMENT_VARIABLES.md).
 
+## Supported Hardware
+
+All published images run on 64-bit Linux, on these processors:
+
+- **Intel and AMD (`amd64`)**
+- **ARM (`arm64`)**, for example a Raspberry Pi 5 or an ARM cloud server. The
+  operating system must be 64-bit.
+
+Docker selects the correct image for your processor. Both use the same analysis
+code and models. In the test songs, tempo, key, moods and tags match exactly, and
+loudness and dynamic range differ slightly.
+
+The analyzer is tested on a native ARM server and on an emulated Raspberry Pi 4
+processor, not on physical Raspberry Pi boards.
+
+Audio analysis is the heaviest task. On a small ARM board, the first analysis of a
+large library takes a long time. If the board runs short of
+memory, set `Audio Analysis Workers` to 1 in the admin settings.
+
 ## Important: Frontend Build-Time Environment Variables
 
 In production frontend images, `NEXT_PUBLIC_*` values are compiled into the browser bundle at image build time.
@@ -329,6 +348,45 @@ To publish the mirror again after a change to the notice or the Dockerfile:
 5. Put the printed manifest digest in both `Dockerfile` and
    `services/audio-analyzer/Dockerfile`.
 6. Keep the old digest in the registry. Older commits need it to build.
+
+### Essentia ARM64 wheel
+
+PyPI has no Linux ARM64 wheel of `essentia-tensorflow`. The ARM64 builds of the audio
+analyzer and All-in-One images install a wheel that soundspan builds from source.
+They copy it from `ghcr.io/soundspan/soundspan-essentia-arm64` by digest. The `amd64`
+builds use the PyPI wheel.
+
+[`services/audio-analyzer/essentia-arm64/`](../services/audio-analyzer/essentia-arm64)
+defines the wheel image. Its
+[notice](../services/audio-analyzer/essentia-arm64/NOTICE.md) lists the source commit
+and the licenses. The ARM64 images carry it in `/app/licenses/essentia-arm64`.
+
+**Warning:** A different wheel can change the analysis output. Publish only a wheel
+whose results match `amd64`.
+
+To build and publish the wheel again:
+
+1. Run the [`Essentia ARM Wheel`](../.github/workflows/essentia-arm-wheel.yml)
+   workflow. It builds the wheel, compares its analysis with `amd64` and analyzes one
+   song on an emulated Raspberry Pi 4 processor.
+2. Read the comparison in the run summary. Tempo, key, moods and tags must match.
+3. Download the artifact `essentia-wheel-aarch64` into an empty folder. Compare its
+   checksum with the run summary.
+4. Update the file name and checksum in `SHA256SUMS`, `Dockerfile` and `NOTICE.md`.
+5. Sign in to `ghcr.io` with an account that can write packages. Then build and push
+   the image from the repository root. Use a tag that does not exist yet.
+
+    ```bash
+    docker buildx create --name essentia-arm64 --driver docker-container
+    SOURCE_DATE_EPOCH=0 docker buildx build services/audio-analyzer/essentia-arm64 \
+      --builder essentia-arm64 --build-context wheel=/path/to/wheel-folder \
+      --platform linux/arm64 --provenance=false --sbom=false \
+      --output type=image,name=ghcr.io/soundspan/soundspan-essentia-arm64:<tag>,push=true,rewrite-timestamp=true
+    ```
+
+6. Make sure that the package is public. Otherwise, source builds cannot pull it.
+7. Put the new tag and digest in both `Dockerfile` and
+   `services/audio-analyzer/Dockerfile`.
 
 ## Updating a Deployment
 

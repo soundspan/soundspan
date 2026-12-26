@@ -5,16 +5,20 @@ MusiCNN analyzer.
 
 ## Essentia MusiCNN Platform Matrix
 
-The split analyzer image and the AIO image use the same validated Linux x86-64
-runtime matrix:
+The split analyzer image and the AIO image use the same validated runtime matrix:
 
-| Component | Version |
-| --- | --- |
-| Python | 3.14 (Debian trixie) |
-| `essentia-tensorflow` | 2.1b6.dev1438 |
-| TensorFlow C runtime embedded in the Essentia wheel | 2.5.0 |
-| NumPy | 2.5.5 |
-| redis-py | 8.1.0 |
+| Component | `amd64` | `arm64` |
+| --- | --- | --- |
+| Python | 3.14 (Debian trixie) | 3.14 (Debian trixie) |
+| `essentia-tensorflow` | 2.1b6.dev1438 | 2.1b6.dev1485 |
+| TensorFlow C runtime embedded in the Essentia wheel | 2.5.0 | 2.21.0 |
+| NumPy | 2.5.5 | 2.5.5 |
+| redis-py | 8.1.0 | 8.1.0 |
+
+PyPI has no Linux `arm64` wheel, so soundspan
+[builds one from source](DEPLOYMENT.md#essentia-arm64-wheel). The analysis code is the
+same in both versions. Tempo, key, moods and mood tags match between them in the
+comparison songs.
 
 The [`essentia-tensorflow` 2.1b6.dev1438 release](https://pypi.org/project/essentia-tensorflow/2.1b6.dev1438/#files)
 provides CPython 3.14 wheels only, so the interpreter and this version move
