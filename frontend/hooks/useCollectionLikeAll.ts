@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateLibraryAfterRemoteLike } from "@/lib/libraryBrowseInvalidation";
+import { invalidateAfterDislikeChange } from "@/lib/recommendationInvalidation";
 
 export interface LikeableTrack {
     id: string;
@@ -122,6 +123,7 @@ export function useCollectionLikeAll(tracks: LikeableTrack[]) {
                 queryKey: queryKeys.likedPlaylistAll(),
             });
             invalidateLibraryAfterRemoteLike(queryClient, trackIds);
+            invalidateAfterDislikeChange(queryClient);
 
             if (nextSignal === "thumbs_up") {
                 toast.success(

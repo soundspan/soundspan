@@ -129,7 +129,7 @@ Open the menu of a song and select `Don't recommend this song`. Select `Undo` in
 
 - It works for songs in your library, on linked servers, and for TIDAL and YouTube Music songs that can play.
 - The song stays out of your station, radio, `Shuffle All`, Match Vibe, Made For You mixes and Trending Now. The next Discover Weekly also leaves it out, unless your server uses the download-based mode.
-- It counts against its artist. An artist whose songs you mostly dislike is not suggested in [Recommended For You](#recommended-for-you), [Trending Now](#trending-now) and [New Releases For You](#new-releases-for-you).
+- It counts against its artist. While your dislikes outweigh your plays and likes of an artist, that artist is not suggested in [Recommended For You](#recommended-for-you), [Trending Now](#trending-now) and [New Releases For You](#new-releases-for-you).
 - A library song also stays out when you dislike the TIDAL or YouTube Music copy that soundspan has matched to it.
 - It removes your like. A like removes it in turn.
 - The song still plays when you choose it, or when it is in an album or playlist that you play. Songs that are already in your queue stay there. Playlists that were made earlier keep their songs.

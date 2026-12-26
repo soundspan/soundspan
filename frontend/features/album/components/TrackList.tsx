@@ -18,6 +18,7 @@ import type { TrackRowItem, TrackRowSlots, RowState } from "@/components/track";
 import { TrackOverflowMenu } from "@/components/ui/TrackOverflowMenu";
 import { SaveTrackMenuItem } from "./AlbumSaveToDevice";
 import { TrackPreferenceButtons } from "@/components/player/TrackPreferenceButtons";
+import { resolvePreferenceTrackId } from "@/lib/trackRef";
 import { buildPreferenceMetadata } from "@/hooks/useTrackPreference";
 
 interface TrackListProps {
@@ -126,6 +127,13 @@ export const TrackList = memo(function TrackList({
             const isPreviewPlaying =
                 previewTrack === track.id && previewPlaying;
 
+            // An album from outside the library lists its songs by ids that only
+            // this page knows, so the service's id names the song.
+            const preferenceTrackId = resolvePreferenceTrackId({
+                ...track,
+                hasLocalFile,
+            });
+
             return {
                 leadingColumn: (
                     <div className="w-6 md:w-8 flex-shrink-0 text-center">
@@ -206,11 +214,14 @@ export const TrackList = memo(function TrackList({
                             {track.duration ? formatTime(track.duration) : ""}
                         </span>
                         <TrackPreferenceButtons
-                            trackId={track.id}
+                            trackId={preferenceTrackId}
                             mode="both"
                             buttonSizeClassName="h-8 w-8"
                             iconSizeClassName="h-4 w-4"
-                            metadata={buildPreferenceMetadata(track)}
+                            metadata={buildPreferenceMetadata({
+                                ...track,
+                                id: preferenceTrackId,
+                            })}
                         />
                         {isPlayable && (
                             <TrackOverflowMenu
@@ -238,6 +249,7 @@ export const TrackList = memo(function TrackList({
                                             ? track.streamSource
                                             : undefined,
                                 }}
+                                preferenceTrackId={preferenceTrackId}
                                 showGoToAlbum={false}
                                 extraItemsAfter={
                                     isOwned && (

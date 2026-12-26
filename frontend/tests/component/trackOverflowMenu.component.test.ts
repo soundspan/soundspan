@@ -80,11 +80,13 @@ mock.module("@/hooks/useTrackPreference", {
             return {
                 preference: preference.isKnown ? {} : null,
                 signal: preference.signal,
-                readSignal: () => preference.saved.at(-1),
+                readPreference: () => ({
+                    updatedAt: preference.saved.length,
+                }),
                 isSaving: false,
                 setSignal: async (signal: string) => {
                     if (preference.failure) throw preference.failure;
-                    preference.saved.push(signal);
+                    return { updatedAt: preference.saved.push(signal) };
                 },
             };
         },

@@ -22,20 +22,19 @@ export function SongRecommendationItem({
     trackId: string;
     onSelect: () => void;
 }) {
-    const { preference, signal, setSignal, readSignal, isSaving } =
+    const { preference, signal, setSignal, readPreference, isSaving } =
         useTrackPreference(
             trackId,
             buildPreferenceMetadata({ ...track, id: trackId }),
         );
     const isDisliked = signal === "thumbs_down";
 
-    const save = async (next: TrackPreferenceSignal): Promise<boolean> => {
+    const save = async (next: TrackPreferenceSignal) => {
         try {
-            await setSignal(next);
-            return true;
+            return await setSignal(next);
         } catch {
             toast.error(`Could not change recommendations for ${track.title}`);
-            return false;
+            return null;
         }
     };
     const allow = async () => {
@@ -45,14 +44,17 @@ export function SongRecommendationItem({
     };
     const dislike = async () => {
         const isCurrent = api.captureSession();
-        if (!(await save("thumbs_down")) || !isCurrent()) return;
+        const saved = await save("thumbs_down");
+        if (!saved || !isCurrent()) return;
         toast.success(`${track.title} will not be recommended`, {
             action: {
                 label: "Undo",
                 // A like that the dislike replaced comes back too. A choice
                 // made after the dislike stays.
                 onClick: () => {
-                    if (isCurrent() && readSignal() === "thumbs_down") {
+                    const isUnchanged =
+                        readPreference()?.updatedAt === saved.updatedAt;
+                    if (isCurrent() && isUnchanged) {
                         void save(signal);
                     }
                 },
