@@ -1,6 +1,6 @@
 import { logger } from "../../utils/logger";
 import { getArtistTopAlbums } from "../musicData/topMusic";
-import { checkAlbumArtist, type AlbumArtist } from "./albumArtist";
+import { checkAlbum } from "./albumCheck";
 import { musicBrainzService } from "../musicbrainz";
 import { discoverySeeding } from "../discovery";
 import { discoverWeeklyPrisma } from "./state";
@@ -589,16 +589,14 @@ export class CandidateSelectionService {
                     continue;
                 }
 
-                const albumArtist: AlbumArtist = artist.mbid
-                    ? { isOther: false, mbid: artist.mbid }
-                    : await checkAlbumArtist(mbAlbum.id, artist.name);
-                if (albumArtist.isOther) continue;
+                const check = await checkAlbum(mbAlbum.id, artist.name);
+                if (!check.isUsable) continue;
 
                 // Found a valid album!
                 return {
                     recommendation: {
                         artistName: artist.name,
-                        artistMbid: albumArtist.mbid,
+                        artistMbid: check.artistMbid || artist.mbid,
                         albumTitle: album.name,
                         albumMbid: mbAlbum.id,
                         similarity: artist.match || 0.5,

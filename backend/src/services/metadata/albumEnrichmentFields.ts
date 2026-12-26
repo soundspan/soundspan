@@ -6,6 +6,7 @@ import { downloadAndStoreImage, isNativePath } from "../imageStorage";
 import { lastFmService } from "../lastfm";
 import { findAlbumGenres } from "../musicData/genres";
 import { musicBrainzService } from "../musicbrainz";
+import { lacksGenres } from "./lacksGenres";
 import { resolveAlbumCover } from "./albumCoverResolver";
 
 const log = logger.child("AlbumEnrichmentFields");
@@ -51,6 +52,11 @@ export interface AlbumEnrichmentOptions {
     musicBrainz?: boolean;
     lastFm?: boolean;
     cover?: boolean;
+    /**
+     * Whether genres are missing. Stored ones stem from Last.fm and are finer
+     * than those of the other services, so only missing ones are looked up.
+     */
+    needsGenres?: boolean;
 }
 
 interface ReleaseGroupResolution {
@@ -284,7 +290,8 @@ export async function resolveAlbumEnrichmentFields(
     if (releaseGroup.found) data.confidence += 0.5;
     if (options.lastFm !== false) {
         await addLastFmFields(input, data);
-        await addFreeGenres(input, releaseGroup.lookupMbid, data);
+        if (options.needsGenres ?? true)
+            await addFreeGenres(input, releaseGroup.lookupMbid, data);
     }
     if (options.cover !== false) {
         await addCoverField(input, releaseGroup.lookupMbid, data);
@@ -302,11 +309,14 @@ export async function enrichAlbumFields(
             id: true,
             title: true,
             rgMbid: true,
+            genres: true,
             artist: { select: { name: true, mbid: true } },
         },
     });
     if (!album) throw new Error(`Album ${albumId} not found`);
-    return resolveAlbumEnrichmentFields(album);
+    return resolveAlbumEnrichmentFields(album, {
+        needsGenres: lacksGenres(album.genres),
+    });
 }
 
 async function localAlbumCover(

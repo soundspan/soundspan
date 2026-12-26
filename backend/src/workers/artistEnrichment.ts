@@ -15,11 +15,11 @@ import {
     type AlbumEnrichmentWrite,
 } from "../services/metadata/albumEnrichmentFields";
 import {
-    lacksGenres,
     prepareArtistEnrichmentWrite,
     resolveArtistEnrichmentFields,
     resolveArtistMbid,
 } from "../services/metadata/artistEnrichmentFields";
+import { lacksGenres } from "../services/metadata/lacksGenres";
 import { isRealArtistMbid, rgMbidKind } from "../utils/musicIds";
 
 const log = logger.child("ArtistEnrichmentWorker");

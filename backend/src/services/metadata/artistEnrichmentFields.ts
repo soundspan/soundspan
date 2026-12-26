@@ -4,6 +4,7 @@ import { isRealArtistMbid } from "../../utils/musicIds";
 import { downloadAndStoreImage, isNativePath } from "../imageStorage";
 import { lastFmService } from "../lastfm";
 import { findArtistGenres } from "../musicData/genres";
+import { lacksGenres } from "./lacksGenres";
 import { getSimilarArtists } from "../musicData/similarArtists";
 import { musicBrainzService } from "../musicbrainz";
 import { wikidataService } from "../wikidata";
@@ -223,11 +224,6 @@ export async function resolveArtistEnrichmentFields(
         );
     }
     return data;
-}
-
-/** Whether a genre column holds no genre. */
-export function lacksGenres(value: unknown): boolean {
-    return !Array.isArray(value) || value.length === 0;
 }
 
 /** Load an artist and resolve the compatibility payload for the admin route. */

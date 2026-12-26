@@ -7,7 +7,7 @@ import {
 import { shuffleArray } from "../../utils/shuffle";
 import { discoverySeeding } from "../discovery";
 import { getArtistTopAlbums, getGenreTopAlbums } from "../musicData/topMusic";
-import { checkAlbumArtist, type AlbumArtist } from "./albumArtist";
+import { checkAlbum } from "./albumCheck";
 import { getSimilarArtists } from "../musicData/similarArtists";
 import { musicBrainzService } from "../musicbrainz";
 import { CandidateSelectionService } from "./candidateSelection";
@@ -29,7 +29,7 @@ type ArtistTier = "high" | "medium" | "explore";
 interface PickRun {
     userId: string;
     seenAlbums: Set<string>;
-    /** Lower-case names of artists that already have an album. */
+    /** Lower-case names and ids of artists that already have an album. */
     seenArtists: Set<string>;
     membership: ArtistLibraryMembership;
 }
@@ -187,20 +187,18 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
                                 continue; // Skip on error
                             }
 
-                            const albumArtist: AlbumArtist = similar.mbid
-                                ? { isOther: false, mbid: similar.mbid }
-                                : await checkAlbumArtist(
-                                      mbAlbum.id,
-                                      similar.name,
-                                  );
-                            if (albumArtist.isOther) continue;
+                            const check = await checkAlbum(
+                                mbAlbum.id,
+                                similar.name,
+                            );
+                            if (!check.isUsable) continue;
 
                             logger.debug(
                                 `[Discovery]   Tier 2 replacement found: ${album.name} by ${similar.name} (NEW artist!)`,
                             );
                             return {
                                 artistName: similar.name,
-                                artistMbid: albumArtist.mbid,
+                                artistMbid: check.artistMbid || similar.mbid,
                                 albumTitle: album.name,
                                 albumMbid: mbAlbum.id,
                                 similarity: similar.match || 0.5,
@@ -367,7 +365,7 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
         userId: string,
         targetCount: number,
         seenAlbums: Set<string>,
-        /** Lower-case names of artists that already have an album. */
+        /** Lower-case names and ids of artists that already have an album. */
         seenArtists: Set<string> = new Set(),
     ): Promise<RecommendedAlbum[]> {
         logger.debug(
@@ -459,17 +457,25 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
                     );
                     if (inLibrary) continue;
 
-                    const albumArtist = await checkAlbumArtist(
-                        mbAlbum.id,
-                        artistName,
-                    );
-                    if (albumArtist.isOther) continue;
+                    const check = await checkAlbum(mbAlbum.id, artistName);
+                    if (!check.isUsable) continue;
+                    // The id also finds an artist that is spelled differently.
+                    if (
+                        check.artistMbid &&
+                        (seenArtists.has(check.artistMbid) ||
+                            (await this.isArtistInLibrary(
+                                artistName,
+                                check.artistMbid,
+                            )))
+                    )
+                        continue;
 
                     seenAlbums.add(mbAlbum.id);
                     seenArtists.add(artistName.toLowerCase());
+                    if (check.artistMbid) seenArtists.add(check.artistMbid);
                     recommendations.push({
                         artistName,
-                        artistMbid: albumArtist.mbid,
+                        artistMbid: check.artistMbid,
                         albumTitle: album.name,
                         albumMbid: mbAlbum.id,
                         similarity: 0.7, // Tag-based discovery
@@ -528,8 +534,11 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
                 run.userId,
                 run.seenAlbums,
             );
-            if (!recommendation) continue;
+            const mbid = recommendation?.artistMbid;
+            if (!recommendation || (mbid && run.seenArtists.has(mbid)))
+                continue;
             run.seenArtists.add(key);
+            if (mbid) run.seenArtists.add(mbid);
             const similarity = matchScore(artist);
             const tier = options.tier ?? getTierFromSimilarity(similarity);
             picked.push({ ...recommendation, tier, similarity });

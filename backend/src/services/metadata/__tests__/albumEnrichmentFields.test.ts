@@ -150,6 +150,20 @@ describe("album enrichment fields", () => {
         expect(result.genres).toEqual(["downtempo"]);
     });
 
+    it("does not replace stored genres with those of other services", async () => {
+        const result = await resolveAlbumEnrichmentFields(
+            {
+                id: "album-1",
+                title: "Moon Safari",
+                rgMbid: null,
+                artist: { name: "Air", mbid: null },
+            },
+            { musicBrainz: false, cover: false, needsGenres: false },
+        );
+        expect(mockFindAlbumGenres).not.toHaveBeenCalled();
+        expect(result.genres).toBeUndefined();
+    });
+
     it("matches release-group titles across accents and conjunction punctuation", async () => {
         musicBrainzService.getReleaseGroups.mockResolvedValueOnce([
             {
