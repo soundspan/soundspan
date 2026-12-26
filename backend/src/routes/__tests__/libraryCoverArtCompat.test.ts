@@ -1562,7 +1562,8 @@ describe("library cover-art proxy compatibility", () => {
         expect(invalidRes.body).toEqual({ error: "Album not found" });
     });
 
-    it("redirects on-demand album ids to native cover proxy urls when coverUrl already exists", async () => {
+    it("serves the stored native cover of an album id without a redirect", async () => {
+        const existsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(true);
         mockAlbumFindUnique.mockResolvedValueOnce({
             id: "album-native",
             location: "LIBRARY",
@@ -1573,7 +1574,7 @@ describe("library cover-art proxy compatibility", () => {
         });
 
         const req = {
-            query: { token: "listener" },
+            query: {},
             params: { id: "album-native" },
             headers: {},
         } as any;
@@ -1581,14 +1582,24 @@ describe("library cover-art proxy compatibility", () => {
 
         await coverArtHandler(req, res);
 
-        expect(res.redirect).toHaveBeenCalledWith(
-            "/api/library/cover-art?url=native%3Aalbums%2Falbum-native.jpg&token=listener",
+        expect(res.redirect).not.toHaveBeenCalled();
+        expect(res.sendFile).toHaveBeenCalledWith(
+            "albums/album-native.jpg",
+            expect.anything(),
         );
+        existsSpy.mockRestore();
         expect(mockCoverArtClearNotFoundCache).not.toHaveBeenCalled();
         expect(mockResolveAlbumCover).not.toHaveBeenCalled();
     });
 
-    it("keeps on-demand album ids with a remote coverUrl on this server and signed in", async () => {
+    it("serves the remote cover of an album id without a redirect", async () => {
+        mockFetchExternalImage.mockResolvedValueOnce({
+            ok: true,
+            buffer: Buffer.from("remote-cover"),
+            contentType: "image/jpeg",
+            etag: "remote-etag",
+            url: "https://images.example/album-remote.jpg",
+        });
         mockAlbumFindUnique.mockResolvedValueOnce({
             id: "album-remote",
             location: "REMOTE",
@@ -1599,7 +1610,7 @@ describe("library cover-art proxy compatibility", () => {
         });
 
         const req = {
-            query: { size: "200", token: "a+b" },
+            query: {},
             params: { id: "album-remote" },
             headers: {},
         } as any;
@@ -1607,9 +1618,13 @@ describe("library cover-art proxy compatibility", () => {
 
         await coverArtHandler(req, res);
 
-        expect(res.redirect).toHaveBeenCalledWith(
-            "/api/library/cover-art?url=https%3A%2F%2Fimages.example%2Falbum-remote.jpg&size=200&token=a%2Bb",
+        expect(res.redirect).not.toHaveBeenCalled();
+        expect(mockFetchExternalImage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                url: "https://images.example/album-remote.jpg",
+            }),
         );
+        expect(res.body).toEqual(Buffer.from("remote-cover"));
         expect(mockCoverArtClearNotFoundCache).not.toHaveBeenCalled();
         expect(mockResolveAlbumCover).not.toHaveBeenCalled();
     });
@@ -1676,6 +1691,13 @@ describe("library cover-art proxy compatibility", () => {
     it.each(["album-100%", "album%2Fpart", "\u30a2\u30eb\u30d0\u30e0"])(
         "preserves the Express-decoded opaque cover ID %s verbatim",
         async (coverId) => {
+            mockFetchExternalImage.mockResolvedValueOnce({
+                ok: true,
+                buffer: Buffer.from("opaque-cover"),
+                contentType: "image/jpeg",
+                etag: "opaque-etag",
+                url: "https://images.example/opaque-id.jpg",
+            });
             mockAlbumFindUnique.mockImplementation(
                 async ({ where }: { where: { id: string } }) =>
                     where.id === coverId
@@ -1703,9 +1725,7 @@ describe("library cover-art proxy compatibility", () => {
             expect(mockAlbumFindUnique).toHaveBeenCalledWith(
                 expect.objectContaining({ where: { id: coverId } }),
             );
-            expect(res.redirect).toHaveBeenCalledWith(
-                "/api/library/cover-art?url=https%3A%2F%2Fimages.example%2Fopaque-id.jpg",
-            );
+            expect(res.body).toEqual(Buffer.from("opaque-cover"));
         },
     );
 

@@ -2208,7 +2208,7 @@ describe("library catalog list runtime coverage", () => {
         expect(res.statusCode).toBe(200);
     });
 
-    it("redirects a persisted external federated cover without contacting the peer", async () => {
+    it("serves a persisted external federated cover without contacting the peer", async () => {
         mockAlbumFindUnique.mockResolvedValueOnce({
             id: "fed-external-cover",
             title: "Federated Persisted Cover",
@@ -2236,10 +2236,12 @@ describe("library catalog list runtime coverage", () => {
             res,
         );
 
-        expect(res.body).toEqual({
-            redirect:
-                "/api/library/cover-art?url=https%3A%2F%2Fimages.example%2Ffederated-cover.jpg",
-        });
+        expect(mockFetchExternalImage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                url: "https://images.example/federated-cover.jpg",
+            }),
+        );
+        expect(res.body).toBeInstanceOf(Buffer);
         expect(mockProxyFederatedCover).not.toHaveBeenCalled();
         expect(mockDeezerGetAlbumCover).not.toHaveBeenCalled();
     });

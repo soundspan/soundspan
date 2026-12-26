@@ -11,6 +11,7 @@ import { extractColorsFromImage } from "../../utils/colorExtractor";
 import {
     fetchExternalImage,
     normalizeExternalImageUrl,
+    type ExternalImageResult,
 } from "../../services/imageProxy";
 import {
     negotiateCoverArtFormat,
@@ -63,10 +64,6 @@ const coverAlbumSelect = {
     },
     artist: { select: { name: true } },
 } satisfies Prisma.AlbumSelect;
-
-function redirectToCover(req: Request, res: Response, coverUrl: string) {
-    return res.redirect(ownCoverPath(req.query, coverUrl));
-}
 
 function isDirectCoverResource(id: string): boolean {
     return (
@@ -200,433 +197,312 @@ export async function handleGetCoverArt(
     req: Request<{ id?: string }>,
     res: Response,
 ) {
-    const { size, url } = req.query;
-    let coverUrl: string;
-
-    // Check if a full URL was provided as a query parameter
+    const { url } = req.query;
     if (url) {
-        const rawUrl = Array.isArray(url) ? url[0] : url;
-        const decodedUrl = typeof rawUrl === "string" ? rawUrl : String(rawUrl);
-
-        // Check if this is an audiobook cover (prefixed with "audiobook__")
-        if (decodedUrl.startsWith("audiobook__")) {
-            const audiobookPath = decodedUrl.replace("audiobook__", "");
-            return sendAudiobookCover(req, res, audiobookPath);
-        }
-
-        // Check if this is a native cover (prefixed with "native:")
-        if (decodedUrl.startsWith("native:")) {
-            const nativePath = decodedUrl.replace("native:", "");
-
-            const nativeCacheHit = resolveNativeCoverCacheHit(nativePath);
-            if (!nativeCacheHit) {
-                logger.warn(
-                    `[COVER-ART] Native cover not found: ${nativePath}, trying Deezer fallback`,
-                );
-                try {
-                    const deezerCover =
-                        await tryHealMissingNativeAlbumCover(nativePath);
-                    if (deezerCover) {
-                        return redirectToCover(req, res, deezerCover);
-                    }
-                } catch (error) {
-                    logger.error(
-                        `[COVER-ART] Failed to fetch Deezer fallback for native path ${nativePath}:`,
-                        error,
-                    );
-                }
-                return sendRouteError(res, 404, "Cover art not found");
-            }
-
-            const canonicalNativePath = nativeCacheHit.resolvedNativePath;
-            if (canonicalNativePath !== nativePath) {
-                const canonicalNativeCoverUrl = `native:${canonicalNativePath}`;
-                const canonicalAlbumId =
-                    getAlbumIdFromNativeCoverPath(canonicalNativePath);
-                /* istanbul ignore else -- native cache hit candidates always normalize to file-name ids */
-                if (canonicalAlbumId) {
-                    void persistHealedAlbumCover(
-                        canonicalAlbumId,
-                        canonicalNativeCoverUrl,
-                    ).catch((error) => {
-                        logger.warn(
-                            `[COVER-ART] Failed to backfill canonical native path for album ${canonicalAlbumId}:`,
-                            error,
-                        );
-                    });
-                }
-                logger.debug(
-                    `[COVER-ART] Resolved legacy native cover path ${nativePath} -> ${canonicalNativePath}`,
-                );
-            }
-
-            logger.debug(
-                `[COVER-ART] Serving native cover: ${nativeCacheHit.cachePath}`,
-            );
-
-            if (
-                await trySendResizedNativeCover(
-                    req,
-                    res,
-                    nativeCacheHit.cachePath,
-                )
-            ) {
-                return;
-            }
-
-            // Serve the file directly
-            const headers: Record<string, string> = {
-                "Content-Type": "image/jpeg", // Assume JPEG for now
-                "Cache-Control": COVER_ART_IMAGE_CACHE_CONTROL,
-                ...buildCoverArtCorsHeaders(req.headers.origin),
-            };
-
-            return sendFileFromRoot(
-                res,
-                nativeCacheHit.cachePath,
-                coversBaseDir(),
-                { headers },
-            );
-        }
-
-        coverUrl = decodedUrl;
-    } else {
-        // Otherwise use the ID from the path parameter
-        const coverId = req.params.id;
-        if (!coverId) {
-            return res
-                .status(400)
-                .json({ error: "No cover ID or URL provided" });
-        }
-
-        const { id: resolvedId, album: resolvedAlbum } =
-            await resolveCoverId(coverId);
-
-        // Check if this is a native cover (prefixed with "native:")
-        if (resolvedId.startsWith("native:")) {
-            const nativePath = resolvedId.replace("native:", "");
-
-            const nativeCacheHit = resolveNativeCoverCacheHit(nativePath);
-            if (nativeCacheHit) {
-                const canonicalNativePath = nativeCacheHit.resolvedNativePath;
-                if (canonicalNativePath !== nativePath) {
-                    const canonicalNativeCoverUrl = `native:${canonicalNativePath}`;
-                    const canonicalAlbumId =
-                        getAlbumIdFromNativeCoverPath(canonicalNativePath);
-                    /* istanbul ignore else -- native cache hit candidates always normalize to file-name ids */
-                    if (canonicalAlbumId) {
-                        void persistHealedAlbumCover(
-                            canonicalAlbumId,
-                            canonicalNativeCoverUrl,
-                        ).catch((error) => {
-                            logger.warn(
-                                `[COVER-ART] Failed to backfill canonical native path for album ${canonicalAlbumId}:`,
-                                error,
-                            );
-                        });
-                    }
-                    logger.debug(
-                        `[COVER-ART] Resolved legacy native cover path ${nativePath} -> ${canonicalNativePath}`,
-                    );
-                }
-
-                if (
-                    await trySendResizedNativeCover(
-                        req,
-                        res,
-                        nativeCacheHit.cachePath,
-                    )
-                ) {
-                    return;
-                }
-
-                // Serve the file directly
-                const headers: Record<string, string> = {
-                    "Content-Type": "image/jpeg",
-                    "Cache-Control": COVER_ART_IMAGE_CACHE_CONTROL,
-                    ...buildCoverArtCorsHeaders(req.headers.origin),
-                };
-
-                return sendFileFromRoot(
-                    res,
-                    nativeCacheHit.cachePath,
-                    coversBaseDir(),
-                    { headers },
-                );
-            }
-
-            // Native cover file missing - try to find album and fetch from Deezer
-            logger.warn(
-                `[COVER-ART] Native cover not found: ${nativePath}, trying Deezer fallback`,
-            );
-
-            try {
-                const deezerCover =
-                    await tryHealMissingNativeAlbumCover(nativePath);
-                if (deezerCover) {
-                    return redirectToCover(req, res, deezerCover);
-                }
-            } catch (error) {
-                logger.error(
-                    `[COVER-ART] Failed to fetch Deezer fallback for native path ${nativePath}:`,
-                    error,
-                );
-            }
-
-            return sendRouteError(res, 404, "Cover art not found");
-        }
-
-        // Check if this is an audiobook cover (prefixed with "audiobook__")
-        if (resolvedId.startsWith("audiobook__")) {
-            const audiobookPath = resolvedId.replace("audiobook__", "");
-            return sendAudiobookCover(req, res, audiobookPath);
-        }
-        // Check if coverId is already a full URL (from Cover Art Archive or elsewhere)
-        else if (
-            resolvedId.startsWith("http://") ||
-            resolvedId.startsWith("https://")
-        ) {
-            coverUrl = resolvedId;
-        } else {
-            // Treat as album ID — on-demand cover art fetch for albums with null coverUrl
-            const album = resolvedAlbum;
-
-            if (!album) {
-                return sendRouteError(res, 404, "Album not found");
-            }
-
-            // If album already has a cover URL, redirect to its proxy
-            if (album.coverUrl) {
-                if (
-                    album.location === "FEDERATED" &&
-                    album.coverUrl.startsWith("native:")
-                ) {
-                    const nativePath = album.coverUrl.slice("native:".length);
-                    if (!resolveNativeCoverCacheHit(nativePath)) {
-                        if (
-                            await tryProxyFederatedAlbumCover(req, res, album)
-                        ) {
-                            return;
-                        }
-                        return sendRouteError(res, 404, "Cover art not found");
-                    }
-                }
-
-                return redirectToCover(req, res, album.coverUrl);
-            }
-
-            if (album.location === "FEDERATED") {
-                if (await tryProxyFederatedAlbumCover(req, res, album)) {
-                    return;
-                }
-                return sendRouteError(res, 404, "Cover art not found");
-            }
-
-            // On-demand fetch: try to find cover art now
-            let fetchedCoverUrl: string | null = null;
-            const validRgMbid =
-                typeof album.rgMbid === "string" &&
-                album.rgMbid.length > 0 &&
-                rgMbidKind(album.rgMbid) === "musicbrainz"
-                    ? album.rgMbid
-                    : null;
-
-            // Clear stale NOT_FOUND cache so retry uses improved matching
-            if (validRgMbid) {
-                await coverArtService.clearNotFoundCache(validRgMbid);
-            }
-
-            if (album.artist) {
-                try {
-                    const resolution = await resolveAlbumCover({
-                        artistName: album.artist.name,
-                        albumTitle: album.title,
-                        rgMbid: album.rgMbid,
-                    });
-                    fetchedCoverUrl = resolution?.url ?? null;
-                } catch (err) {
-                    logger.warn(
-                        `[COVER-ART] On-demand cover resolution failed for ${album.artist.name} - ${album.title}:`,
-                        err,
-                    );
-                }
-            }
-
-            if (fetchedCoverUrl) {
-                // Persist the discovered cover URL
-                void persistHealedAlbumCover(album.id, fetchedCoverUrl).catch(
-                    (err) => {
-                        logger.warn(
-                            `[COVER-ART] Failed to persist on-demand cover for album ${album.id}:`,
-                            err,
-                        );
-                    },
-                );
-                coverUrl = fetchedCoverUrl;
-            } else {
-                return sendRouteError(res, 404, "Cover art not found");
-            }
-        }
+        const reference = String(Array.isArray(url) ? url[0] : url);
+        return serveCoverReference(req, res, reference);
     }
 
-    const normalizedCoverUrl = normalizeExternalImageUrl(coverUrl);
-    if (!normalizedCoverUrl) {
-        logger.warn(`[COVER-ART] Blocked invalid cover URL: ${coverUrl}`);
+    const coverId = req.params.id;
+    if (!coverId) {
+        return res.status(400).json({ error: "No cover ID or URL provided" });
+    }
+
+    const { id, album } = await resolveCoverId(coverId);
+    return isDirectCoverResource(id)
+        ? serveCoverReference(req, res, id)
+        : serveAlbumCover(req, res, album);
+}
+
+/**
+ * Serves a stored cover reference: an audiobook path, a native file or the
+ * URL of another host. The picture is part of this response, because an image
+ * element cannot sign in again after a redirect, federation peers follow no
+ * redirects, and the browser policy blocks other hosts.
+ */
+async function serveCoverReference(
+    req: Request,
+    res: Response,
+    reference: string,
+) {
+    if (reference.startsWith("audiobook__")) {
+        const audiobookPath = reference.replace("audiobook__", "");
+        return sendAudiobookCover(req, res, audiobookPath);
+    }
+    if (reference.startsWith("native:")) {
+        return serveNativeCover(req, res, reference.replace("native:", ""));
+    }
+    return serveExternalCover(req, res, reference);
+}
+
+/** Records the canonical path when a legacy native path found the file. */
+function backfillCanonicalCover(
+    nativePath: string,
+    canonicalNativePath: string,
+): void {
+    if (canonicalNativePath === nativePath) return;
+
+    const canonicalAlbumId = getAlbumIdFromNativeCoverPath(canonicalNativePath);
+    /* istanbul ignore else -- native cache hit candidates always normalize to file-name ids */
+    if (canonicalAlbumId) {
+        void persistHealedAlbumCover(
+            canonicalAlbumId,
+            `native:${canonicalNativePath}`,
+        ).catch((error) => {
+            logger.warn(
+                `[COVER-ART] Failed to backfill canonical native path for album ${canonicalAlbumId}:`,
+                error,
+            );
+        });
+    }
+    logger.debug(
+        `[COVER-ART] Resolved legacy native cover path ${nativePath} -> ${canonicalNativePath}`,
+    );
+}
+
+async function serveNativeCover(
+    req: Request,
+    res: Response,
+    nativePath: string,
+) {
+    const nativeCacheHit = resolveNativeCoverCacheHit(nativePath);
+    if (!nativeCacheHit) return serveHealedCover(req, res, nativePath);
+
+    const { cachePath, resolvedNativePath } = nativeCacheHit;
+    backfillCanonicalCover(nativePath, resolvedNativePath);
+    logger.debug(`[COVER-ART] Serving native cover: ${cachePath}`);
+    if (await trySendResizedNativeCover(req, res, cachePath)) return;
+
+    return sendFileFromRoot(res, cachePath, coversBaseDir(), {
+        headers: {
+            "Content-Type": "image/jpeg", // Assume JPEG for now
+            "Cache-Control": COVER_ART_IMAGE_CACHE_CONTROL,
+            ...buildCoverArtCorsHeaders(req.headers.origin),
+        },
+    });
+}
+
+/** Restores a native cover whose file is missing. */
+async function serveHealedCover(
+    req: Request,
+    res: Response,
+    nativePath: string,
+) {
+    logger.warn(
+        `[COVER-ART] Native cover not found: ${nativePath}, trying Deezer fallback`,
+    );
+    let healedCover: string | null = null;
+    try {
+        healedCover = await tryHealMissingNativeAlbumCover(nativePath);
+    } catch (error) {
+        logger.error(
+            `[COVER-ART] Failed to fetch Deezer fallback for native path ${nativePath}:`,
+            error,
+        );
+    }
+    if (!healedCover) return sendRouteError(res, 404, "Cover art not found");
+    return res.redirect(ownCoverPath(req.query, healedCover));
+}
+
+async function serveFederatedCover(
+    req: Request,
+    res: Response,
+    album: CoverAlbum,
+) {
+    if (await tryProxyFederatedAlbumCover(req, res, album)) return;
+    return sendRouteError(res, 404, "Cover art not found");
+}
+
+/** True when only the peer can deliver the picture. */
+function isPeerHeldCover(album: CoverAlbum): boolean {
+    if (album.location !== "FEDERATED") return false;
+    if (!album.coverUrl) return true;
+    return (
+        album.coverUrl.startsWith("native:") &&
+        !resolveNativeCoverCacheHit(album.coverUrl.slice("native:".length))
+    );
+}
+
+async function serveAlbumCover(
+    req: Request,
+    res: Response,
+    album: CoverAlbum | null,
+) {
+    if (!album) return sendRouteError(res, 404, "Album not found");
+    if (isPeerHeldCover(album)) return serveFederatedCover(req, res, album);
+    if (album.coverUrl) return serveCoverReference(req, res, album.coverUrl);
+
+    const foundCoverUrl = await findMissingAlbumCover(album);
+    if (!foundCoverUrl) return sendRouteError(res, 404, "Cover art not found");
+    return serveExternalCover(req, res, foundCoverUrl);
+}
+
+/** Looks up and records the cover of an album that has none yet. */
+async function findMissingAlbumCover(
+    album: CoverAlbum,
+): Promise<string | null> {
+    // Clear stale NOT_FOUND cache so retry uses improved matching
+    if (album.rgMbid && rgMbidKind(album.rgMbid) === "musicbrainz") {
+        await coverArtService.clearNotFoundCache(album.rgMbid);
+    }
+    if (!album.artist) return null;
+
+    let foundCoverUrl: string | null = null;
+    try {
+        const resolution = await resolveAlbumCover({
+            artistName: album.artist.name,
+            albumTitle: album.title,
+            rgMbid: album.rgMbid,
+        });
+        foundCoverUrl = resolution?.url ?? null;
+    } catch (err) {
+        logger.warn(
+            `[COVER-ART] On-demand cover resolution failed for ${album.artist.name} - ${album.title}:`,
+            err,
+        );
+    }
+    if (foundCoverUrl) {
+        void persistHealedAlbumCover(album.id, foundCoverUrl).catch((err) => {
+            logger.warn(
+                `[COVER-ART] Failed to persist on-demand cover for album ${album.id}:`,
+                err,
+            );
+        });
+    }
+    return foundCoverUrl;
+}
+
+/** Sends image bytes, or 304 when the client already has them. */
+function sendCoverImage(
+    req: Request,
+    res: Response,
+    image: { etag: string; contentType: string | null; buffer: Buffer },
+) {
+    if (req.headers["if-none-match"] === image.etag) {
+        logger.debug(`[COVER-ART] Client has cached version (304)`);
+        return res.status(304).end();
+    }
+    if (image.contentType) res.setHeader("Content-Type", image.contentType);
+    applyCoverArtCorsHeaders(res, req.headers.origin as string | undefined);
+    res.setHeader("Cache-Control", COVER_ART_IMAGE_CACHE_CONTROL);
+    res.setHeader("Vary", "Accept");
+    res.setHeader("ETag", image.etag);
+    return res.send(image.buffer);
+}
+
+/** Answers from the Redis cache. Returns false when the image is not cached. */
+async function trySendCachedCover(
+    req: Request,
+    res: Response,
+    cacheKey: string,
+    coverUrl: string,
+): Promise<boolean> {
+    const label = `${coverUrl.substring(0, 60)}...`;
+    try {
+        const cached = await redisClient.get(cacheKey);
+        if (!cached) {
+            logger.debug(`[COVER-ART] ✗ Cache MISS for ${label}`);
+            return false;
+        }
+
+        const cachedData = JSON.parse(cached);
+        if (cachedData.notFound) {
+            logger.debug(`[COVER-ART] Cached 404 for ${label}`);
+            res.status(404).json({ error: "Cover art not found" });
+            return true;
+        }
+
+        logger.debug(`[COVER-ART] Cache HIT for ${label}`);
+        sendCoverImage(req, res, {
+            etag: cachedData.etag,
+            contentType: cachedData.contentType,
+            buffer: Buffer.from(cachedData.data, "base64"),
+        });
+        return true;
+    } catch (cacheError) {
+        logger.warn("[COVER-ART] Redis cache read error:", cacheError);
+        return false;
+    }
+}
+
+async function writeCoverCache(
+    cacheKey: string,
+    ttlSeconds: number,
+    value: Record<string, unknown>,
+): Promise<void> {
+    try {
+        await redisClient.setEx(cacheKey, ttlSeconds, JSON.stringify(value));
+    } catch (cacheError) {
+        logger.warn("[COVER-ART] Redis cache write error:", cacheError);
+    }
+}
+
+async function sendCoverFetchFailure(
+    res: Response,
+    cacheKey: string,
+    failure: Extract<ExternalImageResult, { ok: false }>,
+) {
+    if (failure.status === "invalid_url") {
+        logger.warn(`[COVER-ART] Blocked invalid cover URL: ${failure.url}`);
         return sendRouteError(res, 400, "Invalid cover art URL");
     }
-    coverUrl = normalizedCoverUrl;
+    if (failure.status === "not_found") {
+        await writeCoverCache(cacheKey, COVER_ART_NOT_FOUND_CACHE_TTL_SECONDS, {
+            notFound: true,
+        });
+        return sendRouteError(res, 404, "Cover art not found");
+    }
+    logger.error(
+        `[COVER-ART] Failed to fetch: ${failure.url} (${failure.message || "fetch error"})`,
+    );
+    return sendRouteError(res, 502, "Failed to fetch cover art");
+}
+
+/** Fetches, resizes, caches and sends an image of another host. */
+async function serveExternalCover(req: Request, res: Response, rawUrl: string) {
+    const coverUrl = normalizeExternalImageUrl(rawUrl);
+    if (!coverUrl) {
+        logger.warn(`[COVER-ART] Blocked invalid cover URL: ${rawUrl}`);
+        return sendRouteError(res, 400, "Invalid cover art URL");
+    }
 
     // Snap the requested size to the allowlist and negotiate the
     // output format (webp when the client supports it). Without a
     // size the original bytes are served untouched.
-    const requestedSize = snapCoverArtSize(size);
-    const imageFormat = requestedSize
+    const size = snapCoverArtSize(req.query.size);
+    const format = size
         ? negotiateCoverArtFormat(req.headers.accept)
         : "original";
-
-    // Create cache key from URL + snapped size + negotiated format
     const cacheKey = `cover-art:${crypto
         .createHash("md5")
-        .update(`${coverUrl}-${requestedSize || "original"}-${imageFormat}`)
+        .update(`${coverUrl}-${size || "original"}-${format}`)
         .digest("hex")}`;
+    if (await trySendCachedCover(req, res, cacheKey, coverUrl)) return;
 
-    // Try to get from Redis cache first
-    try {
-        const cached = await redisClient.get(cacheKey);
-        if (cached) {
-            const cachedData = JSON.parse(cached);
-
-            // Check if this is a cached 404
-            if (cachedData.notFound) {
-                logger.debug(
-                    `[COVER-ART] Cached 404 for ${coverUrl.substring(
-                        0,
-                        60,
-                    )}...`,
-                );
-                return res.status(404).json({ error: "Cover art not found" });
-            }
-
-            logger.debug(
-                `[COVER-ART] Cache HIT for ${coverUrl.substring(0, 60)}...`,
-            );
-            const imageBuffer = Buffer.from(cachedData.data, "base64");
-
-            // Check if client has cached version
-            if (req.headers["if-none-match"] === cachedData.etag) {
-                logger.debug(`[COVER-ART] Client has cached version (304)`);
-                return res.status(304).end();
-            }
-
-            // Set headers and send cached image
-            if (cachedData.contentType) {
-                res.setHeader("Content-Type", cachedData.contentType);
-            }
-            applyCoverArtCorsHeaders(
-                res,
-                req.headers.origin as string | undefined,
-            );
-            res.setHeader("Cache-Control", COVER_ART_IMAGE_CACHE_CONTROL);
-            res.setHeader("Vary", "Accept");
-            res.setHeader("ETag", cachedData.etag);
-            return res.send(imageBuffer);
-        } else {
-            logger.debug(
-                `[COVER-ART] ✗ Cache MISS for ${coverUrl.substring(0, 60)}...`,
-            );
-        }
-    } catch (cacheError) {
-        logger.warn("[COVER-ART] Redis cache read error:", cacheError);
-    }
-
-    // Fetch and proxy image with URL validation + safe redirect handling
     logger.debug(`[COVER-ART] Fetching: ${coverUrl.substring(0, 100)}...`);
-    const imageResult = await fetchExternalImage({
+    const fetched = await fetchExternalImage({
         url: coverUrl,
         timeoutMs: 15000,
         maxRetries: 3,
     });
+    if (!fetched.ok) return sendCoverFetchFailure(res, cacheKey, fetched);
 
-    if (!imageResult.ok) {
-        if (imageResult.status === "invalid_url") {
-            logger.warn(
-                `[COVER-ART] Blocked invalid cover URL: ${imageResult.url}`,
-            );
-            return sendRouteError(res, 400, "Invalid cover art URL");
-        }
-
-        if (imageResult.status === "not_found") {
-            try {
-                await redisClient.setEx(
-                    cacheKey,
-                    COVER_ART_NOT_FOUND_CACHE_TTL_SECONDS,
-                    JSON.stringify({ notFound: true }),
-                );
-                logger.debug(
-                    `[COVER-ART] Cached 404 response for ${COVER_ART_NOT_FOUND_CACHE_TTL_SECONDS}s`,
-                );
-            } catch (cacheError) {
-                logger.warn("[COVER-ART] Redis cache write error:", cacheError);
-            }
-
-            return sendRouteError(res, 404, "Cover art not found");
-        }
-
-        logger.error(
-            `[COVER-ART] Failed to fetch: ${imageResult.url} (${imageResult.message || "fetch error"})`,
-        );
-        return sendRouteError(res, 502, "Failed to fetch cover art");
-    }
-
-    logger.debug(`[COVER-ART] Successfully fetched, caching...`);
-
-    // Resize/convert before caching so the cached variant matches
-    // the requested size + negotiated format
-    const resizeResult = await resizeCoverArt({
-        buffer: imageResult.buffer,
-        contentType: imageResult.contentType,
-        size: requestedSize,
-        format: imageFormat,
+    // Resize before caching, so the cached variant matches size and format
+    const { buffer, contentType, resized } = await resizeCoverArt({
+        buffer: fetched.buffer,
+        contentType: fetched.contentType,
+        size,
+        format,
     });
-    const imageBuffer = resizeResult.buffer;
-    const responseContentType = resizeResult.contentType;
-    const etag = resizeResult.resized
-        ? crypto.createHash("md5").update(imageBuffer).digest("hex")
-        : imageResult.etag;
-
-    // Cache in Redis for 7 days
-    try {
-        await redisClient.setEx(
-            cacheKey,
-            COVER_ART_IMAGE_CACHE_TTL_SECONDS,
-            JSON.stringify({
-                etag,
-                contentType: responseContentType,
-                data: imageBuffer.toString("base64"),
-            }),
-        );
-    } catch (cacheError) {
-        logger.warn("Redis cache write error:", cacheError);
-    }
-
-    // Check if client has cached version
-    if (req.headers["if-none-match"] === etag) {
-        return res.status(304).end();
-    }
-
-    // Set appropriate headers
-    if (responseContentType) {
-        res.setHeader("Content-Type", responseContentType);
-    }
-
-    // Set aggressive caching headers
-    applyCoverArtCorsHeaders(res, req.headers.origin as string | undefined);
-    res.setHeader("Cache-Control", COVER_ART_IMAGE_CACHE_CONTROL);
-    res.setHeader("Vary", "Accept");
-    res.setHeader("ETag", etag);
-
-    // Send the image
-    res.send(imageBuffer);
+    const etag = resized
+        ? crypto.createHash("md5").update(buffer).digest("hex")
+        : fetched.etag;
+    await writeCoverCache(cacheKey, COVER_ART_IMAGE_CACHE_TTL_SECONDS, {
+        etag,
+        contentType,
+        data: buffer.toString("base64"),
+    });
+    return sendCoverImage(req, res, { etag, contentType, buffer });
 }
 
 coverArtRouter.get<{ id?: string }>(
