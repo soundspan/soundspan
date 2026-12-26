@@ -2087,18 +2087,17 @@ describe("discover weekly runtime behavior", () => {
         jest.spyOn(service, "isArtistInLibrary").mockImplementation(
             async (...args: unknown[]) => args[1] === "mbid-bjork",
         );
+        // All passes of a run share the albums and artists they have seen.
+        const run = {
+            userId: "user-1",
+            seenAlbums: new Set(),
+            seenArtists: new Set(),
+            membership: undefined,
+        };
         const pick = (allowOwnedArtists: boolean) =>
-            service.pickAlbums(
-                {
-                    userId: "user-1",
-                    seenAlbums: new Set(),
-                    seenArtists: new Set(),
-                    membership: undefined,
-                },
-                [{ name: "Bjork", match: 0.8 }],
-                1,
-                { allowOwnedArtists },
-            );
+            service.pickAlbums(run, [{ name: "Bjork", match: 0.8 }], 1, {
+                allowOwnedArtists,
+            });
 
         await expect(pick(false)).resolves.toEqual([]);
         await expect(pick(true)).resolves.toEqual([

@@ -559,8 +559,11 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
             if (
                 !options.allowOwnedArtists &&
                 (await this.isKnownById(artist, mbid))
-            )
+            ) {
+                // The last pass allows this artist and needs the album.
+                run.seenAlbums.delete(recommendation.albumMbid);
                 continue;
+            }
             run.seenArtists.add(key);
             if (mbid) run.seenArtists.add(mbid);
             const similarity = matchScore(artist);
