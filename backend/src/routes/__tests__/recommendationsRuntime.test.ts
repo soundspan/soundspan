@@ -47,6 +47,10 @@ jest.mock("../../services/musicData/similarArtists", () => ({
     getSimilarArtists: mockGetSimilarArtists,
 }));
 
+jest.mock("../../services/musicData/sources", () => ({
+    withinPageTime: (load: () => Promise<unknown>) => load(),
+}));
+
 const mockListSuggestions = jest.fn();
 const mockSetHidden = jest.fn();
 const mockFindImage = jest.fn();
