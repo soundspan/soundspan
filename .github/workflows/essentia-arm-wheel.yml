@@ -123,9 +123,11 @@ jobs:
                     git -C "$1" checkout -q FETCH_HEAD
                   }
                   fetch /tmp/essentia-audio MTG/essentia-audio "$ESSENTIA_AUDIO_COMMIT" &
+                  AUDIO_PID=$!
                   fetch /tmp/librosa-data librosa/data "$LIBROSA_DATA_COMMIT" &
-                  wait -n
-                  wait -n
+                  LIBROSA_PID=$!
+                  wait "$AUDIO_PID"
+                  wait "$LIBROSA_PID"
                   mkdir -p songs results essentia-wheel
                   find /tmp/essentia-audio/recorded -maxdepth 1 -type f -exec cp -t songs {} +
                   cp -L /tmp/librosa-data/audio/*.hq.ogg songs/
@@ -166,9 +168,11 @@ jobs:
                     git -C "$1" checkout -q FETCH_HEAD
                   }
                   fetch /tmp/essentia-audio MTG/essentia-audio "$ESSENTIA_AUDIO_COMMIT" &
+                  AUDIO_PID=$!
                   fetch /tmp/librosa-data librosa/data "$LIBROSA_DATA_COMMIT" &
-                  wait -n
-                  wait -n
+                  LIBROSA_PID=$!
+                  wait "$AUDIO_PID"
+                  wait "$LIBROSA_PID"
                   mkdir -p songs results essentia-wheel
                   find /tmp/essentia-audio/recorded -maxdepth 1 -type f -exec cp -t songs {} +
                   cp -L /tmp/librosa-data/audio/*.hq.ogg songs/
@@ -215,9 +219,11 @@ jobs:
                     git -C "$1" checkout -q FETCH_HEAD
                   }
                   fetch /tmp/essentia-audio MTG/essentia-audio "$ESSENTIA_AUDIO_COMMIT" &
+                  AUDIO_PID=$!
                   fetch /tmp/librosa-data librosa/data "$LIBROSA_DATA_COMMIT" &
-                  wait -n
-                  wait -n
+                  LIBROSA_PID=$!
+                  wait "$AUDIO_PID"
+                  wait "$LIBROSA_PID"
                   mkdir -p songs results essentia-wheel
                   find /tmp/essentia-audio/recorded -maxdepth 1 -type f -exec cp -t songs {} +
                   cp -L /tmp/librosa-data/audio/*.hq.ogg songs/

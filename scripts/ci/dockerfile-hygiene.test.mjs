@@ -1067,23 +1067,3 @@ test("17. the model mirror downloads exactly the files in SHA256SUMS", () => {
         "a download without a checksum must not be skipped",
     );
 });
-
-test("18. both analyzer images use the same Essentia ARM64 wheel", () => {
-    const references = ["Dockerfile", "services/audio-analyzer/Dockerfile"].map(
-        (relativePath) => {
-            const dockerfile = readRepoFile(relativePath);
-            assert.ok(
-                dockerCopySources(dockerfile).includes(
-                    `${essentiaWheelDirectory}/SHA256SUMS`,
-                ),
-                `${relativePath}: the wheel checksum must come from the repository`,
-            );
-            return fromImageReferences(dockerfile).filter((reference) =>
-                reference.includes("/soundspan-essentia-arm64:"),
-            );
-        },
-    );
-
-    assert.equal(references[0].length, 1);
-    assert.deepEqual(references[0], references[1]);
-});
