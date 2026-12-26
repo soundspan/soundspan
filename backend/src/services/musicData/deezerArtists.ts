@@ -36,6 +36,13 @@ export function parseDeezerArtists(rows: unknown[]): DeezerArtist[] {
 }
 
 /**
+ * An artist written exactly like the search wins, such as Her before H.E.R.
+ * Only a vastly better known one beats it: "bjork" means Björk, and not the
+ * artist with a handful of fans.
+ */
+const EXACT_SPELLING_WEIGHT = 1000;
+
+/**
  * Find an artist by name, or null when Deezer lists nobody with that name. Of
  * several artists with the name, the one with the most fans is meant.
  */
@@ -44,14 +51,18 @@ export async function findDeezerArtist(
 ): Promise<DeezerArtist | null> {
     const key = normalizeForExactKey(name);
     if (!key) return null;
-    return cached(`deezer:artist:${key}`, 7 * DAY_SECONDS, async () => {
+    const spelling = name.trim().toLowerCase();
+    const weigh = (artist: DeezerArtist) =>
+        (artist.fans + 1) *
+        (artist.name.toLowerCase() === spelling ? EXACT_SPELLING_WEIGHT : 1);
+    return cached(`deezer:artist:${spelling}`, 7 * DAY_SECONDS, async () => {
         const rows = await deezerService.searchCatalog("artist", name, {
             limit: SEARCH_ROWS,
             index: 0,
         });
         const [best] = parseDeezerArtists(rows)
             .filter((artist) => normalizeForExactKey(artist.name) === key)
-            .sort((left, right) => right.fans - left.fans);
+            .sort((left, right) => weigh(right) - weigh(left));
         return best ?? null;
     });
 }

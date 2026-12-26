@@ -36,6 +36,27 @@ describe("getArtistCorrection", () => {
         });
     });
 
+    it("keeps the artist whose name is written like that", async () => {
+        mockSearch.mockResolvedValue([
+            { id: 1, name: "H.E.R.", nb_fan: 1_500_000 },
+            { id: 2, name: "Her", nb_fan: 90_000 },
+        ]);
+        await expect(getArtistCorrection("Her")).resolves.toMatchObject({
+            corrected: false,
+            canonicalName: "Her",
+        });
+    });
+
+    it("prefers a vastly better known artist", async () => {
+        mockSearch.mockResolvedValue([
+            { id: 1, name: "Bjork", nb_fan: 4 },
+            { id: 2, name: "Björk", nb_fan: 870_000 },
+        ]);
+        await expect(getArtistCorrection("bjork")).resolves.toMatchObject({
+            canonicalName: "Björk",
+        });
+    });
+
     it("does not guess at a typing error", async () => {
         await expect(getArtistCorrection("bjrok")).resolves.toBeNull();
     });

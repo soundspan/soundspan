@@ -7,7 +7,7 @@ import {
 import { shuffleArray } from "../../utils/shuffle";
 import { discoverySeeding } from "../discovery";
 import { getArtistTopAlbums, getGenreTopAlbums } from "../musicData/topMusic";
-import { checkAlbum } from "./albumCheck";
+import { checkAlbum, type AlbumCheck } from "./albumCheck";
 import { getSimilarArtists } from "../musicData/similarArtists";
 import { musicBrainzService } from "../musicbrainz";
 import { CandidateSelectionService } from "./candidateSelection";
@@ -187,9 +187,9 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
                                 continue; // Skip on error
                             }
 
-                            const check = await checkAlbum(
+                            const check = await this.checkNewArtistAlbum(
                                 mbAlbum.id,
-                                similar.name,
+                                similar,
                             );
                             if (!check.isUsable) continue;
 
@@ -457,17 +457,11 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
                     );
                     if (inLibrary) continue;
 
-                    const check = await checkAlbum(mbAlbum.id, artistName);
+                    const check = await this.checkNewArtistAlbum(mbAlbum.id, {
+                        name: artistName,
+                    });
                     if (!check.isUsable) continue;
-                    // The id also finds an artist that is spelled differently.
-                    if (
-                        check.artistMbid &&
-                        (seenArtists.has(check.artistMbid) ||
-                            (await this.isArtistInLibrary(
-                                artistName,
-                                check.artistMbid,
-                            )))
-                    )
+                    if (check.artistMbid && seenArtists.has(check.artistMbid))
                         continue;
 
                     seenAlbums.add(mbAlbum.id);
@@ -496,6 +490,30 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
             `   Tag exploration found ${recommendations.length} albums`,
         );
         return recommendations;
+    }
+
+    /**
+     * Whether the library has the artist under the id of a found album. The id
+     * also finds an artist that is spelled differently. The Lidarr cleanup can
+     * delete files of a discovery artist, so a library artist must not be one.
+     */
+    private async isKnownById(
+        artist: { name: string; mbid?: string | null },
+        albumArtistMbid: string | undefined,
+    ): Promise<boolean> {
+        if (!albumArtistMbid || albumArtistMbid === artist.mbid) return false;
+        return this.isArtistInLibrary(artist.name, albumArtistMbid);
+    }
+
+    /** Check an album whose artist must be new to the library. */
+    private async checkNewArtistAlbum(
+        albumMbid: string,
+        artist: { name: string; mbid?: string | null },
+    ): Promise<AlbumCheck> {
+        const check = await checkAlbum(albumMbid, artist.name);
+        if (await this.isKnownById(artist, check.artistMbid))
+            return { isUsable: false };
+        return check;
     }
 
     private async isNewArtist(run: PickRun, artist: any): Promise<boolean> {
@@ -534,8 +552,14 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
                 run.userId,
                 run.seenAlbums,
             );
-            const mbid = recommendation?.artistMbid;
-            if (!recommendation || (mbid && run.seenArtists.has(mbid)))
+            if (!recommendation) continue;
+            // The id also finds an artist that is spelled differently.
+            const mbid = recommendation.artistMbid;
+            if (mbid && run.seenArtists.has(mbid)) continue;
+            if (
+                !options.allowOwnedArtists &&
+                (await this.isKnownById(artist, mbid))
+            )
                 continue;
             run.seenArtists.add(key);
             if (mbid) run.seenArtists.add(mbid);

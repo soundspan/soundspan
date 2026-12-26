@@ -2066,6 +2066,49 @@ describe("discover weekly runtime behavior", () => {
         ]);
     });
 
+    it("leaves out a library artist that is spelled differently", async () => {
+        const { lastFmService, musicBrainzService } =
+            setupDiscoverWeeklyMocks();
+        (lastFmService.getArtistTopAlbums as jest.Mock).mockResolvedValue([
+            { name: "Homogenic" },
+        ]);
+        (musicBrainzService.searchAlbum as jest.Mock).mockResolvedValue({
+            id: "rg-homogenic",
+        });
+        (musicBrainzService.getReleaseGroup as jest.Mock).mockResolvedValue({
+            "artist-credit": [{ artist: { id: "mbid-bjork", name: "Björk" } }],
+        });
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { discoverWeeklyService } = require("../discoverWeekly");
+        const service = discoverWeeklyService as any;
+        jest.spyOn(service, "isAlbumOwnedByName").mockResolvedValue(false);
+        jest.spyOn(service, "isAlbumExcluded").mockResolvedValue(false);
+        jest.spyOn(service, "isArtistInLibrary").mockImplementation(
+            async (...args: unknown[]) => args[1] === "mbid-bjork",
+        );
+        const pick = (allowOwnedArtists: boolean) =>
+            service.pickAlbums(
+                {
+                    userId: "user-1",
+                    seenAlbums: new Set(),
+                    seenArtists: new Set(),
+                    membership: undefined,
+                },
+                [{ name: "Bjork", match: 0.8 }],
+                1,
+                { allowOwnedArtists },
+            );
+
+        await expect(pick(false)).resolves.toEqual([]);
+        await expect(pick(true)).resolves.toEqual([
+            expect.objectContaining({
+                artistMbid: "mbid-bjork",
+                albumMbid: "rg-homogenic",
+            }),
+        ]);
+    });
+
     it("skips normalized fallback album matching when MBID track lookups already return tracks", async () => {
         const { prisma } = setupDiscoverWeeklyMocks();
         (prisma.discoveryBatch.findUnique as jest.Mock).mockResolvedValueOnce({
