@@ -79,7 +79,7 @@ There is **no root install** — `backend/`, `frontend/`, and `packages/media-me
 
 - **Node.js ≥ 24** — the custom frontend proxy requires Node 24 and every Node-based image and CI job runs Node 24. Match the `.nvmrc` locally.
 - **npm 9+** — each package commits its own lockfile; use `npm ci` for reproducible installs.
-- **Python** — the changed-function check calls `python3` for Python inputs. CI uses Python 3.14. For tests and quality tools, follow the [isolated sidecar environments](docs/TESTING.md#python-sidecars). Analyzer tests pin NumPy below 2. Run those tests separately from the streamer and quality environments.
+- **Python** — the changed-function check calls `python3` for Python inputs. CI uses Python 3.14. For tests and quality tools, follow the [isolated sidecar environments](docs/TESTING.md#python-sidecars). Run the analyzer tests separately from the streamer and quality environments.
 
 ### First-time setup (from the repo root)
 

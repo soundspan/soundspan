@@ -1,13 +1,12 @@
 # Audio Analyzer Requirements — Essentia with TensorFlow (MusiCNN)
 # This is the real, complete image manifest. It is compiled into a
-# hash-pinned lock (requirements.lock, Python 3.11 target) that the Dockerfile
+# hash-pinned lock (requirements.lock, Python 3.14 target) that the Dockerfile
 # installs with `pip install --require-hashes`. Keep this file and the lock in
 # sync — regenerate the lock (see its header) after any edit here.
 
-# Validated linux/amd64 platform matrix (issue #202, 2026-08-12): Python 3.11,
-# essentia-tensorflow 2.1b6.dev1389, NumPy 1.26.4, and redis-py 8.1.0. PyPI's
-# newer essentia-tensorflow 2.1b6.dev1438 publishes only CPython 3.14 wheels,
-# so dev1389 remains the newest build available for this image.
+# Validated linux/amd64 platform matrix: Python 3.14, essentia-tensorflow
+# 2.1b6.dev1438, NumPy 2.x, and redis-py 8.1.0. dev1438 publishes CPython 3.14
+# wheels only, so the interpreter and this pin move together.
 #
 # Do NOT add the Python `tensorflow` package. The Essentia wheel embeds its own
 # TensorFlow C 2.5.0 runtime, declares no Python TensorFlow dependency, and runs
@@ -16,14 +15,14 @@
 # their unfixable CVEs into the image (#717).
 
 # Essentia publishes only pre-release dev builds, making uv's unpinned selection
-# cache-sensitive across cold builds. Pin the newest CPython 3.11 build for
+# cache-sensitive across cold builds. Pin the newest CPython 3.14 build for
 # identical model behavior in both analyzers (roadmap F50 reproducible lock).
-essentia-tensorflow==2.1b6.dev1389
+essentia-tensorflow==2.1b6.dev1438
 
 # Queue and database
 redis>=6.4.0
 psycopg2-binary>=2.9.13
 
-# NumPy stays on the validated 1.26.x line: the Essentia wheel and the MusiCNN
-# outputs were validated against it, and the AIO image shares this pin.
-numpy>=1.26.0,<2.0.0
+# The Essentia wheel is built for the NumPy 2 ABI, and the AIO image shares this
+# range.
+numpy>=2.3.0,<3.0.0
