@@ -26,6 +26,7 @@ import {
     sendRouteError,
     sendInternalRouteError,
 } from "../utils/routeErrorResponse";
+import { ownCoverPath } from "../utils/ownCoverPath";
 import { sendFileFromRoot } from "../utils/sendFileFromRoot";
 import { config } from "../config";
 import { asyncHandler } from "../middleware/asyncHandler";
@@ -1478,9 +1479,8 @@ router.get("/:id/cover", async (req, res) => {
             );
         }
 
-        // Fallback: redirect to original URL
         if (podcast.imageUrl) {
-            return res.redirect(podcast.imageUrl);
+            return res.redirect(ownCoverPath(req.query, podcast.imageUrl));
         }
 
         res.status(404).json({ error: "Cover not found" });
@@ -1575,9 +1575,8 @@ router.get("/episodes/:episodeId/cover", async (req, res) => {
             );
         }
 
-        // Fallback: redirect to original URL
         if (episode.imageUrl) {
-            return res.redirect(episode.imageUrl);
+            return res.redirect(ownCoverPath(req.query, episode.imageUrl));
         }
 
         res.status(404).json({ error: "Cover not found" });

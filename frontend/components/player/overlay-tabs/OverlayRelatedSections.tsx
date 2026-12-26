@@ -222,7 +222,7 @@ export function SimilarArtistsGrid({
                         <div className="mb-2 relative mx-auto h-12 w-12 overflow-hidden rounded-full bg-surface-hover">
                             {artist.image ? (
                                 <Image
-                                    src={artist.image}
+                                    src={api.getCoverArtUrl(artist.image, 100)}
                                     alt={artist.name}
                                     fill
                                     sizes="48px"

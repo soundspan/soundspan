@@ -558,7 +558,10 @@ export function MetadataEditor({
                                 {previewImageUrl && (
                                     <div className="mt-2">
                                         <Image
-                                            src={previewImageUrl}
+                                            src={api.getCoverArtUrl(
+                                                previewImageUrl,
+                                                256,
+                                            )}
                                             alt="Preview"
                                             width={128}
                                             height={128}

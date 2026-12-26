@@ -350,3 +350,78 @@ def test_cache_keys_do_not_confuse_fields_with_separators() -> None:
     assert app._get_cached_search("one", "two:native:query", None, 5, "native") == [
         {"videoId": "one"}
     ]
+
+
+def search_clients(
+    monkeypatch: pytest.MonkeyPatch, *, native: Mock, tv_reply: object
+) -> dict[str, Mock]:
+    """Offer one public client per strategy, without delays between batch items."""
+    import app
+
+    tv = Mock(return_value=tv_reply)
+    clients = {"native": SimpleNamespace(search=native), "tv": SimpleNamespace(_send_request=tv)}
+    monkeypatch.setattr(app, "_get_public_ytmusic", clients.__getitem__)
+    monkeypatch.setattr(app, "SEARCH_MODE", "auto")
+    monkeypatch.setattr(app, "BATCH_DELAY_MIN", 0)
+    monkeypatch.setattr(app, "BATCH_DELAY_MAX", 0)
+    return {"native": native, "tv": tv}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("path", ["/search", "/search/batch"])
+async def test_rejected_account_keeps_native_public_search(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A library call that YouTube rejects must not change the public search."""
+    import app
+
+    clients = search_clients(
+        monkeypatch, native=Mock(return_value=[{"videoId": "found"}]), tv_reply={}
+    )
+    app._ytmusic_auto_tv_fallback_users.add("listener")
+    app._set_cached_search("listener", MARKER, "songs", 20, "tv", [])
+    item = {"query": MARKER, "filter": "songs", "limit": 20}
+    body = item if path == "/search" else {"queries": [item]}
+    response = await client.post(f"{path}?user_id=listener", json=body)
+    assert response.status_code == 200
+    data = response.json()
+    found = data if path == "/search" else data["results"][0]
+    assert [song["videoId"] for song in found["results"]] == ["found"]
+    clients["tv"].assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_failed_native_search_uses_tv_for_one_request(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next search tries native again, and the account keeps its own client."""
+    import app
+
+    native = Mock(side_effect=[RuntimeError("down"), RuntimeError("down"), [{"videoId": "back"}]])
+    search_clients(monkeypatch, native=native, tv_reply=compact("tv"))
+    replies = [
+        await client.post("/search?user_id=listener", json={"query": text}) for text in ("a", "b")
+    ]
+    assert [reply.json()["results"][0]["videoId"] for reply in replies] == ["tv", "back"]
+    assert "listener" not in app._ytmusic_auto_tv_fallback_users
+
+
+@pytest.mark.anyio
+async def test_empty_tv_answer_does_not_hide_a_failed_search(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The caller must not store a failure as a search without results."""
+    import app
+
+    native = Mock(side_effect=RuntimeError("native is down"))
+    clients = search_clients(monkeypatch, native=native, tv_reply={})
+    for _ in range(2):
+        response = await client.post("/search?user_id=listener", json={"query": MARKER})
+        assert response.status_code == 500
+    clients["tv"].assert_called_once()
+    batch = await client.post(
+        "/search/batch?user_id=listener", json={"queries": [{"query": MARKER}]}
+    )
+    assert batch.json()["results"] == [{"results": [], "total": 0, "error": "search failed"}]
+    with pytest.raises(RuntimeError, match="native is down"):
+        app._search_with_mode_fallback("listener", MARKER, None, 20)

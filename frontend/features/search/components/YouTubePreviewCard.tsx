@@ -4,6 +4,7 @@ import { useState } from "react";
 import Image from "next/image";
 import { Play, Download, Loader2, ChevronDown } from "lucide-react";
 import type { YtVideoInfo } from "../hooks/useYouTubeUrl";
+import { api } from "@/lib/api";
 import { formatTime } from "@/utils/formatTime";
 
 interface YouTubePreviewCardProps {
@@ -72,7 +73,7 @@ export function YouTubePreviewCard({
                     {videoInfo.thumbnail && (
                         <div className="relative w-full sm:w-72 aspect-video rounded-md overflow-hidden shrink-0">
                             <Image
-                                src={videoInfo.thumbnail}
+                                src={api.getBrowseImageUrl(videoInfo.thumbnail)}
                                 alt={videoInfo.title}
                                 fill
                                 className="object-cover"

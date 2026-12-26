@@ -1,6 +1,7 @@
 const CSP_REPORT_ONLY_HEADER = "Content-Security-Policy-Report-Only";
 const CSP_ENFORCING_HEADER = "Content-Security-Policy";
 const CSP_REPORTING_GROUP = "csp-endpoint";
+const DEEZER_MEDIA_SOURCE = "https://*.dzcdn.net";
 const UNSAFE_REPORT_URI_CHARACTERS = /[\s;",\\]/u;
 
 function getReportUri(value: string | undefined): string | null {
@@ -41,7 +42,8 @@ function buildContentSecurityPolicy(nonce: string): {
         // if the framework gains nonce-able style emission.
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob:",
-        "media-src 'self' blob:",
+        // Deezer serves its 30-second previews to the browser directly.
+        `media-src 'self' blob: ${DEEZER_MEDIA_SOURCE}`,
         "connect-src 'self' ws: wss:",
         "worker-src 'self' blob:",
         "font-src 'self' data:",
