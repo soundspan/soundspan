@@ -378,6 +378,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/soulseek/slskSession.ts` | slsk-client adapter for bounded session setup, credential tests and search result normalization |
 | `backend/src/services/soulseek/trackTitleNormalization.ts` | Pure track-title cleanup that strips live, remaster, and similar descriptors before a Soulseek search |
 | `backend/src/services/soulseek/trackTransfer.ts` | Soulseek transfer cancellation, deadlines and per-attempt partial files |
+| `backend/src/services/similarArtistCards.ts` | Similar artists of an artist page, matched with the library |
 | `backend/src/services/soulseekLibraryDownload.ts` | Soulseek album track-list resolution, batch download, and download-job persistence |
 | `backend/src/services/socialPresenceEvents.ts` | Core |
 | `backend/src/services/soulseek.ts` | Shared Soulseek session, search retries, peer ranking and downloads |

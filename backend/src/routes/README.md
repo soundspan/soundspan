@@ -71,6 +71,7 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/adminLibraryHealthPurge.ts` | Library-health purge handler; not a router                                                       |
 | `backend/src/routes/analysis.ts`           | `/api/analysis`                                                                                       |
 | `backend/src/routes/apiKeys.ts`            | `/api/api-keys`                                                                                       |
+| `backend/src/routes/artistDiscovery.ts` | Albums and similar artists of an artist outside the library; not a router |
 | `backend/src/routes/artistRouteName.ts`    | Shared artist route-name helper; not a router                                                         |
 | `backend/src/routes/artists.ts`            | `/api/artists`                                                                                        |
 | `backend/src/routes/audiobooks.ts`         | `/api/audiobooks`                                                                                     |
@@ -156,6 +157,7 @@ composed from these order-dependent domain and helper modules:
 | ---------------------------------------------------------- | ------------------------------------------------------------- |
 | `backend/src/routes/library/albums.ts`                     | Album browse, preference, and deletion routes                 |
 | `backend/src/routes/library/artistCounts.ts`               | Artist-count status and backfill routes                       |
+| `backend/src/routes/library/artistPage.ts` | Discography, songs and similar artists of the artist page; not a router |
 | `backend/src/routes/library/artistPageMatching.ts`         | Artist-page matching helper; not a router                     |
 | `backend/src/routes/library/artists.ts`                    | Artist list, detail, and deletion routes                      |
 | `backend/src/routes/library/coverArt.ts`                   | Library cover-art delivery routes                             |

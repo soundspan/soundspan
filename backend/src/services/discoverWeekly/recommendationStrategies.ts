@@ -168,11 +168,17 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
 
         // NOTE: Same-artist fallback REMOVED - we enforce strict one-album-per-artist
         // If we can't find a new artist, go straight to library anchor
+        return this.findLibraryAnchor(seeds, attemptedMbids);
+    }
+
+    /** Tier 3: an album of a seed artist that the user already owns. */
+    private async findLibraryAnchor(
+        seeds: readonly SeedArtist[],
+        attemptedMbids: ReadonlySet<string>,
+    ) {
         logger.debug(
             `[Discovery]   No new artists found, using library anchor (diversity enforced)`,
         );
-
-        // Tier 3: Use track from user's library as anchor (related to discovery seeds)
         logger.debug(
             `[Discovery]   Tier 3: Selecting anchor track from user's library (seed artists)`,
         );

@@ -5,17 +5,11 @@ import {
     requireAuthOrToken,
 } from "../../middleware/auth";
 import { asyncHandler } from "../../middleware/asyncHandler";
-import { lastFmService } from "../../services/lastfm";
-import { buildSimilarArtistCards } from "../../services/similarArtistCards";
-import { getSimilarArtists } from "../../services/musicData/similarArtists";
 import { prisma, Prisma } from "../../utils/db";
-import { redisClient } from "../../utils/redis";
 import { logger } from "../../utils/logger";
 import path from "path";
 import fs from "fs";
 import { config } from "../../config";
-import { resolveAlbumCover } from "../../services/metadata/albumCoverResolver";
-import { musicBrainzService } from "../../services/musicbrainz";
 import { dataCacheService } from "../../services/dataCache";
 import {
     getMergedGenres,
@@ -51,25 +45,18 @@ import {
     isSafeRecursiveDeletionTarget,
     libraryDeletionLogger,
 } from "../../utils/libraryDeletion";
+import {
+    loadDiscography,
+    loadSimilarArtists,
+    loadTopTracks,
+    resolveArtistPageMbid,
+} from "./artistPage";
 import { findRouteNameMatch } from "../artistRouteName";
 import { deleteArtistCatalogEntry } from "../../services/artistCatalogDeletion";
 import { withFederatedTrackPlayback } from "../../services/federatedTrackPayload";
 import { bumpSearchCacheVersion } from "../../services/searchCacheVersion";
 import { readLibraryArtist } from "../../services/libraryArtistReads";
-import {
-    buildArtistTrackTitleIndex,
-    filterDistinctDiscographyAlbums,
-    findArtistTrackByTitle,
-} from "./artistPageMatching";
-import { resolveArtistImage } from "../../services/metadata/artistImageResolver";
 import { isRealArtistMbid } from "../../utils/musicIds";
-import { filterLibraryArtistReleaseGroups } from "../../services/metadata/discographyFiltering";
-import { discographyCacheTtlSeconds } from "../../services/metadata/discographyCachePolicy";
-import {
-    findFreshArtistCatalogReleaseGroups,
-    logCatalogPersistenceError,
-    persistCatalogReleaseGroups,
-} from "../../services/metadata/catalogPersistence";
 import {
     formatRemoteAwareArtist,
     loadRemoteLibrarySet,
@@ -80,11 +67,6 @@ import {
 /**
  * Router segments for artists routes registered at their mount positions.
  */
-/** Whether Redis holds rows. An empty list is worth a new lookup. */
-function hasCachedRows(cached: string | null): cached is string {
-    return Boolean(cached) && cached !== "NOT_FOUND" && cached !== "[]";
-}
-
 export const artistsListRouter = Router();
 export const artistsDetailRouter = Router();
 export const artistsDeletionRouter = Router();
@@ -503,67 +485,11 @@ export async function handleGetArtist(
         ? await loadRemoteLibrarySet(req.user?.id, { artistId: artist.id })
         : null;
 
-    // Fetch MusicBrainz only when the artist needs external discography data.
-    let albumsWithOwnership = [];
     const ownedRgMbids = new Set(artist.ownedAlbums.map((o) => o.rgMbid));
 
-    // If artist has temp MBID, try to find real MBID by searching MusicBrainz
-    let effectiveMbid = artist.mbid;
-    if (shouldResolveMbid && !isRealArtistMbid(effectiveMbid)) {
-        logger.debug(
-            ` Artist has temp/no MBID, searching MusicBrainz for ${artist.name}...`,
-        );
-        try {
-            const searchResults = await musicBrainzService.searchArtist(
-                artist.name,
-                1,
-            );
-            if (searchResults.length > 0) {
-                effectiveMbid = searchResults[0].id;
-                logger.debug(`  Found MBID: ${effectiveMbid}`);
-
-                const existingOwner = await prisma.artist.findUnique({
-                    where: { mbid: effectiveMbid },
-                    select: { id: true },
-                });
-
-                // Update database with real MBID for future use (skip if duplicate).
-                // Pre-check avoids noisy unique-constraint logs in common races.
-                if (existingOwner && existingOwner.id !== artist.id) {
-                    logger.debug(
-                        `MBID ${effectiveMbid} already exists for another artist, skipping update`,
-                    );
-                } else {
-                    try {
-                        await prisma.artist.update({
-                            where: { id: artist.id },
-                            data: { mbid: effectiveMbid },
-                        });
-                    } catch (mbidError: any) {
-                        // If MBID was claimed between pre-check and update, continue.
-                        if (mbidError.code === "P2002") {
-                            logger.debug(
-                                `MBID ${effectiveMbid} already exists for another artist, skipping update`,
-                            );
-                        } else {
-                            logger.error(
-                                `  ✗ Failed to update MBID:`,
-                                mbidError,
-                            );
-                        }
-                    }
-                }
-            } else {
-                logger.debug(
-                    `  ✗ No MusicBrainz match found for ${artist.name}`,
-                );
-            }
-        } catch (error) {
-            logger.error(` MusicBrainz search failed:`, error);
-        }
-    }
-
-    let discographyComplete = !includeDiscography;
+    const effectiveMbid = shouldResolveMbid
+        ? await resolveArtistPageMbid(artist)
+        : artist.mbid;
 
     const dbAlbums = artist.albums
         .filter(
@@ -609,353 +535,14 @@ export async function handleGetArtist(
         `[Artist] Found ${dbAlbums.length} visible albums from database`,
     );
 
-    if (!includeDiscography) {
-        albumsWithOwnership = dbAlbums;
-    } else {
-        const shouldFetchDiscography = isRealArtistMbid(effectiveMbid);
+    const { albums: albumsWithOwnership, isComplete: discographyComplete } =
+        includeDiscography
+            ? await loadDiscography(artist, effectiveMbid, dbAlbums)
+            : { albums: dbAlbums, isComplete: true };
 
-        if (shouldFetchDiscography) {
-            const discoCacheKey = `discography:${effectiveMbid}`;
-            try {
-                let releaseGroups: any[] = [];
-                let fetchedFromProvider = false;
-
-                const cachedDisco = await redisClient.get(discoCacheKey);
-                if (cachedDisco && cachedDisco !== "NOT_FOUND") {
-                    releaseGroups = JSON.parse(cachedDisco);
-                    logger.debug(
-                        `[Artist] Using cached discography (${releaseGroups.length} albums)`,
-                    );
-                } else {
-                    const catalogReleaseGroups =
-                        await findFreshArtistCatalogReleaseGroups({
-                            artistId: artist.id,
-                            catalogSyncedAt: artist.catalogSyncedAt,
-                        });
-                    if (catalogReleaseGroups !== null) {
-                        releaseGroups = catalogReleaseGroups;
-                    } else {
-                        logger.debug(
-                            `[Artist] Fetching discography from MusicBrainz...`,
-                        );
-                        releaseGroups =
-                            await musicBrainzService.getReleaseGroups(
-                                effectiveMbid,
-                                ["album", "ep"],
-                                100,
-                            );
-                        fetchedFromProvider = true;
-                    }
-                    await redisClient.setEx(
-                        discoCacheKey,
-                        discographyCacheTtlSeconds(releaseGroups.length),
-                        JSON.stringify(releaseGroups),
-                    );
-                }
-
-                logger.debug(
-                    `  Got ${releaseGroups.length} discography albums before filtering`,
-                );
-
-                const filteredReleaseGroups =
-                    filterLibraryArtistReleaseGroups(releaseGroups);
-
-                logger.debug(
-                    `  Filtered to ${filteredReleaseGroups.length} studio albums/EPs`,
-                );
-
-                if (fetchedFromProvider) {
-                    void persistCatalogReleaseGroups({
-                        artistId: artist.id,
-                        releaseGroups,
-                    }).catch(logCatalogPersistenceError);
-                }
-
-                const mbAlbums = await Promise.all(
-                    filteredReleaseGroups.map(async (rg: any) => {
-                        let coverUrl = null;
-
-                        const cacheKey = `caa:${rg.id}`;
-                        try {
-                            const cached = await redisClient.get(cacheKey);
-                            if (cached && cached !== "NOT_FOUND") {
-                                coverUrl = cached;
-                            }
-                        } catch (err) {
-                            // Redis error, continue without cover
-                        }
-
-                        return {
-                            id: rg.id,
-                            rgMbid: rg.id,
-                            title: rg.title,
-                            year: rg["first-release-date"]
-                                ? parseInt(
-                                      rg["first-release-date"].substring(0, 4),
-                                  )
-                                : null,
-                            type: rg["primary-type"],
-                            coverUrl,
-                            coverArt: coverUrl,
-                            artistId: artist.id,
-                            owned: ownedRgMbids.has(rg.id),
-                            trackCount: 0,
-                            tracks: [],
-                            source: "musicbrainz" as const,
-                        };
-                    }),
-                );
-
-                // Merge database albums with MusicBrainz albums
-                // Database albums take precedence (they have actual files!)
-                const mbAlbumsFiltered = filterDistinctDiscographyAlbums(
-                    dbAlbums,
-                    mbAlbums,
-                );
-
-                albumsWithOwnership = [...dbAlbums, ...mbAlbumsFiltered];
-
-                logger.debug(
-                    `  Total albums: ${albumsWithOwnership.length} (${dbAlbums.length} owned from database, ${mbAlbumsFiltered.length} from MusicBrainz)`,
-                );
-                logger.debug(
-                    `  Owned: ${
-                        albumsWithOwnership.filter((a) => a.owned).length
-                    }, Available: ${
-                        albumsWithOwnership.filter((a) => !a.owned).length
-                    }`,
-                );
-                discographyComplete = true;
-            } catch (error: any) {
-                const transientErrorCodes = new Set([
-                    "ECONNRESET",
-                    "ECONNABORTED",
-                    "ETIMEDOUT",
-                    "EAI_AGAIN",
-                    "ENOTFOUND",
-                    "EHOSTUNREACH",
-                    "ENETUNREACH",
-                    "ERR_SOCKET_CLOSED",
-                ]);
-                const statusCode = Number(error?.response?.status);
-                const isTransientMusicBrainzError =
-                    transientErrorCodes.has(String(error?.code || "")) ||
-                    (Number.isFinite(statusCode) &&
-                        statusCode >= 500 &&
-                        statusCode <= 599);
-
-                if (isTransientMusicBrainzError) {
-                    logger.warn(
-                        `[Artist] MusicBrainz discography lookup failed for ${artist.name} (${effectiveMbid}): ${error?.message || "unknown error"}`,
-                    );
-                } else {
-                    logger.error(
-                        `Failed to fetch MusicBrainz discography:`,
-                        error,
-                    );
-                }
-
-                // Short-cache the miss to avoid rapid repeat retries during transient outages.
-                try {
-                    await redisClient.setEx(
-                        discoCacheKey,
-                        120,
-                        JSON.stringify([]),
-                    );
-                } catch (cacheError) {
-                    logger.debug(
-                        "[Artist] Failed to write transient discography fallback cache:",
-                        cacheError,
-                    );
-                }
-                // Just use database albums - discographyComplete stays false
-                albumsWithOwnership = dbAlbums;
-            }
-        } else {
-            // No valid MBID - just use database albums
-            // Still mark as complete since there's nothing more to fetch
-            discographyComplete = true;
-            logger.debug(
-                `[Artist] No valid MBID, using ${dbAlbums.length} albums from database`,
-            );
-            albumsWithOwnership = dbAlbums;
-        }
-    }
-
-    let similarArtists: any[] = [];
-    let topTracks: any[] = [];
-
-    if (includeTopTracks) {
-        // Extract top tracks from library first
-        const allTracks = artist.albums.flatMap((album) =>
-            album.tracks.map(({ federationPeer, ...track }) =>
-                withFederatedTrackPlayback(track, federationPeer),
-            ),
-        );
-        topTracks = allTracks.slice(0, 10).map((track) => ({
-            ...track,
-            artist: track.album.artist,
-        }));
-
-        // Get user play counts for all tracks
-        const userId = req.user!.id;
-        const trackIds = allTracks.map((t) => t.id);
-        const userPlays = await prisma.play.groupBy({
-            by: ["trackId"],
-            where: {
-                userId,
-                trackId: { in: trackIds },
-            },
-            _count: {
-                id: true,
-            },
-        });
-        const userPlayCounts = new Map(
-            userPlays.map((p) => [p.trackId, p._count.id]),
-        );
-
-        // Fetch Last.fm top tracks (cached for 24 hours)
-        const topTracksCacheKey = `top-tracks:${artist.id}`;
-        try {
-            // Check cache first
-            const cachedTopTracks = await redisClient.get(topTracksCacheKey);
-            let lastfmTopTracks: any[] = [];
-
-            if (cachedTopTracks && cachedTopTracks !== "NOT_FOUND") {
-                lastfmTopTracks = JSON.parse(cachedTopTracks);
-                logger.debug(
-                    `[Artist] Using cached top tracks (${lastfmTopTracks.length})`,
-                );
-            } else {
-                // Cache miss - fetch from Last.fm
-                const validMbid = isRealArtistMbid(effectiveMbid)
-                    ? effectiveMbid
-                    : "";
-                lastfmTopTracks = await lastFmService.getArtistTopTracks(
-                    validMbid,
-                    artist.name,
-                    10,
-                );
-                // Cache for 24 hours
-                await redisClient.setEx(
-                    topTracksCacheKey,
-                    24 * 60 * 60,
-                    JSON.stringify(lastfmTopTracks),
-                );
-                logger.debug(
-                    `[Artist] Cached ${lastfmTopTracks.length} top tracks`,
-                );
-            }
-
-            // Build lookup map for O(1) matching instead of O(n*m)
-            const tracksByTitle = buildArtistTrackTitleIndex(allTracks);
-
-            // For each Last.fm track, try to match with library track or add as unowned
-            const combinedTracks: any[] = [];
-
-            // Collect unowned tracks that need Deezer cover lookups
-            const unownedEntries: Array<{
-                index: number;
-                lfmTrack: (typeof lastfmTopTracks)[number];
-                albumTitle: string;
-            }> = [];
-
-            for (const lfmTrack of lastfmTopTracks) {
-                const matchedTrack = findArtistTrackByTitle(
-                    tracksByTitle,
-                    lfmTrack.name,
-                );
-
-                if (matchedTrack) {
-                    // Track exists in library - include user play count
-                    combinedTracks.push({
-                        ...matchedTrack,
-                        artist: matchedTrack.album.artist,
-                        playCount: lfmTrack.playcount
-                            ? parseInt(lfmTrack.playcount)
-                            : 0,
-                        listeners: lfmTrack.listeners
-                            ? parseInt(lfmTrack.listeners)
-                            : 0,
-                        userPlayCount: userPlayCounts.get(matchedTrack.id) || 0,
-                        album: {
-                            ...matchedTrack.album,
-                            coverArt: matchedTrack.album.coverUrl,
-                        },
-                    });
-                } else {
-                    const albumTitle =
-                        lfmTrack.album?.["#text"] || "Unknown Album";
-                    // Push placeholder; coverArt will be filled after batch lookup
-                    const idx = combinedTracks.length;
-                    combinedTracks.push({
-                        id: `lastfm-${artist.mbid || artist.name}-${
-                            lfmTrack.name
-                        }`,
-                        title: lfmTrack.name,
-                        playCount: lfmTrack.playcount
-                            ? parseInt(lfmTrack.playcount)
-                            : 0,
-                        listeners: lfmTrack.listeners
-                            ? parseInt(lfmTrack.listeners)
-                            : 0,
-                        duration: lfmTrack.duration
-                            ? Math.floor(parseInt(lfmTrack.duration))
-                            : 0,
-                        url: lfmTrack.url,
-                        artist: { name: artist.name },
-                        album: {
-                            title: albumTitle,
-                            coverArt: null,
-                        },
-                        userPlayCount: 0,
-                        // NO album.id - this indicates track is not in library
-                    });
-                    if (albumTitle !== "Unknown Album") {
-                        unownedEntries.push({
-                            index: idx,
-                            lfmTrack,
-                            albumTitle,
-                        });
-                    }
-                }
-            }
-
-            if (unownedEntries.length > 0) {
-                const covers = await Promise.all(
-                    unownedEntries.map((entry) =>
-                        resolveAlbumCover({
-                            artistName: artist.name,
-                            albumTitle: entry.albumTitle,
-                        }).catch(() => null),
-                    ),
-                );
-                for (let i = 0; i < unownedEntries.length; i++) {
-                    if (covers[i]) {
-                        combinedTracks[unownedEntries[i].index].album.coverArt =
-                            covers[i]?.url ?? null;
-                    }
-                }
-            }
-
-            topTracks = combinedTracks.slice(0, 10);
-        } catch (error) {
-            logger.error(
-                `Failed to get Last.fm top tracks for ${artist.name}:`,
-                error,
-            );
-            // If Last.fm fails, add user play counts to library tracks
-            topTracks = topTracks.map((t) => ({
-                ...t,
-                artist: t.album.artist,
-                userPlayCount: userPlayCounts.get(t.id) || 0,
-                album: {
-                    ...t.album,
-                    coverArt: t.album.coverUrl,
-                },
-            }));
-        }
-    }
+    const topTracks = includeTopTracks
+        ? await loadTopTracks(artist, effectiveMbid, req.user!.id)
+        : [];
 
     const heroUrl =
         includeDiscography || includeTopTracks || includeSimilarArtists
@@ -966,62 +553,9 @@ export async function handleGetArtist(
               )
             : (artist.userHeroUrl ?? artist.heroUrl ?? null);
 
-    if (includeSimilarArtists) {
-        const similarCacheKey = `similar-artists:${artist.id}`;
-        const cachedSimilar = await redisClient.get(similarCacheKey);
-
-        // Check if artist has pre-enriched similar artists JSON (full Last.fm data)
-        const enrichedSimilar = artist.similarArtistsJson as Array<{
-            name: string;
-            mbid: string | null;
-            match: number;
-        }> | null;
-
-        if (enrichedSimilar && enrichedSimilar.length > 0) {
-            // Use pre-enriched data from database (fast path)
-            logger.debug(
-                `[Artist] Using ${enrichedSimilar.length} similar artists from enriched JSON`,
-            );
-
-            similarArtists = await buildSimilarArtistCards(
-                enrichedSimilar.slice(0, 10),
-            );
-        } else if (hasCachedRows(cachedSimilar)) {
-            similarArtists = JSON.parse(cachedSimilar);
-            logger.debug(
-                `[Artist] Using cached similar artists (${similarArtists.length})`,
-            );
-        } else {
-            // Cache miss - fetch from Last.fm
-            logger.debug(`[Artist] Fetching similar artists...`);
-
-            try {
-                const validMbid = isRealArtistMbid(effectiveMbid)
-                    ? effectiveMbid
-                    : "";
-                similarArtists = await buildSimilarArtistCards(
-                    await getSimilarArtists(validMbid, artist.name, 10),
-                );
-
-                // Cache for 24 hours. An empty list can stem from an outage.
-                if (similarArtists.length > 0)
-                    await redisClient.setEx(
-                        similarCacheKey,
-                        24 * 60 * 60,
-                        JSON.stringify(similarArtists),
-                    );
-                logger.debug(
-                    `[Artist] Cached ${similarArtists.length} similar artists`,
-                );
-            } catch (error) {
-                logger.error(
-                    `[Artist] Failed to fetch similar artists:`,
-                    error,
-                );
-                similarArtists = [];
-            }
-        }
-    }
+    const similarArtists = includeSimilarArtists
+        ? await loadSimilarArtists(artist, effectiveMbid)
+        : [];
 
     const { federationPeer, ...artistFields } = artist;
     res.json({
