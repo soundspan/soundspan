@@ -2,7 +2,10 @@ import { isDeepStrictEqual } from "node:util";
 import { Artist, Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
-import { normalizeArtistName } from "../utils/artistNormalization";
+import {
+    normalizeArtistName,
+    normalizeForExactKey,
+} from "../utils/artistNormalization";
 import { redisClient } from "../utils/redis";
 import { lookUpSimilarArtists } from "../services/musicData/similarArtists";
 import { parseSimilarArtists } from "../services/listenerDiscovery/suggestionPolicy";
@@ -73,14 +76,16 @@ function keepKnownIds(
 ): SimilarArtistResult[] {
     const ids = new Map(
         parseSimilarArtists(stored).map(({ name, mbid }) => [
-            normalizeArtistName(name),
+            normalizeForExactKey(name),
             mbid,
         ]),
     );
     return similar.map((entry) => ({
         ...entry,
         mbid:
-            entry.mbid ?? ids.get(normalizeArtistName(entry.name)) ?? undefined,
+            entry.mbid ??
+            ids.get(normalizeForExactKey(entry.name)) ??
+            undefined,
     }));
 }
 

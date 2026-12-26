@@ -78,7 +78,7 @@ Explore shows up to 20 songs that many people play right now, from the chart of 
 - One artist can have two songs in the row.
 - Select `Show more` to see the whole selection.
 
-The row needs a Last.fm key on the server. The server reads the chart every six hours, so the row can take that long to appear after an admin adds the key.
+The server reads the chart every six hours. The chart follows the season: in December it is full of Christmas songs.
 
 ### New Releases For You
 

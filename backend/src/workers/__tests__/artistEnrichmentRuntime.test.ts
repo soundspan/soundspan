@@ -882,18 +882,18 @@ describe("artistEnrichment runtime", () => {
             const mbid = "f59c5520-5f46-4d2c-b2c4-822eabf53419";
             runtime.lastFmService.lookUpSimilarArtists.mockResolvedValue([
                 { name: "Moby", match: 1 },
-                { name: "Old", match: 0.3 },
+                { name: "ACDC", match: 0.3 },
             ]);
             await runtime.refreshSimilarArtists({
                 ...artist,
-                similarArtistsJson: [{ name: "old", mbid, match: 0.5 }],
+                similarArtistsJson: [{ name: "AC/DC", mbid, match: 0.5 }],
             });
             expect(
                 runtime.prisma.artist.update.mock.calls[0][0].data
                     .similarArtistsJson,
             ).toEqual([
                 { name: "Moby", mbid: null, match: 1 },
-                { name: "Old", mbid, match: 0.3 },
+                { name: "ACDC", mbid, match: 0.3 },
             ]);
         });
 
