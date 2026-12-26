@@ -28,7 +28,9 @@ const state = {
     showTidalExplore: false,
     mixes: [{ id: "mix-1" }],
     recommended: [{ id: "artist-2" }],
+    isRecommendedLoading: false,
     newReleases: [{ albumMbid: "release-1" }],
+    isNewReleasesLoading: false,
     homeShelves: [{ title: "shelf-1" }],
     charts: { songs: [{ videoId: "v1", title: "Song 1" }] },
     trending: [{ id: "song-1" }],
@@ -57,7 +59,9 @@ mock.module("@/features/explore/hooks/useExploreData", {
             },
             mixes: state.mixes,
             recommended: state.recommended,
+            isRecommendedLoading: state.isRecommendedLoading,
             newReleases: state.newReleases,
+            isNewReleasesLoading: state.isNewReleasesLoading,
             homeShelves: state.homeShelves,
             charts: state.charts,
             trending: state.trending,
@@ -134,6 +138,10 @@ mock.module("@/features/home/components/RecommendedArtistsGrid", {
     namedExports: {
         RecommendedArtistsGrid: marker("recommended-artists-grid"),
     },
+});
+
+mock.module("@/components/ui/Skeleton", {
+    namedExports: { CarouselSkeleton: marker("carousel-skeleton") },
 });
 
 mock.module("@/features/releases/components/ReleaseCollection", {
@@ -213,7 +221,9 @@ beforeEach(() => {
     state.showTidalExplore = false;
     state.mixes = [{ id: "mix-1" }];
     state.recommended = [{ id: "artist-2" }];
+    state.isRecommendedLoading = false;
     state.newReleases = [{ albumMbid: "release-1" }];
+    state.isNewReleasesLoading = false;
     state.homeShelves = [{ title: "shelf-1" }];
     state.charts = { songs: [{ videoId: "v1", title: "Song 1" }] };
     state.trending = [{ id: "song-1" }];
@@ -273,6 +283,21 @@ test("explore page hides new releases when empty", async () => {
     assert.doesNotMatch(html, /New Releases For You/);
 });
 
+test("explore page keeps the place of personal shelves while they load", async () => {
+    state.recommended = [];
+    state.isRecommendedLoading = true;
+    state.newReleases = [];
+    state.isNewReleasesLoading = true;
+    const ExplorePage = (await import("../../app/explore/page")).default;
+    const html = renderToStaticMarkup(React.createElement(ExplorePage));
+
+    assert.match(html, /Recommended For You/);
+    assert.match(html, /New Releases For You/);
+    assert.equal(html.match(/carousel-skeleton/g)?.length, 2);
+    assert.doesNotMatch(html, /data-href="\/releases"/);
+    assert.doesNotMatch(html, /recommended-artists-grid|release-collection/);
+});
+
 test("explore page hides Trending Now when it is empty", async () => {
     state.trending = [];
     const ExplorePage = (await import("../../app/explore/page")).default;
@@ -285,22 +310,21 @@ test("explore page renders sections in correct order", async () => {
     const ExplorePage = (await import("../../app/explore/page")).default;
     const html = renderToStaticMarkup(React.createElement(ExplorePage));
 
-    const madeForYouIdx = html.indexOf("made-for-you-section");
-    const quickStartIdx = html.indexOf("Quick Start");
-    const providerTabIdx = html.indexOf("provider-tab-section");
-    const trendingIdx = html.indexOf("Trending Now");
-    const recommendedIdx = html.indexOf("Recommended For You");
-
-    assert.ok(madeForYouIdx < quickStartIdx, "Made For You before Quick Start");
-    assert.ok(
-        quickStartIdx < providerTabIdx,
-        "Quick Start before Provider Tabs",
+    const order = [
+        "made-for-you-section",
+        "Recommended For You",
+        "New Releases For You",
+        "Quick Start",
+        "provider-tab-section",
+        "Trending Now",
+    ];
+    const byPosition = [...order].sort(
+        (a, b) => html.indexOf(a) - html.indexOf(b),
     );
-    assert.ok(
-        providerTabIdx < trendingIdx,
-        "Provider Tabs before Trending Now",
-    );
-    assert.ok(trendingIdx < recommendedIdx, "Trending Now before Recommended");
+    for (const section of order) {
+        assert.ok(html.includes(section), `${section} is on the page`);
+    }
+    assert.deepEqual(byPosition, order);
 });
 
 test("explore page does not render legacy tab navigation", async () => {

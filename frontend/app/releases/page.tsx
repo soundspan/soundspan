@@ -21,25 +21,17 @@ function describeCounts(radar: ReleaseRadar): string {
     ].join(" • ");
 }
 
-function RadarHeader({ radar }: { radar: ReleaseRadar }) {
+function RadarBackground() {
     return (
-        <div className="relative h-64 md:h-80 overflow-hidden">
-            <div className="absolute inset-0 bg-gradient-to-br from-amber-500/20 via-orange-600/10 to-transparent" />
-            <div className="absolute inset-0 bg-gradient-to-t from-surface via-transparent to-transparent" />
-            <div className="relative h-full flex flex-col justify-end p-6 md:p-8">
-                <PageHeader
-                    title="New & Upcoming"
-                    subtitle={describeCounts(radar)}
-                    icon={Calendar}
-                    iconClassName="text-amber-400"
-                    badge={
-                        <span className="text-amber-400 text-sm font-medium uppercase tracking-wider">
-                            Release Radar
-                        </span>
-                    }
-                    className="mb-0"
-                />
-            </div>
+        <div className="absolute inset-0 pointer-events-none">
+            <div
+                className="absolute inset-0 bg-gradient-to-b from-brand/15 via-blue-900/10 to-transparent"
+                style={{ height: "35vh" }}
+            />
+            <div
+                className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,var(--tw-gradient-stops))] from-brand/8 via-transparent to-transparent"
+                style={{ height: "25vh" }}
+            />
         </div>
     );
 }
@@ -112,9 +104,17 @@ export default function ReleasesPage() {
     }
     const isEmpty = radar.upcoming.length + radar.recent.length === 0;
     return (
-        <div className="min-h-screen pb-32">
-            <RadarHeader radar={radar} />
-            <div className="px-4 md:px-8 space-y-10">
+        <div className="relative min-h-screen pb-32">
+            <RadarBackground />
+            <div className="relative px-4 md:px-8 py-6">
+                <PageHeader
+                    title="Release Radar"
+                    subtitle={describeCounts(radar)}
+                    icon={Calendar}
+                    className="mb-0"
+                />
+            </div>
+            <div className="relative px-4 md:px-8 space-y-10">
                 <RadarSection
                     title="Coming Soon"
                     icon={<Clock className="w-5 h-5 text-amber-400" />}

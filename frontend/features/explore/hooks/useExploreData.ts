@@ -88,8 +88,12 @@ export interface UseExploreDataReturn {
     mixes: Mix[];
     /** Suggested artists outside the library. */
     recommended: SuggestedArtist[];
+    /** True until the first answer for `recommended`. */
+    isRecommendedLoading: boolean;
     /** New releases of followed artists that the library lacks. */
     newReleases: ReleaseItem[];
+    /** True until the first answer for `newReleases`. */
+    isNewReleasesLoading: boolean;
     /** YT Music home shelves. */
     homeShelves: YtMusicHomeShelf[];
     /** YT Music charts by section. */
@@ -396,7 +400,9 @@ export function useExploreData(options?: {
         discoverWeekly,
         mixes: autoPlaylists && Array.isArray(mixesData) ? mixesData : [],
         recommended: discovery ? (recommendedData?.artists ?? []) : [],
+        isRecommendedLoading: discovery && isLoadingRecommended,
         newReleases: discovery ? (newReleasesQuery.data?.releases ?? []) : [],
+        isNewReleasesLoading: discovery && newReleasesQuery.isLoading,
         homeShelves: shelvesData ?? [],
         charts: chartsData ?? {},
         trending: discovery ? (trendingQuery.data?.songs ?? []) : [],

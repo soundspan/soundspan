@@ -6,9 +6,8 @@ import { useUserSettingsExplorePrefs } from "@/features/explore/hooks/useUserSet
 import { HomeHero } from "@/features/home/components/HomeHero";
 import { SectionHeader } from "@/components/layout/SectionHeader";
 import { LibraryRadioStations } from "@/features/home/components/LibraryRadioStations";
-import { RecommendedArtistsGrid } from "@/features/home/components/RecommendedArtistsGrid";
-import { ReleaseCollection } from "@/features/releases/components/ReleaseCollection";
 import { MadeForYouSection } from "@/features/explore/components/MadeForYouSection";
+import { PersonalShelves } from "@/features/explore/components/PersonalShelves";
 import { ExploreDegradedNotice } from "@/features/explore/components/ExploreDegradedNotice";
 import { TrendingSongs } from "@/features/explore/components/TrendingSongs";
 import { MoodPills } from "@/features/explore/components/MoodPills";
@@ -30,7 +29,9 @@ export default function ExplorePage() {
         discoverWeekly,
         mixes,
         recommended,
+        isRecommendedLoading,
         newReleases,
+        isNewReleasesLoading,
         homeShelves,
         charts,
         trending,
@@ -89,6 +90,13 @@ export default function ExplorePage() {
                         mixes={mixes}
                         isRefreshingMixes={isRefreshingMixes}
                         handleRefreshMixes={handleRefreshMixes}
+                    />
+
+                    <PersonalShelves
+                        recommended={recommended}
+                        isRecommendedLoading={isRecommendedLoading}
+                        newReleases={newReleases}
+                        isNewReleasesLoading={isNewReleasesLoading}
                     />
 
                     {/* Quick Start Radio */}
@@ -157,29 +165,6 @@ export default function ExplorePage() {
                         <section>
                             <SectionHeader title="Trending Now" />
                             <TrendingSongs songs={trending} />
-                        </section>
-                    )}
-
-                    {/* Recommended For You */}
-                    {recommended.length > 0 && (
-                        <section>
-                            <SectionHeader title="Recommended For You" />
-                            <RecommendedArtistsGrid artists={recommended} />
-                        </section>
-                    )}
-
-                    {/* New Releases For You */}
-                    {newReleases.length > 0 && (
-                        <section>
-                            <SectionHeader
-                                title="New Releases For You"
-                                showAllHref="/releases"
-                            />
-                            <ReleaseCollection
-                                label="New releases"
-                                layout="carousel"
-                                releases={newReleases}
-                            />
                         </section>
                     )}
                 </div>
