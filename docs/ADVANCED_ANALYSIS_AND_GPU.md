@@ -17,7 +17,8 @@ The split analyzer image and the AIO image use the same validated runtime matrix
 
 PyPI has no Linux `arm64` wheel, so soundspan
 [builds one from source](DEPLOYMENT.md#essentia-arm64-wheel). The analysis code is the
-same in both versions. Tempo, key, moods and mood tags match between them.
+same in both versions. Tempo, key, moods and mood tags match between them in the
+comparison songs.
 
 The [`essentia-tensorflow` 2.1b6.dev1438 release](https://pypi.org/project/essentia-tensorflow/2.1b6.dev1438/#files)
 provides CPython 3.14 wheels only, so the interpreter and this version move

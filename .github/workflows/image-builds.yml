@@ -80,7 +80,8 @@ jobs:
                       cache_scope: aio
                       smoke_import: ""
                       smoke_user: ""
-                      smoke_boot: true
+                      smoke_startup: true
+                      smoke_services: postgres redis backend frontend audio-analyzer vibe-provider-dclap
                     - id: backend
                       job_name: Build Backend Image
                       image_name: backend
@@ -93,7 +94,8 @@ jobs:
                       needs_node: false
                       include_frontend_build_args: false
                       cache_scope: backend
-                      smoke_import: ""
+                      smoke_runtime: node
+                      smoke_import: require('bcrypt'); require('@prisma/client'); require('node:child_process').execFileSync('ffmpeg', ['-version'])
                       smoke_user: ""
                     - id: backend-worker
                       job_name: Build Backend Worker Image
@@ -107,7 +109,8 @@ jobs:
                       needs_node: false
                       include_frontend_build_args: false
                       cache_scope: backend-worker
-                      smoke_import: ""
+                      smoke_runtime: node
+                      smoke_import: require('bcrypt'); require('@prisma/client'); require('node:child_process').execFileSync('ffmpeg', ['-version'])
                       smoke_user: ""
                     - id: frontend
                       job_name: Build Frontend Image
@@ -123,6 +126,7 @@ jobs:
                       cache_scope: frontend
                       smoke_import: ""
                       smoke_user: ""
+                      smoke_startup: true
                     - id: audio-analyzer
                       job_name: Build Audio Analyzer Image
                       image_name: audio-analyzer
@@ -297,18 +301,28 @@ jobs:
                   IMAGE: ${{ steps.image-meta.outputs.image_repo }}@${{ steps.build.outputs.digest }}
                   SMOKE_IMPORT: ${{ matrix.smoke_import }}
                   SMOKE_USER: ${{ matrix.smoke_user }}
+                  SMOKE_RUNTIME: ${{ matrix.smoke_runtime || 'python3' }}
               run: |
                   USER_ARGS=()
                   if [ -n "${SMOKE_USER}" ]; then
                     USER_ARGS=(--user "${SMOKE_USER}")
                   fi
-                  docker run --rm "${USER_ARGS[@]}" --entrypoint python3 "${IMAGE}" -c "${SMOKE_IMPORT}"
+                  if [ "${SMOKE_RUNTIME}" = "node" ]; then
+                    COMMAND=(node --eval)
+                  else
+                    COMMAND=(python3 -c)
+                  fi
+                  docker run --rm "${USER_ARGS[@]}" --entrypoint "${COMMAND[0]}" "${IMAGE}" \
+                    "${COMMAND[1]}" "${SMOKE_IMPORT}"
 
             - name: Startup smoke test
-              if: ${{ matrix.smoke_boot }}
+              if: ${{ matrix.smoke_startup }}
               env:
                   IMAGE: ${{ steps.image-meta.outputs.image_repo }}@${{ steps.build.outputs.digest }}
-              run: ./scripts/ci/aio-startup-smoke.sh "${IMAGE}"
+                  SERVICES: ${{ matrix.smoke_services }}
+              run: |
+                  read -ra SERVICE_ARGS <<< "${SERVICES}"
+                  ./scripts/ci/image-startup-smoke.sh "${IMAGE}" "${SERVICE_ARGS[@]}"
 
             - name: Record the tested digest
               env:
@@ -320,9 +334,12 @@ jobs:
             - name: Upload the tested digest
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: digest-${{ matrix.id }}-${{ matrix.arch }}
+                  # The dots keep "backend" apart from "backend-worker" in the download pattern.
+                  name: digest.${{ matrix.id }}.${{ matrix.arch }}
                   path: digests/${{ matrix.arch }}
                   if-no-files-found: error
+                  # A rerun of a failed leg replaces its earlier digest.
+                  overwrite: true
                   retention-days: 7
 
     publish-images:
@@ -374,7 +391,7 @@ jobs:
             - name: Download the tested digests
               uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
-                  pattern: digest-${{ matrix.id }}-*
+                  pattern: digest.${{ matrix.id }}.*
                   path: digests
                   merge-multiple: true
 

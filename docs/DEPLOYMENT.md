@@ -14,8 +14,12 @@ All published images run on 64-bit Linux, on these processors:
 - **ARM (`arm64`)**, for example a Raspberry Pi 5 or an ARM cloud server. The
   operating system must be 64-bit.
 
-Docker selects the correct image for your processor. Analysis results are the same
-on both.
+Docker selects the correct image for your processor. Both use the same analysis
+code and models. In the test songs, tempo, key, moods and tags match exactly, and
+loudness and dynamic range differ slightly.
+
+The analyzer is tested on a native ARM server and on an emulated Raspberry Pi 4
+processor, not on physical Raspberry Pi boards.
 
 Audio analysis is the heaviest task. On a small ARM board, the first analysis of a
 large library takes a long time. Set `AUDIO_ANALYSIS_WORKERS=1` if the board runs
@@ -363,8 +367,8 @@ whose results match `amd64`.
 To build and publish the wheel again:
 
 1. Run the [`Essentia ARM Wheel`](../.github/workflows/essentia-arm-wheel.yml)
-   workflow. It builds the wheel, compares its analysis with `amd64` and tests a
-   Raspberry Pi 4 processor.
+   workflow. It builds the wheel, compares its analysis with `amd64` and analyzes one
+   song on an emulated Raspberry Pi 4 processor.
 2. Read the comparison in the run summary. Tempo, key, moods and tags must match.
 3. Download the artifact `essentia-wheel-aarch64` into an empty folder. Compare its
    checksum with the run summary.

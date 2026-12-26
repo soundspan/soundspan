@@ -21,7 +21,9 @@ case "$machine" in
             "$lock_file" > "$remaining_lock"
         python3 -m pip install --no-cache-dir --require-hashes -r "$remaining_lock"
         rm -f "$remaining_lock"
-        python3 -m pip install --no-cache-dir --no-index --no-deps "$wheel_directory"/*.whl
+        # Install the verified file only, not every wheel in the directory.
+        wheel=$(awk 'NR == 1 { print $2 } END { if (NR != 1) exit 1 }' "$wheel_directory/SHA256SUMS")
+        python3 -m pip install --no-cache-dir --no-index --no-deps "$wheel_directory/$wheel"
         # The lock was resolved with the PyPI wheel. Prove that it also fits this one.
         python3 -m pip check
         ;;

@@ -82,7 +82,8 @@ jobs:
             soundspan-vibe-provider-dclap
           )
 
-          max_wait_seconds=1800
+          # Tags appear only after every image is built and tested on both architectures.
+          max_wait_seconds=5400
           poll_interval_seconds=20
 
           for image in "${images[@]}"; do

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **ARM support.** All images run on 64-bit ARM Linux as well as on Intel and AMD, and Docker selects the correct one. Audio analysis gives the same results on both. See [supported hardware](docs/DEPLOYMENT.md#supported-hardware) (#915).
+- **ARM support.** All images run on 64-bit ARM Linux as well as on Intel and AMD, and Docker selects the correct one. Tempo, key and moods match on both in our test songs. See [supported hardware](docs/DEPLOYMENT.md#supported-hardware) (#915).
 
 ### Changed
 

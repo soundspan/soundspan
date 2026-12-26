@@ -41,6 +41,7 @@ def run_install(tmp_path):
             (commands / name).chmod(0o755)
         if wheel is not None:
             (wheels / WHEEL).write_bytes(wheel)
+            (wheels / "unlisted-1-py3-none-any.whl").write_bytes(b"unlisted")
         digest = hashlib.sha256(expected).hexdigest()
         (wheels / "SHA256SUMS").write_text(f"{digest}  {WHEEL}\n")
         lock, calls, locks = (tmp_path / name for name in ("in.lock", "calls", "locks"))
@@ -87,6 +88,7 @@ def test_arm64_replaces_only_the_essentia_entry(run_install):
     assert "--require-hashes" in commands[0]
     assert "--no-index --no-deps" in commands[1]
     assert commands[1].endswith(WHEEL)
+    assert "unlisted" not in calls
     assert commands[2].endswith("pip check")
 
 

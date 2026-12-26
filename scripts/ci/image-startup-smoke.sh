@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Start an All-in-One image with empty data and wait until it is healthy.
+# Start an image without configuration and wait until it is healthy. The All-in-One
+# image also needs every service that Supervisor runs.
 #
-# Usage: aio-startup-smoke.sh IMAGE
+# Usage: image-startup-smoke.sh IMAGE [SUPERVISOR_SERVICE...]
 set -euo pipefail
 
 IMAGE=$1
+shift
 CONTAINER="soundspan-smoke-$$"
 TIMEOUT_SECONDS=${SMOKE_TIMEOUT_SECONDS:-240}
-SERVICES=(postgres redis backend frontend audio-analyzer vibe-provider-dclap)
+SERVICES=("$@")
 
 cleanup() {
     docker rm --force --volumes "${CONTAINER}" > /dev/null 2>&1 || true
@@ -23,7 +25,8 @@ fail() {
 # Health covers the web app and the API only, so check each service as well.
 # Supervisor reports RUNNING after a service stays up for its start period.
 services_not_running() {
-    local status
+    local service status
+    [ "${#SERVICES[@]}" -gt 0 ] || return 0
     status=$(docker exec "${CONTAINER}" supervisorctl status 2>&1 || true)
     for service in "${SERVICES[@]}"; do
         grep -qE "^${service} +RUNNING" <<< "${status}" || printf '%s ' "${service}"
@@ -49,4 +52,4 @@ wait_until_ready() {
 
 docker run --detach --name "${CONTAINER}" "${IMAGE}" > /dev/null
 wait_until_ready
-echo "All-in-One startup smoke test passed on $(docker exec "${CONTAINER}" uname -m)."
+echo "Startup smoke test passed on $(docker exec "${CONTAINER}" uname -m)."
