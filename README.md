@@ -248,6 +248,12 @@ The audio analyzer and All-in-One images include Essentia MusiCNN models from th
 
 ---
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) lists the checks for each type of change and how soon you can expect an answer.
+
+---
+
 ## Support
 
 1. Check existing [Issues](https://github.com/soundspan/soundspan/issues)
