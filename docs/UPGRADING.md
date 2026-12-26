@@ -119,7 +119,7 @@ version cannot restore a backup that includes this migration.
 
 | Upgrading across | Action needed? |
 | ---------------- | -------------- |
-| [**2.10.0**](#2100-your-music-files-and-discovery-without-lastfm-pro) | Usually none. Update soon: this release stops soundspan from deleting or replacing music files that it did not create. Eight database migrations run at startup. Stop all old instances and workers first, and update the TIDAL and YouTube Music sidecar images too. Hourly library scans start unless `Auto sync library` is off: [read the warning](#hourly-library-scans) if part of your music can go offline. |
+| [**2.10.0**](#2100-your-music-files-and-discovery-without-lastfm-pro) | Usually none. Update soon: this release stops soundspan from deleting or replacing music files that nobody asked it to touch. Eight database migrations run at startup. Stop all old instances and workers first, and update the TIDAL and YouTube Music sidecar images too. Hourly library scans start unless `Auto sync library` is off: [read the warning](#hourly-library-scans) if part of your music can go offline. |
 | [**2.9.0**](#290-plays-are-counted-when-heard-and-web-plays-scrobble) | Usually none. Six database migrations run at startup. Library songs played in the web player now reach connected Last.fm and ListenBrainz accounts. Stop all old instances first, or some plays can count twice. Reload open player tabs. From a version before 2.8.0, also follow the 2.8.0 row. |
 | [**2.8.0**](#recording-size-migration) | Automatic migration at startup. Back up first. Allow downtime and disk space for table rewrites. Stop old workers before upgrading. |
 | **2.7.5** | From 2.7.3 or the withdrawn 2.7.4, update the chart or all image pins to 2.7.5. Restart and reload open player tabs. No database migration or settings change is required. |
@@ -148,7 +148,7 @@ Anything not listed: drop-in.
 ## 2.10.0: your music files, and discovery without Last.fm Pro
 
 **Update soon.** Earlier versions could delete or replace files in your music
-folder that soundspan did not create. The
+folder that nobody asked them to touch. The
 [release notes](release-notes/RELEASE_NOTES_2.10.0.md#your-music-files) list the
 situations.
 
@@ -161,13 +161,14 @@ situations.
    save songs that users play, or seek in Hi-Res songs.
 4. Start the new version.
 
-### Files that soundspan did not create
+### Deleted and replaced files
 
 Deletions and downloads behave differently in some places:
 
-- Deleting an artist removes the files of its tracks, not the folder. Artwork,
+- Deleting an artist removes the files of its tracks, also files that you added
+  yourself, and folders that are empty afterwards. Artwork,
   playlists, and files that are new or changed since the last scan stay on disk.
-  Lidarr stops managing the artist and keeps its files too. If soundspan cannot
+  Lidarr stops managing the artist and deletes nothing itself. If soundspan cannot
   write to the music folder, delete the files yourself, or the next scan adds
   them again.
 - A TIDAL download keeps a file that is already there. To get a song in another
@@ -200,9 +201,9 @@ normally read only new and changed files again, but they check the name, size an
 date of every music file.
 
 **Warning:** If only a part of your music is on a share that goes offline, a scan
-hides its songs. They return with the files. Songs that stay away for
-`TRACK_REMOVAL_RETENTION_DAYS` (90 by default) are deleted from the library with
-their likes and playlist entries. With `0`, that happens within a day. If this
+hides its songs. They return when a scan finds the files again. Songs that stay
+hidden for `TRACK_REMOVAL_RETENTION_DAYS` (90 by default) are deleted from the
+library with their likes and playlist entries. With `0`, that happens within a day. If this
 can happen to you, turn the switch off or raise a low value before the share goes
 offline.
 
@@ -219,7 +220,7 @@ then stops with an error. If you set `RUN_DB_MIGRATIONS_ON_STARTUP=false`, run
 `npm run db:migrate` from the upgraded backend before you start the services.
 
 The split Compose containers run as `SOUNDSPAN_UID` and `SOUNDSPAN_GID`, `1000`
-by default, and join group `0`. You do not need to act when you keep the
+by default, and join group `0`, except YouTube Music. You do not need to act when you keep the
 defaults. Before you change the IDs, change the owner of the volumes: see
 [File ownership](DEPLOYMENT.md#file-ownership-uid-and-gid). If you added your own
 `user:` override, remove it.
@@ -231,11 +232,15 @@ TIDAL songs that were still waiting in the old in-memory queue are dropped by th
 restart, as with any earlier restart. Choose `Add song to library` again.
 
 **If you use an API client:** `GET /api/recommendations/for-you` returns
-suggestions without `heroUrl` and `albumCount`, and `id` is not an artist id.
+suggestions without `heroUrl` and `albumCount`, `id` is not an artist id, and
+`mbid` can be `null`.
 `GET /api/requests` and `GET /api/requests/mine` list songs that were saved from
 plays only with `origin=play`. `GET /api/requests/availability` returns `null`
 for `dailyCap` and `remainingToday` when a user has a personal 7-day limit, and
 `POST /api/requests` can answer `429` with the codes `weekly_cap` and `open_cap`.
+A new request can already be `approved`. The preference routes of remote tracks
+store and return `thumbs_down`, and answer 400 for a TIDAL id that is not a plain
+positive number.
 
 ## 2.9.0: plays are counted when heard, and web plays scrobble
 
