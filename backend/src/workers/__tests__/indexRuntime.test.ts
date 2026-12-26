@@ -20,6 +20,14 @@ function createQueueMock() {
         on: jest.fn(),
         isReady: jest.fn(async () => undefined),
         add: jest.fn(async () => ({ id: "job-1" })),
+        getJob: jest.fn(
+            async (
+                _id: string,
+            ): Promise<{
+                isFailed: () => Promise<boolean>;
+                remove: () => Promise<void>;
+            } | null> => null,
+        ),
         removeRepeatable: jest.fn(async () => undefined),
         close: jest.fn(async () => undefined),
         removeAllListeners: jest.fn(),
@@ -843,6 +851,39 @@ describe("workers runtime behavior", () => {
             "data-integrity-check",
             expect.anything(),
             expect.anything(),
+        );
+    });
+
+    it.each([
+        ["frees the id of a startup job that failed", true, 1],
+        ["leaves a startup job that waits", false, 0],
+    ])("%s", async (_case, failed, removals) => {
+        process.env = { ...originalEnv };
+        const mocks = setupWorkerModuleMocks();
+        const remove = jest.fn(async () => undefined);
+        const chartJobId = "scheduler:trending-chart:startup";
+        mocks.schedulerMaintenanceQueue.getJob.mockImplementation(async (id) =>
+            id === chartJobId ? { isFailed: async () => failed, remove } : null,
+        );
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        loadWorkers();
+        await flushPromises();
+
+        expect(remove).toHaveBeenCalledTimes(removals);
+        const { add, getJob } = mocks.schedulerMaintenanceQueue;
+        const chartAdd = (add.mock.calls as unknown[][]).findIndex(
+            ([, , opts]) => (opts as { jobId?: string }).jobId === chartJobId,
+        );
+        expect(chartAdd).toBeGreaterThanOrEqual(0);
+        if (failed) {
+            expect(remove.mock.invocationCallOrder[0]).toBeLessThan(
+                add.mock.invocationCallOrder[chartAdd],
+            );
+        }
+        // Repeats have their own bookkeeping in Bull.
+        expect(getJob).not.toHaveBeenCalledWith(
+            "scheduler:trending-chart:repeat",
         );
     });
 

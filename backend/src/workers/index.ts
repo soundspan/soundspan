@@ -822,6 +822,19 @@ async function removeSlowRepeatFromFastQueue(
     });
 }
 
+/**
+ * Bull keeps failed jobs, and it ignores a new job with the id of a kept one.
+ * Without this, a startup job that failed once would never run again.
+ */
+async function removeFailedStartupJob(
+    queue: SchedulerBullQueue,
+    { opts }: SchedulerRegistrationInput,
+): Promise<void> {
+    if (opts.repeat || !opts.jobId) return;
+    const previous = await queue.getJob(opts.jobId);
+    if (previous && (await previous.isFailed())) await previous.remove();
+}
+
 async function registerSchedulerJob(
     job: SchedulerRegistrationInput,
 ): Promise<void> {
@@ -834,6 +847,10 @@ async function registerSchedulerJob(
     await runSchedulerRegistrationStep(
         `remove old fast-queue repeat for ${prepared.type}`,
         () => removeSlowRepeatFromFastQueue(prepared),
+    );
+    await runSchedulerRegistrationStep(
+        `remove failed startup job for ${prepared.type}`,
+        () => removeFailedStartupJob(targetQueue, prepared),
     );
     await runSchedulerRegistrationStep(`register ${prepared.type}`, () =>
         targetQueue.add(prepared.type, prepared.data, prepared.opts),
