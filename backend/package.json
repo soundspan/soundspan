@@ -62,7 +62,7 @@
         "helmet": "^9.0.0",
         "jsonwebtoken": "^9.0.2",
         "multer": "^2.5.0",
-        "music-metadata": "^13.6.4",
+        "music-metadata": "^13.6.5",
         "node-cron": "^4.6.0",
         "openid-client": "^6.9.1",
         "otplib": "^13.6.0",
