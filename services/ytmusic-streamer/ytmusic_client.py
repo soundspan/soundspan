@@ -89,10 +89,11 @@ def _clear_user_search_fallback(user_id: str) -> None:
 
 def _resolve_user_search_strategy(user_id: str) -> Literal["tv", "native"]:
     """
-    Resolve the active search strategy for a user.
-    - tv:     always use TVHTML parser path
-    - native: always use ytmusicapi yt.search()
-    - auto:   start native; pin user to tv after native failure
+    Resolve the client type for the signed-in client of a user.
+    - tv:     always use the TVHTML5 client
+    - native: always use the ytmusicapi client
+    - auto:   start native; pin user to tv after YouTube rejects the account
+    Public search does not follow the pin.
     """
     if SEARCH_MODE == "tv":
         return "tv"
