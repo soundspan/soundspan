@@ -114,6 +114,12 @@ describe("youtubeDownloadService lazy client", () => {
                         browse_id: "MPRE123",
                         title: "Album",
                         artists: ["Artist", "Guest"],
+                        type: "Single",
+                    },
+                    {
+                        browse_id: "MPRE456",
+                        title: "Album",
+                        artists: ["Artist"],
                     },
                 ],
             },
@@ -144,6 +150,13 @@ describe("youtubeDownloadService lazy client", () => {
                 browseId: "MPRE123",
                 title: "Album",
                 artists: ["Artist", "Guest"],
+                releaseKind: "single",
+            },
+            {
+                browseId: "MPRE456",
+                title: "Album",
+                artists: ["Artist"],
+                releaseKind: null,
             },
         ]);
         expect(get).toHaveBeenCalledWith(

@@ -304,6 +304,16 @@ Use TIDAL as a download source for tracks/albums.
 
 The download account is separate from personal streaming accounts. An admin can [share it for streaming](#share-one-tidal-account). Use the direct sidecar URL. The backend rejects redirects and accepts device links on TIDAL domains over HTTPS. A session check, catalog search or download can retry once when the sidecar returns HTTP 401 and the same account gets a refreshed token. HTTP 400 does not trigger a retry. A pending refresh cannot replace a newer sign-in or undo a country change.
 
+### Albums, EPs and singles
+
+A download job searches TIDAL by artist and title, and compares the kind of each result with the kind that MusicBrainz lists for the album you picked. YouTube Music downloads follow the same rules.
+
+- The title decides first: an exact title comes before another edition, such as a deluxe version. Among results with an equally good title, the same kind comes first.
+- A single never brings an album with the same title, and an album never brings a single.
+- Services disagree on what is an EP. When none of these results has the kind you picked, an EP can stand in for a single or an album, and a single or an album for an EP.
+- When MusicBrainz or the service does not tell the kind, artist and title decide.
+- When only an album is available for a single, or only a single for an album, the job counts as not found and follows your **When Primary Source Fails** setting.
+
 ### Single songs
 
 When a liked TIDAL song's album has no MusicBrainz match, a download job cannot fetch the album. Admins can still download that one song with `Add song to library` in the song's menu in the Library or in Search. The same option replaces `Add album to library` when the library already has the song's matched album but not the song, for example a streaming-only bonus track. The song uses the same quality and naming template as album downloads.
@@ -401,6 +411,8 @@ No account link is needed for downloads — the sidecar uses public album pages.
 ### How it works
 
 When a download job runs, soundspan searches YouTube Music for the album, then the sidecar downloads each track and files it under your music folder as `Artist/Album/01. Title.mp3`. The library scanner picks the album up automatically when the job finishes.
+
+A single, an EP and an album can share a title. The rules in [Albums, EPs and singles](#albums-eps-and-singles) decide which one downloads. YouTube Music reports the kind in the language of `YTMUSIC_LANGUAGE`, and soundspan reads the words `Album`, `EP` and `Single`. In a language with other words, artist and title decide.
 
 If the album is not found on YouTube Music, the job follows your **When Primary Source Fails** setting — it can hand off to Soulseek, Lidarr, or TIDAL, or skip.
 

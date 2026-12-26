@@ -417,4 +417,64 @@ describe("pickBestAlbumMatch", () => {
             ),
         ).toBeNull();
     });
+
+    const single = { id: "SINGLE", releaseKind: "single" as const };
+    const ep = { id: "EP", releaseKind: "ep" as const };
+    const album = { id: "ALBUM", releaseKind: "album" as const };
+    const untold = { id: "UNTOLD", releaseKind: null };
+
+    it.each([
+        ["single", [album, ep, single], "SINGLE"],
+        ["single", [album, ep], "EP"],
+        ["single", [ep, single], "SINGLE"],
+        ["single", [album], null],
+        ["single", [album, untold], "UNTOLD"],
+        ["single", [untold, single], "SINGLE"],
+        ["ep", [single, album, ep], "EP"],
+        ["ep", [album, single], "ALBUM"],
+        ["ep", [single], "SINGLE"],
+        ["album", [single, ep, album], "ALBUM"],
+        ["album", [single, ep], "EP"],
+        ["album", [single], null],
+        [null, [album, single], "ALBUM"],
+        [null, [single, album], "SINGLE"],
+    ] as const)(
+        "for a requested kind of %s picks from %j the release %s",
+        (releaseKind, releases, expected) => {
+            const match = pickBestAlbumMatch(
+                { artistName: "Lorde", albumTitle: "Royals", releaseKind },
+                [...releases],
+                (release) => ({
+                    artistName: "Lorde",
+                    albumTitle: "Royals",
+                    releaseKind: release.releaseKind,
+                }),
+            );
+
+            expect(match?.id ?? null).toBe(expected);
+        },
+    );
+
+    it("prefers the exact title of an EP over an edition of the requested album", () => {
+        const candidates = [
+            { title: "Fever (Deluxe)", releaseKind: "album" as const },
+            { title: "Fever", releaseKind: "ep" as const },
+        ];
+
+        expect(
+            pickBestAlbumMatch(
+                {
+                    artistName: "Artist",
+                    albumTitle: "Fever",
+                    releaseKind: "album",
+                },
+                candidates,
+                ({ title, releaseKind }) => ({
+                    artistName: "Artist",
+                    albumTitle: title,
+                    releaseKind,
+                }),
+            ),
+        ).toBe(candidates[1]);
+    });
 });

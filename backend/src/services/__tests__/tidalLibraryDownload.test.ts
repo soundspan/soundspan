@@ -48,10 +48,12 @@ jest.mock("../coalescedLibraryScan", () => ({
 }));
 
 const mockGetExpectedTrackCount = jest.fn();
+const mockGetReleaseGroup = jest.fn();
 jest.mock("../musicbrainz", () => ({
     musicBrainzService: {
         getExpectedTrackCount: (...args: unknown[]) =>
             mockGetExpectedTrackCount(...args),
+        getReleaseGroup: (...args: unknown[]) => mockGetReleaseGroup(...args),
     },
 }));
 
@@ -103,6 +105,7 @@ describe("tidalLibraryDownload", () => {
         mockProcessYoutubeDownload.mockResolvedValue(undefined);
         mockScan.mockResolvedValue(undefined);
         mockGetExpectedTrackCount.mockResolvedValue(9);
+        mockGetReleaseGroup.mockResolvedValue({ "primary-type": "Single" });
     });
 
     it("stops before reaching TIDAL if the job ends during metadata preparation", async () => {
@@ -232,6 +235,7 @@ describe("tidalLibraryDownload", () => {
     it("completes the job and queues a tidal-download library scan", async () => {
         await processTidalDownload("job-1", "Artist", "Album", "user-1");
 
+        expect(mockFindAlbum).toHaveBeenCalledWith("Artist", "Album", "single");
         expect(mockDownloadAlbum).toHaveBeenCalledWith(123);
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({

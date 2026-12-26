@@ -15,6 +15,10 @@ import { logger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
 import { asPlainObject } from "../utils/plainObject";
 import {
+    type AlbumReleaseKind,
+    readAlbumReleaseKind,
+} from "./albumReleaseKind";
+import {
     InvalidYoutubeAlbum,
     albumTransferPath,
     readAlbumReceipt,
@@ -138,6 +142,7 @@ export interface YtAlbumSearchResult {
     browseId: string;
     title: string;
     artists: string[];
+    releaseKind: AlbumReleaseKind | null;
 }
 
 /** Minimal job fields consumed by the shared terminal watcher. */
@@ -545,6 +550,7 @@ function mapAlbumSearchResult(data: any): YtAlbumSearchResult {
         artists: artists.filter(
             (artist: unknown): artist is string => typeof artist === "string",
         ),
+        releaseKind: readAlbumReleaseKind(data.type),
     };
 }
 

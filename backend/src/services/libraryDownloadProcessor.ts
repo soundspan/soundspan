@@ -16,6 +16,10 @@ import type { DownloadSource } from "./downloadSourcePolicy";
 import { simpleDownloadManager } from "./simpleDownloadManager";
 import { musicBrainzService } from "./musicbrainz";
 import { classifyDownloadCompleteness } from "./albumDownloadCompleteness";
+import {
+    type AlbumReleaseKind,
+    readAlbumReleaseKind,
+} from "./albumReleaseKind";
 
 const logger = rootLogger.child("LibraryDownloadProcessor");
 
@@ -61,6 +65,7 @@ export interface LibraryDownloadProcessorConfig<TMatch, TResult> {
     findMatch: (
         artistName: string,
         albumTitle: string,
+        releaseKind: AlbumReleaseKind | null,
     ) => Promise<TMatch | null>;
     download: (match: TMatch, context: DownloadContext) => Promise<TResult>;
     resultSummary: (match: TMatch, result: TResult) => ResultSummary;
@@ -157,6 +162,25 @@ async function resolveExpectedTracks<TMatch, TResult>(
         expectedTracks,
     });
     return expectedTracks;
+}
+
+/**
+ * Read the kind of the requested release group. Null when it is not known, which
+ * leaves the choice to artist and title.
+ */
+async function resolveReleaseKind({
+    albumMbid,
+    jobId,
+}: DownloadContext): Promise<AlbumReleaseKind | null> {
+    if (!albumMbid) return null;
+    try {
+        const releaseGroup =
+            await musicBrainzService.getReleaseGroup(albumMbid);
+        return readAlbumReleaseKind(releaseGroup?.["primary-type"]);
+    } catch {
+        logger.warn("Album kind lookup failed", { jobId, albumMbid });
+        return null;
+    }
 }
 
 async function markSearching<TMatch, TResult>(
@@ -368,16 +392,28 @@ async function failJob<TMatch, TResult>(
     );
 }
 
+async function searchAlbum<TMatch, TResult>(
+    config: LibraryDownloadProcessorConfig<TMatch, TResult>,
+    context: ProcessorContext,
+): Promise<TMatch | null> {
+    const releaseKind = await resolveReleaseKind(context);
+    // This save stops a job that ended during the lookup.
+    await markSearching(config, context.save);
+    return config.findMatch(
+        context.artistName,
+        context.albumTitle,
+        releaseKind,
+    );
+}
+
 async function runAttempt<TMatch, TResult>(
     config: LibraryDownloadProcessorConfig<TMatch, TResult>,
     context: ProcessorContext,
     expectedTracks: number | null,
 ): Promise<TResult | null> {
-    const previous = config.resumeMatch?.(context.metadata) ?? null;
-    if (previous === null) await markSearching(config, context.save);
     const match =
-        previous ??
-        (await config.findMatch(context.artistName, context.albumTitle));
+        config.resumeMatch?.(context.metadata) ??
+        (await searchAlbum(config, context));
     if (!match) {
         if (await handOffSearchMiss(config, context)) return null;
         throw new Error(
