@@ -13,11 +13,63 @@ import { musicBrainzService } from "../musicbrainz";
 import { CandidateSelectionService } from "./candidateSelection";
 import { getTierFromSimilarity, TIER_DISTRIBUTION } from "./helpers";
 import { discoverWeeklyPrisma } from "./state";
-import type { RecommendedAlbum, SeedArtist } from "./types";
+import type {
+    ArtistLibraryMembership,
+    RecommendedAlbum,
+    SeedArtist,
+} from "./types";
 
 /** Identity of an artist without an id, as in the library check. */
 const nameKey = (name: unknown): string =>
     typeof name === "string" ? name.trim().toLowerCase() : "";
+
+type ArtistTier = "high" | "medium" | "explore";
+
+/** State that the picks of one run share. */
+interface PickRun {
+    userId: string;
+    seenAlbums: Set<string>;
+    /** Lower-case names of artists that already have an album. */
+    seenArtists: Set<string>;
+    membership: ArtistLibraryMembership;
+}
+
+const matchScore = (artist: any): number =>
+    typeof artist.match === "number" ? artist.match : 0;
+
+/** Sort similar artists into tiers, each in a new order every week. */
+function groupByTier(artists: readonly any[]): Record<ArtistTier, any[]> {
+    const within = (from: number, below: number) =>
+        artists.filter((artist) => {
+            const score = matchScore(artist);
+            return score >= from && score < below;
+        });
+    const tiers = {
+        high: shuffleArray(within(0.7, Infinity)),
+        medium: shuffleArray(within(0.5, 0.7)),
+        explore: shuffleArray(within(0.3, 0.5)),
+    };
+    logger.debug(
+        `   Available: ${tiers.high.length} high, ${tiers.medium.length} medium, ${tiers.explore.length} explore`,
+    );
+    return tiers;
+}
+
+/** Albums and artists that a batch already tried, the failed one included. */
+async function readAttempts(batchId: string, failed: any) {
+    const jobs = await discoverWeeklyPrisma.downloadJob.findMany({
+        where: { discoveryBatchId: batchId },
+    });
+    const artists = [failed, ...jobs.map((job) => job.metadata as any)];
+    const mbids = new Set(artists.map((artist) => artist?.artistMbid));
+    // Only Last.fm sends ids of similar artists, so names count too.
+    const names = new Set(artists.map((artist) => nameKey(artist?.artistName)));
+    return {
+        albumMbids: new Set(jobs.map((job) => job.targetMbid)),
+        isAttempted: ({ name, mbid }: { name: string; mbid?: string | null }) =>
+            Boolean(mbid && mbids.has(mbid)) || names.has(nameKey(name)),
+    };
+}
 
 /** Owns replacement, tag, and tiered recommendation strategies. */
 export class RecommendationStrategiesService extends CandidateSelectionService {
@@ -38,31 +90,14 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
         similarity: number;
     } | null> {
         const metadata = failedJob.metadata as any;
-        const failedArtistMbid = metadata?.artistMbid;
 
         logger.debug(
             `[Discovery] Finding replacement for: ${metadata?.artistName} - ${metadata?.albumTitle}`,
         );
 
-        // Get all MBIDs and ARTIST MBIDs already attempted in this batch (for diversity tracking)
-        const attemptedMbids = new Set<string>();
-        const attemptedArtistMbids = new Set<string>();
-        const attemptedArtistNames = new Set([nameKey(metadata?.artistName)]);
-        const batchJobs = await discoverWeeklyPrisma.downloadJob.findMany({
-            where: { discoveryBatchId: batch.id },
-        });
-        for (const job of batchJobs) {
-            attemptedMbids.add(job.targetMbid);
-            const jobMeta = job.metadata as any;
-            if (jobMeta?.artistMbid) {
-                attemptedArtistMbids.add(jobMeta.artistMbid);
-            }
-            // Only Last.fm sends ids of similar artists, so names count too.
-            attemptedArtistNames.add(nameKey(jobMeta?.artistName));
-        }
-
-        logger.debug(
-            `[Discovery]   Already have ${attemptedArtistMbids.size} artists in batch, prioritizing new artists`,
+        const { albumMbids: attemptedMbids, isAttempted } = await readAttempts(
+            batch.id,
+            metadata,
         );
 
         // Tier 2: Try album from DIFFERENT similar artist - search ALL seeds with more similar artists
@@ -86,13 +121,7 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
 
                 for (const similar of similarArtists) {
                     // Skip artists we already have in this batch (including the failed artist)
-                    if (
-                        (similar.mbid && similar.mbid === failedArtistMbid) ||
-                        attemptedArtistMbids.has(similar.mbid ?? "") ||
-                        attemptedArtistNames.has(nameKey(similar.name))
-                    ) {
-                        continue; // Skip - we already have an album from this artist
-                    }
+                    if (isAttempted(similar)) continue;
 
                     // Get more albums to increase chances of finding available one
                     const albums = await getArtistTopAlbums(
@@ -463,6 +492,54 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
         return recommendations;
     }
 
+    private async isNewArtist(run: PickRun, artist: any): Promise<boolean> {
+        try {
+            return !(await this.isArtistInLibrary(
+                artist.name,
+                artist.mbid,
+                run.membership,
+            ));
+        } catch {
+            return true;
+        }
+    }
+
+    /** Pick one album per artist until there are enough. */
+    private async pickAlbums(
+        run: PickRun,
+        artists: readonly any[],
+        count: number,
+        options: { tier?: ArtistTier; allowOwnedArtists?: boolean },
+    ): Promise<RecommendedAlbum[]> {
+        const picked: RecommendedAlbum[] = [];
+        for (const artist of artists) {
+            if (picked.length >= count) break;
+            const key = artist.name.toLowerCase();
+            if (run.seenArtists.has(key)) continue;
+            if (
+                !options.allowOwnedArtists &&
+                !(await this.isNewArtist(run, artist))
+            ) {
+                logger.debug(`      [SKIP] ${artist.name} - in library`);
+                continue;
+            }
+            const { recommendation } = await this.findValidAlbumForArtist(
+                artist,
+                run.userId,
+                run.seenAlbums,
+            );
+            if (!recommendation) continue;
+            run.seenArtists.add(key);
+            const similarity = matchScore(artist);
+            const tier = options.tier ?? getTierFromSimilarity(similarity);
+            picked.push({ ...recommendation, tier, similarity });
+            logger.debug(
+                `    ✓ [${tier.toUpperCase()}] ${artist.name} - ${recommendation.albumTitle} (${(similarity * 100).toFixed(0)}%)`,
+            );
+        }
+        return picked;
+    }
+
     /**
      * Main recommendation engine with tier-based selection
      * Combines similar artists (by tier) + genre wildcards for variety
@@ -508,262 +585,54 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
             `   Targets: ${highCount} high, ${mediumCount} medium, ${exploreCount} explore, ${wildcardCount} wildcard`,
         );
 
-        // Collect all similar artists from all seeds
-        const allSimilarArtists: any[] = [];
-        for (const seed of seeds) {
-            const similar = similarCache.get(seed.mbid || seed.name) || [];
-            for (const sim of similar) {
-                allSimilarArtists.push(sim);
-            }
-        }
+        const byTier = groupByTier(
+            seeds.flatMap(
+                (seed) => similarCache.get(seed.mbid || seed.name) || [],
+            ),
+        );
+        const everyone = [...byTier.high, ...byTier.medium, ...byTier.explore];
 
-        // Group similar artists by tier (based on Last.fm match score)
-        // Thresholds adjusted for better distribution (Last.fm returns 0.5-0.9 range typically)
-        const getArtistMatchScore = (artist: any): number =>
-            typeof artist.match === "number" ? artist.match : 0;
-
-        const byTier = {
-            high: allSimilarArtists.filter(
-                (a) => getArtistMatchScore(a) >= 0.7,
-            ),
-            medium: allSimilarArtists.filter(
-                (a) =>
-                    getArtistMatchScore(a) >= 0.5 &&
-                    getArtistMatchScore(a) < 0.7,
-            ),
-            explore: allSimilarArtists.filter(
-                (a) =>
-                    getArtistMatchScore(a) >= 0.3 &&
-                    getArtistMatchScore(a) < 0.5,
-            ),
+        // One query reads the library membership of all candidates. The picks
+        // stay serial, because each one depends on the artists and albums that
+        // were seen before.
+        const run: PickRun = {
+            userId,
+            seenAlbums,
+            seenArtists,
+            membership: await this.prefetchArtistLibraryMembership(everyone),
         };
 
-        logger.debug(
-            `   Available: ${byTier.high.length} high, ${byTier.medium.length} medium, ${byTier.explore.length} explore`,
-        );
-
-        // Debug: Show top artists from each tier with their match scores
-        if (byTier.high.length > 0) {
-            logger.debug(
-                `   HIGH tier sample: ${byTier.high
-                    .slice(0, 3)
-                    .map((a) => `${a.name}(${(a.match * 100).toFixed(0)}%)`)
-                    .join(", ")}`,
-            );
-        }
-        if (byTier.medium.length > 0) {
-            logger.debug(
-                `   MEDIUM tier sample: ${byTier.medium
-                    .slice(0, 3)
-                    .map((a) => `${a.name}(${(a.match * 100).toFixed(0)}%)`)
-                    .join(", ")}`,
-            );
-        }
-        if (byTier.explore.length > 0) {
-            logger.debug(
-                `   EXPLORE tier sample: ${byTier.explore
-                    .slice(0, 3)
-                    .map((a) => `${a.name}(${(a.match * 100).toFixed(0)}%)`)
-                    .join(", ")}`,
+        logger.debug(`\n   === Selecting from tiers ===`);
+        const targets = [
+            ["high", highCount],
+            ["medium", mediumCount],
+            ["explore", exploreCount],
+        ] as const;
+        for (const [tier, count] of targets) {
+            recommendations.push(
+                ...(await this.pickAlbums(run, byTier[tier], count, { tier })),
             );
         }
 
-        // Shuffle each tier for variety week-to-week
-        byTier.high = shuffleArray(byTier.high);
-        byTier.medium = shuffleArray(byTier.medium);
-        byTier.explore = shuffleArray(byTier.explore);
-
-        // Batch-prefetch library membership for every candidate across all three
-        // tiers in one query. The "fill remaining slots" loop below draws from
-        // this same pool (byTier.* minus seenArtists), so this single prefetch
-        // covers both it and the tier loops -- see prefetchArtistLibraryMembership
-        // for the exact semantics reproduced. selectFromTier itself stays serial
-        // (early break + ordered seenArtists/seenAlbums mutation); only its
-        // per-candidate membership check moves off the DB.
-        const artistLibraryMembership =
-            await this.prefetchArtistLibraryMembership([
-                ...byTier.high,
-                ...byTier.medium,
-                ...byTier.explore,
-            ]);
-
-        // Helper to select from a tier
-        const selectFromTier = async (
-            tier: any[],
-            count: number,
-            tierName: "high" | "medium" | "explore",
-        ): Promise<RecommendedAlbum[]> => {
-            const selected: RecommendedAlbum[] = [];
-
-            for (const artist of tier) {
-                if (selected.length >= count) break;
-
-                const key = artist.name.toLowerCase();
-                if (seenArtists.has(key)) continue;
-
-                // Check if artist is in library (prefer NEW artists)
-                let artistInLibrary = false;
-                try {
-                    artistInLibrary = await this.isArtistInLibrary(
-                        artist.name,
-                        artist.mbid,
-                        artistLibraryMembership,
-                    );
-                } catch (e) {
-                    // Continue on error
-                }
-
-                if (artistInLibrary) {
-                    logger.debug(`      [SKIP] ${artist.name} - in library`);
-                    continue;
-                }
-
-                // Find a valid album for this artist
-                const result = await this.findValidAlbumForArtist(
-                    artist,
-                    userId,
-                    seenAlbums,
-                );
-
-                if (result.recommendation) {
-                    seenArtists.add(key);
-                    result.recommendation.tier = tierName;
-                    const artistMatch = getArtistMatchScore(artist);
-                    result.recommendation.similarity = artistMatch;
-                    selected.push(result.recommendation);
-                    logger.debug(
-                        `    ✓ [${tierName.toUpperCase()}] ${artist.name} - ${
-                            result.recommendation.albumTitle
-                        } (${(artistMatch * 100).toFixed(0)}%)`,
-                    );
-                }
-            }
-
-            return selected;
-        };
-
-        // Select from each tier
-        logger.debug(`\n   === Selecting from HIGH tier ===`);
-        const highPicks = await selectFromTier(byTier.high, highCount, "high");
-        recommendations.push(...highPicks);
-
-        logger.debug(`\n   === Selecting from MEDIUM tier ===`);
-        const mediumPicks = await selectFromTier(
-            byTier.medium,
-            mediumCount,
-            "medium",
-        );
-        recommendations.push(...mediumPicks);
-
-        logger.debug(`\n   === Selecting from EXPLORE tier ===`);
-        const explorePicks = await selectFromTier(
-            byTier.explore,
-            exploreCount,
-            "explore",
-        );
-        recommendations.push(...explorePicks);
-
-        // If we didn't get enough from tiered selection, fill with any available NEW artists
-        if (recommendations.length < similarArtistTarget) {
+        // Fill up with new artists of any tier, then with new albums of artists
+        // that the library has.
+        for (const allowOwnedArtists of [false, true]) {
+            const missing = similarArtistTarget - recommendations.length;
+            if (missing <= 0) break;
             logger.debug(
-                `\n   === Filling remaining slots (NEW artists only) ===`,
+                `\n   === Filling ${missing} slots (${allowOwnedArtists ? "existing" : "new"} artists) ===`,
             );
-            const remaining = similarArtistTarget - recommendations.length;
-            const allRemaining = [
-                ...byTier.high,
-                ...byTier.medium,
-                ...byTier.explore,
-            ].filter((a) => !seenArtists.has(a.name.toLowerCase()));
-
-            for (const artist of shuffleArray(allRemaining)) {
-                if (recommendations.length >= similarArtistTarget) break;
-
-                const key = artist.name.toLowerCase();
-                if (seenArtists.has(key)) continue;
-
-                // Check if artist is in library (same as tier selection)
-                let artistInLibrary = false;
-                try {
-                    artistInLibrary = await this.isArtistInLibrary(
-                        artist.name,
-                        artist.mbid,
-                        artistLibraryMembership,
-                    );
-                } catch (e) {
-                    // Continue on error
-                }
-
-                if (artistInLibrary) {
-                    logger.debug(`      [SKIP] ${artist.name} - in library`);
-                    continue;
-                }
-
-                const result = await this.findValidAlbumForArtist(
-                    artist,
-                    userId,
-                    seenAlbums,
-                );
-                if (result.recommendation) {
-                    seenArtists.add(key);
-                    const artistMatch = getArtistMatchScore(artist);
-                    // Use the artist's actual match score for tier assignment
-                    result.recommendation.tier =
-                        getTierFromSimilarity(artistMatch);
-                    // Also update similarity to use actual match score
-                    result.recommendation.similarity = artistMatch;
-                    recommendations.push(result.recommendation);
-                    logger.debug(
-                        `    ✓ [FILL] ${artist.name} - ${
-                            result.recommendation.albumTitle
-                        } (${(artistMatch * 100).toFixed(0)}%)`,
-                    );
-                }
-            }
-        }
-
-        // FALLBACK: If still not enough, allow existing artists with NEW albums
-        if (recommendations.length < similarArtistTarget) {
-            logger.debug(
-                `\n   === FALLBACK: Existing artists with NEW albums ===`,
+            const remaining = everyone.filter(
+                ({ name }) => !seenArtists.has(name.toLowerCase()),
             );
-            logger.debug(
-                `   Need ${
-                    similarArtistTarget - recommendations.length
-                } more recommendations`,
+            recommendations.push(
+                ...(await this.pickAlbums(
+                    run,
+                    shuffleArray(remaining),
+                    missing,
+                    { allowOwnedArtists },
+                )),
             );
-
-            const allRemaining = [
-                ...byTier.high,
-                ...byTier.medium,
-                ...byTier.explore,
-            ].filter((a) => !seenArtists.has(a.name.toLowerCase()));
-
-            for (const artist of shuffleArray(allRemaining)) {
-                if (recommendations.length >= similarArtistTarget) break;
-
-                const key = artist.name.toLowerCase();
-                if (seenArtists.has(key)) continue;
-
-                // This time we ALLOW artists in library - we just want NEW albums from them
-                const result = await this.findValidAlbumForArtist(
-                    artist,
-                    userId,
-                    seenAlbums,
-                );
-                if (result.recommendation) {
-                    seenArtists.add(key);
-                    const artistMatch = getArtistMatchScore(artist);
-                    result.recommendation.tier =
-                        getTierFromSimilarity(artistMatch);
-                    result.recommendation.similarity = artistMatch;
-                    recommendations.push(result.recommendation);
-                    logger.debug(
-                        `    ✓ [EXISTING] ${artist.name} - ${
-                            result.recommendation.albumTitle
-                        } (${(artistMatch * 100).toFixed(0)}%)`,
-                    );
-                }
-            }
         }
 
         // Add genre wildcards for variety
