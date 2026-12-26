@@ -167,6 +167,17 @@ When peer servers or a streaming service are available, buttons above the list c
 - `Peers` — only music shared by other servers. This button appears when federation is turned on.
 - `Remote` — only the songs you liked on TIDAL or YouTube Music that are not in your library yet. This button appears when you are signed in to TIDAL, when an admin shares a TIDAL account with all users, or when YouTube Music is turned on for this server.
 
+### Adding and removing files yourself
+
+soundspan checks the music folder every hour and adds new files, reads changed ones again and hides songs whose files are gone. To see a change at once, select `Sync Library` in the side menu.
+
+- To turn the hourly check off, an admin switches off `Auto sync library` under `Admin → Cache & Automation`. soundspan still scans after its own downloads and after imports in Lidarr.
+- The check skips its turn when another full scan is waiting or running.
+- When a file comes back, its song returns with its likes, playlists and play counts. soundspan keeps hidden songs for 90 days. The server setting [`TRACK_REMOVAL_RETENTION_DAYS`](ENVIRONMENT_VARIABLES.md) changes that.
+- When the music folder is empty or cannot be read, for example because a network share is offline, no song is hidden.
+
+> **Warning:** When only a part of your music is on a share that goes offline, its songs disappear until the share is back and the next scan has run. After 90 days, soundspan deletes them for good, together with their likes and playlist entries. With `TRACK_REMOVAL_RETENTION_DAYS=0`, that happens within a day.
+
 ### Songs you liked on TIDAL or YouTube Music
 
 When you like a song that plays from TIDAL or YouTube Music, it appears in your Library right away. A small TIDAL or YouTube badge marks it, so you can always tell it apart from your own files, and it plays from that service.

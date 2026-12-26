@@ -42,6 +42,12 @@ export function isRadioTrack(value: unknown): value is Track {
     );
 }
 
+interface ScanStatus {
+    status: string;
+    progress: number;
+    result?: Record<string, unknown>;
+}
+
 /** Add library-domain operations to an API client base class. */
 export function WithLibrary<TBase extends ApiClientConstructor>(Base: TBase) {
     abstract class LibraryApi extends Base {
@@ -85,12 +91,22 @@ export function WithLibrary<TBase extends ApiClientConstructor>(Base: TBase) {
             });
         }
 
-        async getScanStatus(jobId: string) {
-            return this.request<{
-                status: string;
-                progress: number;
-                result?: Record<string, unknown>;
-            }>(`/library/scan/status/${jobId}`);
+        /**
+         * Read the state of a scan. The server forgets scheduled and
+         * after-download scans when they complete, but keeps failed ones, so an
+         * unknown scan has completed.
+         */
+        async getScanStatus(jobId: string): Promise<ScanStatus> {
+            try {
+                return await this.request<ScanStatus>(
+                    `/library/scan/status/${jobId}`,
+                    { silent404: true },
+                );
+            } catch (error) {
+                if (isApiRecord(error) && error.status === 404)
+                    return { status: "completed", progress: 100 };
+                throw error;
+            }
         }
 
         async organizeLibrary() {

@@ -20,6 +20,7 @@ export const SCHEDULER_JOB_TYPES = {
     listenerSuggestions: "listener-suggestions",
     releaseLookups: "release-lookups",
     trendingChart: "trending-chart",
+    libraryAutoSync: "library-auto-sync",
 } as const;
 
 /** Persisted scheduler job name accepted by the canonical dispatcher. */

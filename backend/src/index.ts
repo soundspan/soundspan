@@ -659,8 +659,8 @@ httpServer.listen(config.port, "0.0.0.0", async () => {
         startWorkers();
         workersInitialized = true;
 
-        // Note: Native library scanning is now triggered manually via POST /library/scan
-        // No automatic sync on startup - user must manually scan their music folder
+        // Library scans run hourly while "Auto sync library" is on, after downloads,
+        // and on request via POST /library/scan. Startup itself never scans.
 
         // Enrichment worker enabled for OWNED content only
         // - Background enrichment: Genres, MBIDs, similar artists for owned albums/artists

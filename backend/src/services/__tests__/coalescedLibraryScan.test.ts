@@ -51,7 +51,8 @@ const JOB_OPTIONS = {
     jobId: COALESCED_SCAN_JOB_ID,
     delay: 30_000,
     removeOnComplete: true,
-    removeOnFail: true,
+    // A failed scan stays readable, so a removed one has completed.
+    removeOnFail: false,
 };
 
 function jobInState(state: string) {

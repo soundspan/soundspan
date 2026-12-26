@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A library scan no longer hides a song whose file was added while the scan ran, or whose file could not be checked. This could happen with several workers.
+- `Sync Library` ends when it joins a scan that soundspan started itself. The first-run sync page kept waiting after such a scan was done.
+- **`Auto sync library` works.** The switch was saved but nothing used it, so files that you added yourself appeared only after a manual scan or a download. soundspan now scans the music folder every hour while the switch is on, which is the default. It skips its turn while another full scan waits or runs. See [Adding and removing files yourself](docs/USAGE_GUIDE.md#adding-and-removing-files-yourself).
 - **soundspan deletes and replaces only its own files.** The music folder is shared with Lidarr, other programs and your own copies, but several places treated what they found there as theirs. Every path that deletes, moves or overwrites a file was checked:
   - **Deleting an artist** removed the whole top folder of its files. For `Singles/Artist/Album`, that was all of `Singles`. It also removed any folder named like the artist, and told Lidarr to delete the artist's files. Deleting an artist, album or track now removes only the files of its tracks, and folders that are empty afterwards. Artwork, playlists and files that changed after the last scan stay. Lidarr stops managing a deleted artist and keeps its files.
   - **The Lidarr queue cleanup** removed every download with a warning or a waiting import, together with its data, also downloads that somebody started in Lidarr and healthy ones that were about to be imported. It now removes only failed downloads that belong to a running request of soundspan.
