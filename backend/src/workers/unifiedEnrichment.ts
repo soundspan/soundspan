@@ -347,8 +347,6 @@ export async function runFullEnrichment(options?: {
     });
 
     const canReadTags = await lastFmService.verifyReadAccess();
-    // Every song gets all its attempts again.
-    if (canReadTags) await enrichmentFailureService.clearAllFailures("track");
     await prisma.track.updateMany({
         where: ENRICHABLE_TRACK_WHERE,
         data: {
@@ -356,6 +354,8 @@ export async function runFullEnrichment(options?: {
             analysisStatus: "pending",
         },
     });
+    // Every song gets all its attempts again.
+    if (canReadTags) await enrichmentFailureService.clearAllFailures("track");
 
     if (forceVibeRebuild) {
         await invalidateVibeAnalysis(
@@ -408,13 +408,15 @@ export async function resetArtistsOnly(): Promise<{ count: number }> {
 export async function resetMoodTagsOnly(): Promise<{ count: number }> {
     if (!(await lastFmService.verifyReadAccess()))
         throw new LastFmAccessError("Last.fm cannot send mood tags");
-    await enrichmentFailureService.clearAllFailures("track");
     log.debug("Resetting ONLY mood tags...");
 
     const result = await prisma.track.updateMany({
         where: ENRICHABLE_TRACK_WHERE,
         data: { lastfmTags: [] },
     });
+
+    // Every song gets all its attempts again.
+    await enrichmentFailureService.clearAllFailures("track");
 
     log.debug(`Reset mood tags for ${result.count} tracks`);
     return { count: result.count };

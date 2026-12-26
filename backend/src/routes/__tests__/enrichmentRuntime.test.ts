@@ -1197,7 +1197,7 @@ describe("enrichment routes / failure handling", () => {
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             message:
-                "Queued 2 items for retry, 1 skipped (entities no longer exist)",
+                "Queued 2 items for retry, 1 skipped (nothing left to retry)",
             queued: 2,
             skipped: 1,
         });
@@ -1233,7 +1233,7 @@ describe("enrichment routes / failure handling", () => {
         });
         expect(res.body).toEqual({
             message:
-                "Queued 1 items for retry, 0 skipped (entities no longer exist)",
+                "Queued 1 items for retry, 0 skipped (nothing left to retry)",
             queued: 1,
             skipped: 0,
         });
@@ -1318,7 +1318,7 @@ describe("enrichment routes / failure handling", () => {
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             message:
-                "Queued 1 items for retry, 2 skipped (entities no longer exist)",
+                "Queued 1 items for retry, 2 skipped (nothing left to retry)",
             queued: 1,
             skipped: 2,
         });
@@ -1973,7 +1973,7 @@ describe("enrichment routes / concurrency and metadata", () => {
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             message:
-                "Queued 0 items for retry, 0 skipped (entities no longer exist)",
+                "Queued 0 items for retry, 0 skipped (nothing left to retry)",
             queued: 0,
             skipped: 0,
         });
@@ -2004,7 +2004,7 @@ describe("enrichment routes / concurrency and metadata", () => {
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             message:
-                "Queued 0 items for retry, 0 skipped (entities no longer exist)",
+                "Queued 0 items for retry, 0 skipped (nothing left to retry)",
             queued: 0,
             skipped: 0,
         });

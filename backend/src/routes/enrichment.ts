@@ -1418,7 +1418,7 @@ router.post(
             }
 
             res.json({
-                message: `Queued ${queued} items for retry, ${skipped} skipped (entities no longer exist)`,
+                message: `Queued ${queued} items for retry, ${skipped} skipped (nothing left to retry)`,
                 queued,
                 skipped,
             });
