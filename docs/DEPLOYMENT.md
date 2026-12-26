@@ -22,8 +22,8 @@ The analyzer is tested on a native ARM server and on an emulated Raspberry Pi 4
 processor, not on physical Raspberry Pi boards.
 
 Audio analysis is the heaviest task. On a small ARM board, the first analysis of a
-large library takes a long time. Set `AUDIO_ANALYSIS_WORKERS=1` if the board runs
-short of memory.
+large library takes a long time. If the board runs short of
+memory, set `Audio Analysis Workers` to 1 in the admin settings.
 
 ## Important: Frontend Build-Time Environment Variables
 

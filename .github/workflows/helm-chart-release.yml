@@ -22,7 +22,8 @@ jobs:
   publish-helm-chart:
     name: Package and Publish Helm Chart
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Longer than the wait for the images, so the wait can report what is missing.
+    timeout-minutes: 110
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,7 +83,7 @@ jobs:
             soundspan-vibe-provider-dclap
           )
 
-          # Tags appear only after every image is built and tested on both architectures.
+          # Tags appear only after an image is built and tested on both architectures.
           max_wait_seconds=5400
           poll_interval_seconds=20
 
