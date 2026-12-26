@@ -54,7 +54,8 @@ describe("rateLimiter", () => {
         const { rateLimiter } = await loadRateLimiterModule();
         const queues = (rateLimiter as any).queues as Map<string, any>;
 
-        expect(queues.size).toBe(4);
+        expect(queues.size).toBe(5);
+        expect(queues.get("listenbrainz").intervalCap).toBe(20);
         expect(queues.get("lastfm").intervalCap).toBe(3);
         expect(queues.get("musicbrainz").concurrency).toBe(1);
         expect(queues.get("deezer").interval).toBe(5000);

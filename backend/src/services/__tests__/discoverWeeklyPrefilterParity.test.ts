@@ -88,6 +88,10 @@ describe("discover weekly artist library membership prefilter parity", () => {
             default: { get: jest.fn(), delete: jest.fn() },
         }));
         jest.doMock("../lastfm", () => ({ lastFmService }));
+        jest.doMock("../musicData/topMusic", () => ({
+            getArtistTopAlbums: lastFmService.getArtistTopAlbums,
+            getGenreTopAlbums: lastFmService.getTopAlbumsByTag,
+        }));
         jest.doMock("../musicData/similarArtists", () => ({
             getSimilarArtists: lastFmService.getSimilarArtists,
         }));

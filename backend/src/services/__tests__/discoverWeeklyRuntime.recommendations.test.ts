@@ -1677,13 +1677,13 @@ describe("discover weekly runtime behavior", () => {
             { name: "Seed With MBID", mbid: "seed-1" },
         ]);
         (lastFmService.getSimilarArtists as jest.Mock).mockResolvedValueOnce([
-            { name: "No MBID Candidate", mbid: null, match: 0.8 },
+            { name: "failed artist", mbid: null, match: 0.8 },
             {
                 name: "Failed Artist Duplicate",
                 mbid: "artist-failed",
                 match: 0.8,
             },
-            { name: "Candidate Artist", mbid: "artist-candidate" },
+            { name: "Candidate Artist" },
         ]);
         (lastFmService.getArtistTopAlbums as jest.Mock).mockResolvedValueOnce([
             { name: "Owned Candidate Album" },
@@ -1694,6 +1694,16 @@ describe("discover weekly runtime behavior", () => {
             .mockResolvedValueOnce({ id: "rg-owned-candidate" })
             .mockResolvedValueOnce({ id: "rg-excluded-candidate" })
             .mockResolvedValueOnce({ id: "rg-valid-candidate" });
+        (musicBrainzService.getReleaseGroup as jest.Mock).mockResolvedValue({
+            "artist-credit": [
+                {
+                    artist: {
+                        id: "artist-candidate",
+                        name: "Candidate Artist",
+                    },
+                },
+            ],
+        });
         (
             discoveryModule.discoverySeeding.isAlbumOwned as jest.Mock
         ).mockImplementation(
@@ -1729,6 +1739,7 @@ describe("discover weekly runtime behavior", () => {
         ).resolves.toEqual(
             expect.objectContaining({
                 artistName: "Candidate Artist",
+                artistMbid: "artist-candidate",
                 albumTitle: "Valid Candidate Album",
                 albumMbid: "rg-valid-candidate",
                 similarity: 0.5,
@@ -1992,6 +2003,8 @@ describe("discover weekly runtime behavior", () => {
             },
             { name: "Excluded Album", artist: { name: "Excluded Artist" } },
             { name: "Library Album", artist: { name: "Library Artist" } },
+            // This artist already has an album in the batch.
+            { name: "Second Album", artist: { name: "Picked Artist" } },
             { name: "Keep Album", artist: { name: "Keep Artist" } },
             { name: "Post Keep Album", artist: { name: "Post Keep Artist" } },
         ]);
@@ -2037,7 +2050,12 @@ describe("discover weekly runtime behavior", () => {
 
         const recommendations = await (
             discoverWeeklyService as any
-        ).tagExplorationStrategy("user-1", 1, new Set<string>(["rg-seen"]));
+        ).tagExplorationStrategy(
+            "user-1",
+            1,
+            new Set<string>(["rg-seen"]),
+            new Set<string>(["picked artist"]),
+        );
 
         expect(recommendations).toEqual([
             expect.objectContaining({

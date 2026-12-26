@@ -1,9 +1,8 @@
 /** Similar artists of any artist, from the best service that knows them. */
-import { logger } from "../../utils/logger";
 import { deezerService } from "../deezer";
 import { lastFmService } from "../lastfm";
 import { findDeezerArtist, parseDeezerArtists } from "./deezerArtists";
-import { askSources, cached } from "./sources";
+import { answerOrNothing, askSources, cached } from "./sources";
 
 const CACHE_SECONDS = 7 * 24 * 60 * 60;
 /** Deezer lists 20 artists at most. */
@@ -68,10 +67,5 @@ export async function getSimilarArtists(
     name: string,
     limit = 30,
 ): Promise<SimilarArtist[]> {
-    try {
-        return await lookUpSimilarArtists(mbid, name, limit);
-    } catch (error) {
-        logger.debug("Similar artist lookup failed", { error });
-        return [];
-    }
+    return answerOrNothing(lookUpSimilarArtists(mbid, name, limit));
 }

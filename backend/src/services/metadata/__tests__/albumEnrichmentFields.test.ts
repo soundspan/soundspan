@@ -30,6 +30,11 @@ const lastFmService = {
 
 jest.mock("../../lastfm", () => ({ lastFmService }));
 
+const mockFindAlbumGenres = jest.fn();
+jest.mock("../../musicData/genres", () => ({
+    findAlbumGenres: mockFindAlbumGenres,
+}));
+
 const resolveAlbumCover = jest.fn();
 
 jest.mock("../albumCoverResolver", () => ({ resolveAlbumCover }));
@@ -55,6 +60,7 @@ const RELEASE_MBID = "33333333-3333-4333-8333-333333333333";
 describe("album enrichment fields", () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        mockFindAlbumGenres.mockResolvedValue([]);
         prisma.album.findUnique.mockResolvedValue(null);
         prisma.album.update.mockResolvedValue({});
         musicBrainzService.getReleaseGroups.mockResolvedValue([]);
@@ -117,6 +123,31 @@ describe("album enrichment fields", () => {
             coverUrl: "https://images.example/album.jpg",
             confidence: 1,
         });
+    });
+
+    it.each([
+        ["22222222-2222-4222-8222-222222222222", true],
+        ["temp-123", false],
+    ])("asks other services for genres of album %s", async (rgMbid, isReal) => {
+        lastFmService.getAlbumInfo.mockResolvedValueOnce(null);
+        mockFindAlbumGenres.mockResolvedValueOnce(["downtempo"]);
+
+        const result = await resolveAlbumEnrichmentFields(
+            {
+                id: "album-1",
+                title: "Moon Safari",
+                rgMbid,
+                artist: { name: "Air", mbid: null },
+            },
+            { musicBrainz: false, cover: false },
+        );
+
+        expect(mockFindAlbumGenres).toHaveBeenCalledWith(
+            "Air",
+            "Moon Safari",
+            isReal ? rgMbid : null,
+        );
+        expect(result.genres).toEqual(["downtempo"]);
     });
 
     it("matches release-group titles across accents and conjunction punctuation", async () => {

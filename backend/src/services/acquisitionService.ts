@@ -17,7 +17,7 @@ import { getSystemSettings } from "../utils/systemSettings";
 import { simpleDownloadManager } from "./simpleDownloadManager";
 import { soulseekService } from "./soulseek";
 import type { AlbumTrackOutcome } from "./soulseek/albumFolderDownload";
-import { lastFmService } from "./lastfm";
+import { getArtistCorrection } from "./musicData/artistNames";
 import type { AcquisitionErrorType } from "./lidarr";
 import PQueue from "p-queue";
 import {
@@ -296,9 +296,7 @@ class AcquisitionService {
 
         // Verify artist name before acquisition
         try {
-            const correction = await lastFmService.getArtistCorrection(
-                request.artistName,
-            );
+            const correction = await getArtistCorrection(request.artistName);
             if (correction?.corrected) {
                 logger.debug(
                     `[Acquisition] Artist corrected: "${request.artistName}" → "${correction.canonicalName}"`,

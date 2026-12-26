@@ -67,7 +67,21 @@ const lastFmService = {
 jest.mock("../../services/lastfm", () => ({
     lastFmService,
 }));
+jest.mock("../../services/musicData/topMusic", () => {
+    const { lastFmService } = jest.requireMock("../../services/lastfm");
+    return { getArtistTopSongs: lastFmService.getArtistTopTracks };
+});
 
+const mockFindArtistGenres = jest.fn(
+    async (_name: string, _mbid: string | null): Promise<string[]> => [],
+);
+jest.mock("../../services/musicData/genres", () => ({
+    findArtistGenres: mockFindArtistGenres,
+}));
+const mockFindArtistSummary = jest.fn(async (): Promise<string | null> => null);
+jest.mock("../../services/musicData/artistSummary", () => ({
+    findArtistSummary: mockFindArtistSummary,
+}));
 const mockGetSimilarArtists = jest.fn();
 jest.mock("../../services/musicData/similarArtists", () => ({
     getSimilarArtists: mockGetSimilarArtists,
@@ -641,9 +655,7 @@ describe("artists routes runtime", () => {
     it("returns empty top tracks when /discover top tracks lookup fails", async () => {
         const mbid = "22222222-2222-2222-2222-222222222222";
         mockGetArtist.mockResolvedValueOnce({ name: "Top Tracks Fail" });
-        mockGetArtistTopTracks.mockRejectedValueOnce(
-            new Error("top-tracks timeout"),
-        );
+        mockGetArtistTopTracks.mockResolvedValueOnce([]);
 
         const req = {
             params: { nameOrMbid: mbid },
@@ -665,6 +677,46 @@ describe("artists routes runtime", () => {
         );
         expect(res.statusCode).toBe(200);
         expect(res.body.topTracks).toEqual([]);
+        // An empty list can stem from an outage, so it is soon tried again.
+        expect(mockRedisSetEx).toHaveBeenCalledWith(
+            expect.any(String),
+            10 * 60,
+            expect.any(String),
+        );
+    });
+
+    it("takes genres and a biography from other services without Last.fm", async () => {
+        const mbid = "22222222-2222-2222-2222-222222222222";
+        mockGetArtist.mockResolvedValueOnce({ name: "Air" });
+        mockGetArtistInfo.mockResolvedValueOnce(null);
+        mockFindArtistGenres.mockResolvedValueOnce([
+            "downtempo",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+        ]);
+        mockFindArtistSummary.mockResolvedValueOnce("A French duo.");
+        const res = createRes();
+
+        await getDiscover(
+            {
+                params: { nameOrMbid: mbid },
+                query: {
+                    includeDiscography: "0",
+                    includeTopTracks: "0",
+                    includeSimilarArtists: "0",
+                },
+            } as any,
+            res,
+        );
+
+        expect(mockFindArtistGenres).toHaveBeenCalledWith("Air", mbid);
+        expect(res.body).toMatchObject({
+            bio: "A French duo.",
+            genres: ["downtempo", "b", "c", "d", "e"],
+        });
     });
 
     it("builds /discover payload with query parsing, bio filtering, image fallbacks, and cache write", async () => {

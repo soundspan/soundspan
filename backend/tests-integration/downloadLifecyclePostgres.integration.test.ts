@@ -35,8 +35,8 @@ jest.mock("../src/services/download/downloadJobNotificationSubscriber", () => ({
     registerDownloadJobNotificationSubscriber: jest.fn(),
 }));
 jest.mock("../src/utils/playlistLogger", () => ({ sessionLog: jest.fn() }));
-jest.mock("../src/services/lastfm", () => ({
-    lastFmService: { getArtistCorrection: jest.fn() },
+jest.mock("../src/services/musicData/artistNames", () => ({
+    getArtistCorrection: jest.fn(),
 }));
 jest.mock("../src/utils/systemSettings", () => ({
     getSystemSettings: async () => ({

@@ -1,9 +1,13 @@
 import { Router, Request, Response } from "express";
 import { logger } from "../utils/logger";
 import { lastFmService } from "../services/lastfm";
+import { withinPageTime } from "../services/musicData/sources";
+import { getArtistTopSongs } from "../services/musicData/topMusic";
 import {
     loadDiscoveryAlbums,
+    loadDiscoveryGenres,
     loadDiscoverySimilarArtists,
+    loadDiscoverySummary,
 } from "./artistDiscovery";
 import { musicBrainzService } from "../services/musicbrainz";
 import { resolveAlbumCover } from "../services/metadata/albumCoverResolver";
@@ -326,14 +330,14 @@ router.get(
  *         schema:
  *           type: boolean
  *           default: true
- *         description: Include top tracks from Last.fm
+ *         description: Include the best-known songs
  *       - in: query
  *         name: includeSimilarArtists
  *         required: false
  *         schema:
  *           type: boolean
  *           default: true
- *         description: Include similar artists from Last.fm
+ *         description: Include similar artists
  *     responses:
  *       200:
  *         description: Artist details with bio, discography, top tracks, and similar artists
@@ -431,41 +435,6 @@ router.get<{ nameOrMbid: string }>(
                 mbid || undefined,
             );
 
-            // Filter out generic "multiple artists" biographies from Last.fm
-            // These occur when Last.fm groups artists with the same name
-            let bio = lastFmInfo?.bio?.summary || null;
-            if (bio) {
-                const lowerBio = bio.toLowerCase();
-                if (
-                    (lowerBio.includes("there are") &&
-                        (lowerBio.includes("artist") ||
-                            lowerBio.includes("band")) &&
-                        lowerBio.includes("with the name")) ||
-                    lowerBio.includes("there is more than one artist") ||
-                    lowerBio.includes("multiple artists")
-                ) {
-                    // This is a disambiguation page - don't show it
-                    logger.debug(
-                        `  Filtered out disambiguation biography for ${artistName}`,
-                    );
-                    bio = null;
-                }
-            }
-
-            // Get top tracks from Last.fm
-            let topTracks: any[] = [];
-            if (includeTopTracks && (mbid || artistName)) {
-                try {
-                    topTracks = await lastFmService.getArtistTopTracks(
-                        mbid || "",
-                        artistName,
-                        10,
-                    );
-                } catch (error) {
-                    logger.debug(`Failed to get top tracks for ${artistName}`);
-                }
-            }
-
             const artistImage = await resolveArtistImage({
                 artistName,
                 mbid,
@@ -477,18 +446,18 @@ router.get<{ nameOrMbid: string }>(
                     ? await loadDiscoveryAlbums(artistName, mbid)
                     : [];
 
-            const similarArtists = includeSimilarArtists
-                ? await loadDiscoverySimilarArtists(
-                      artistName,
-                      mbid,
-                      lastFmInfo,
-                  )
-                : [];
-
-            // NORMALIZATION: lastFmInfo.tags.tag could be a single object or array
-            const tags = normalizeToArray(lastFmInfo?.tags?.tag)
-                .map((t: any) => t?.name)
-                .filter(Boolean);
+            const [bio, topTracks, similarArtists, tags] = await Promise.all([
+                loadDiscoverySummary(artistName, mbid, lastFmInfo),
+                includeTopTracks
+                    ? withinPageTime(() =>
+                          getArtistTopSongs(mbid || "", artistName, 10),
+                      )
+                    : [],
+                includeSimilarArtists
+                    ? loadDiscoverySimilarArtists(artistName, mbid, lastFmInfo)
+                    : [],
+                loadDiscoveryGenres(artistName, mbid, lastFmInfo),
+            ]);
 
             const response = {
                 mbid,
@@ -522,7 +491,8 @@ router.get<{ nameOrMbid: string }>(
 
             // Missing parts can stem from an outage, so they are soon tried again
             const isComplete =
-                !includeSimilarArtists || similarArtists.length > 0;
+                (!includeSimilarArtists || similarArtists.length > 0) &&
+                (!includeTopTracks || topTracks.length > 0);
             try {
                 await redisClient.setEx(
                     cacheKey,

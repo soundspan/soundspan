@@ -1,7 +1,7 @@
 /**
  * Rules shared by the music data that comes from several services. Last.fm goes
  * first, because its data is richer. It answers only for a key whose owner has
- * Pro. Deezer answers for everyone and needs no key.
+ * Pro. ListenBrainz and Deezer answer for everyone and need no key.
  */
 import { logger as rootLogger } from "../../utils/logger";
 import { redisClient } from "../../utils/redis";
@@ -14,7 +14,7 @@ const log = () => rootLogger.child("MusicData");
 
 /** One service that can answer a question with a list. */
 export interface Source<Item> {
-    name: "lastfm" | "deezer";
+    name: "lastfm" | "listenbrainz" | "deezer";
     load: () => Promise<Item[]>;
 }
 
@@ -42,6 +42,18 @@ export async function askSources<Item>(
     return [];
 }
 
+/** Turn a failed lookup into an empty answer, for callers that only show it. */
+export async function answerOrNothing<Item>(
+    answer: Promise<Item[]>,
+): Promise<Item[]> {
+    try {
+        return await answer;
+    } catch (error) {
+        log().debug("Music data lookup failed", { error });
+        return [];
+    }
+}
+
 /**
  * Wait only briefly for data that a page can do without. A service that asks
  * for a pause must not hold up the whole page. The lookup goes on and fills
@@ -50,12 +62,7 @@ export async function askSources<Item>(
 export async function withinPageTime<Item>(
     load: () => Promise<Item[]>,
 ): Promise<Item[]> {
-    try {
-        return await withinBudget(load, Date.now() + PAGE_WAIT_MS);
-    } catch (error) {
-        log().debug("Music data came too late for the page", { error });
-        return [];
-    }
+    return answerOrNothing(withinBudget(load, Date.now() + PAGE_WAIT_MS));
 }
 
 /**

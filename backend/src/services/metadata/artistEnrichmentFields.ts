@@ -3,6 +3,7 @@ import { logger } from "../../utils/logger";
 import { isRealArtistMbid } from "../../utils/musicIds";
 import { downloadAndStoreImage, isNativePath } from "../imageStorage";
 import { lastFmService } from "../lastfm";
+import { findArtistGenres } from "../musicData/genres";
 import { getSimilarArtists } from "../musicData/similarArtists";
 import { musicBrainzService } from "../musicbrainz";
 import { wikidataService } from "../wikidata";
@@ -40,6 +41,11 @@ export interface ArtistEnrichmentWrite {
 
 interface ArtistResolveOptions {
     includeSimilarArtists?: boolean;
+    /**
+     * Whether genres are missing. Stored ones stem from Last.fm and are finer
+     * than those of the other services, so only missing ones are looked up.
+     */
+    needsGenres?: boolean;
 }
 
 interface ArtistMetadata {
@@ -108,28 +114,44 @@ async function wikidataSummary(
     }
 }
 
-async function resolveArtistMetadata(
+async function readLastFmMetadata(
     input: ArtistEnrichmentInput,
     mbid: string | null,
-): Promise<ArtistMetadata> {
+): Promise<ArtistMetadata & { tags: string[] }> {
     const preferredBio = await wikidataSummary(input, mbid);
     try {
         const info = await lastFmService.getArtistInfo(
             input.name,
             mbid ?? undefined,
         );
-        if (!info) return { bio: preferredBio, found: Boolean(preferredBio) };
-        const tags = artistTags(info);
         return {
             bio: preferredBio ?? artistBio(info),
-            tags,
-            genres: tags.slice(0, MAX_ARTIST_TAGS),
-            found: true,
+            tags: artistTags(info),
+            found: Boolean(info),
         };
     } catch (error) {
         log.debug("Last.fm artist lookup failed", error);
-        return { bio: preferredBio, found: Boolean(preferredBio) };
+        return { bio: preferredBio, tags: [], found: false };
     }
+}
+
+/** Read text and genres. Other services send genres when Last.fm sends none. */
+async function resolveArtistMetadata(
+    input: ArtistEnrichmentInput,
+    mbid: string | null,
+    needsGenres: boolean,
+): Promise<ArtistMetadata> {
+    const {
+        bio,
+        tags: lastFmTags,
+        found,
+    } = await readLastFmMetadata(input, mbid);
+    const tags =
+        lastFmTags.length > 0 || !needsGenres
+            ? lastFmTags
+            : await findArtistGenres(input.name, mbid);
+    if (!found && tags.length === 0) return { bio, found: Boolean(bio) };
+    return { bio, tags, genres: tags.slice(0, MAX_ARTIST_TAGS), found: true };
 }
 
 async function resolveHeroUrl(
@@ -171,7 +193,7 @@ function addMetadata(
     if (metadata.found) data.confidence += 0.3;
 }
 
-/** Resolve artist fields with Wikidata-first bio and five Last.fm genres. */
+/** Resolve artist fields with Wikidata-first bio and up to five genres. */
 export async function resolveArtistEnrichmentFields(
     input: ArtistEnrichmentInput,
     options: ArtistResolveOptions = {},
@@ -183,7 +205,11 @@ export async function resolveArtistEnrichmentFields(
         data.confidence += 0.4;
     }
 
-    const metadata = await resolveArtistMetadata(input, resolvedMbid);
+    const metadata = await resolveArtistMetadata(
+        input,
+        resolvedMbid,
+        options.needsGenres ?? true,
+    );
     addMetadata(data, metadata);
     const heroUrl = await resolveHeroUrl(input, resolvedMbid);
     if (heroUrl) {
@@ -199,17 +225,23 @@ export async function resolveArtistEnrichmentFields(
     return data;
 }
 
+/** Whether a genre column holds no genre. */
+export function lacksGenres(value: unknown): boolean {
+    return !Array.isArray(value) || value.length === 0;
+}
+
 /** Load an artist and resolve the compatibility payload for the admin route. */
 export async function enrichArtistFields(
     artistId: string,
 ): Promise<ArtistEnrichmentData> {
     const artist = await prisma.artist.findUnique({
         where: { id: artistId },
-        select: { id: true, name: true, mbid: true },
+        select: { id: true, name: true, mbid: true, genres: true },
     });
     if (!artist) throw new Error(`Artist ${artistId} not found`);
     return resolveArtistEnrichmentFields(artist, {
         includeSimilarArtists: true,
+        needsGenres: lacksGenres(artist.genres),
     });
 }
 

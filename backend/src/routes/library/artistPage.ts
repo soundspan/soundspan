@@ -8,11 +8,14 @@ import {
     persistCatalogReleaseGroups,
 } from "../../services/metadata/catalogPersistence";
 import { withFederatedTrackPlayback } from "../../services/federatedTrackPayload";
-import { lastFmService } from "../../services/lastfm";
 import type { readLibraryArtist } from "../../services/libraryArtistReads";
 import { musicBrainzService } from "../../services/musicbrainz";
 import { getSimilarArtists } from "../../services/musicData/similarArtists";
 import { withinPageTime } from "../../services/musicData/sources";
+import {
+    getArtistTopSongs,
+    type TopSong,
+} from "../../services/musicData/topMusic";
 import { buildSimilarArtistCards } from "../../services/similarArtistCards";
 import { prisma } from "../../utils/db";
 import { toErrorMessage } from "../../utils/errors";
@@ -257,7 +260,7 @@ const toCount = (value: string | undefined): number =>
     value ? parseInt(value) : 0;
 
 /** Describe a song that the library lacks. It has no album id. */
-async function describeMissingSong(artist: LibraryArtist, song: any) {
+async function describeMissingSong(artist: LibraryArtist, song: TopSong) {
     const albumTitle: string = song.album?.["#text"] || UNKNOWN_ALBUM;
     const cover =
         albumTitle === UNKNOWN_ALBUM
@@ -282,20 +285,25 @@ async function describeMissingSong(artist: LibraryArtist, song: any) {
 async function readTopSongs(
     artist: LibraryArtist,
     mbid: string,
-): Promise<any[]> {
+): Promise<TopSong[]> {
     const cacheKey = `top-tracks:${artist.id}`;
     const cached = await redisClient.get(cacheKey);
     if (hasCachedRows(cached)) return JSON.parse(cached);
-    const songs = await lastFmService.getArtistTopTracks(
-        isRealArtistMbid(mbid) ? mbid : "",
-        artist.name,
-        PAGE_ROWS,
+    const songs = await withinPageTime(() =>
+        getArtistTopSongs(
+            isRealArtistMbid(mbid) ? mbid : "",
+            artist.name,
+            PAGE_ROWS,
+        ),
     );
     await cacheRows(cacheKey, songs);
     return songs;
 }
 
-/** The best-known songs of the artist, from the library where it has them. */
+/**
+ * The best-known songs of the artist, from the library where it has them.
+ * Without a list of them, songs of the library stand in.
+ */
 export async function loadTopTracks(
     artist: LibraryArtist,
     mbid: string,
@@ -303,8 +311,13 @@ export async function loadTopTracks(
 ) {
     const libraryTracks = libraryTracksOf(artist);
     const playCounts = await loadPlayCounts(userId, libraryTracks);
+    const fallback = () =>
+        libraryTracks
+            .slice(0, PAGE_ROWS)
+            .map((track) => describeLibraryTrack(track, playCounts));
     try {
         const songs = await readTopSongs(artist, mbid);
+        if (songs.length === 0) return fallback();
         const tracksByTitle = buildArtistTrackTitleIndex(libraryTracks);
         return await Promise.all(
             songs.slice(0, PAGE_ROWS).map((song) => {
@@ -319,9 +332,7 @@ export async function loadTopTracks(
         );
     } catch (error) {
         logger.error(`Failed to get top tracks for ${artist.name}:`, error);
-        return libraryTracks
-            .slice(0, PAGE_ROWS)
-            .map((track) => describeLibraryTrack(track, playCounts));
+        return fallback();
     }
 }
 

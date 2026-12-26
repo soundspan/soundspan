@@ -6,13 +6,18 @@ import {
 } from "../../utils/librarySorting";
 import { shuffleArray } from "../../utils/shuffle";
 import { discoverySeeding } from "../discovery";
-import { lastFmService } from "../lastfm";
+import { getArtistTopAlbums, getGenreTopAlbums } from "../musicData/topMusic";
+import { checkAlbumArtist, type AlbumArtist } from "./albumArtist";
 import { getSimilarArtists } from "../musicData/similarArtists";
 import { musicBrainzService } from "../musicbrainz";
 import { CandidateSelectionService } from "./candidateSelection";
 import { getTierFromSimilarity, TIER_DISTRIBUTION } from "./helpers";
 import { discoverWeeklyPrisma } from "./state";
 import type { RecommendedAlbum, SeedArtist } from "./types";
+
+/** Identity of an artist without an id, as in the library check. */
+const nameKey = (name: unknown): string =>
+    typeof name === "string" ? name.trim().toLowerCase() : "";
 
 /** Owns replacement, tag, and tiered recommendation strategies. */
 export class RecommendationStrategiesService extends CandidateSelectionService {
@@ -27,7 +32,7 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
         batch: any,
     ): Promise<{
         artistName: string;
-        artistMbid: string;
+        artistMbid?: string;
         albumTitle: string;
         albumMbid: string;
         similarity: number;
@@ -42,6 +47,7 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
         // Get all MBIDs and ARTIST MBIDs already attempted in this batch (for diversity tracking)
         const attemptedMbids = new Set<string>();
         const attemptedArtistMbids = new Set<string>();
+        const attemptedArtistNames = new Set([nameKey(metadata?.artistName)]);
         const batchJobs = await discoverWeeklyPrisma.downloadJob.findMany({
             where: { discoveryBatchId: batch.id },
         });
@@ -51,6 +57,8 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
             if (jobMeta?.artistMbid) {
                 attemptedArtistMbids.add(jobMeta.artistMbid);
             }
+            // Only Last.fm sends ids of similar artists, so names count too.
+            attemptedArtistNames.add(nameKey(jobMeta?.artistName));
         }
 
         logger.debug(
@@ -78,15 +86,17 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
 
                 for (const similar of similarArtists) {
                     // Skip artists we already have in this batch (including the failed artist)
-                    if (!similar.mbid) continue;
-                    if (similar.mbid === failedArtistMbid) continue;
-                    if (attemptedArtistMbids.has(similar.mbid)) {
+                    if (
+                        (similar.mbid && similar.mbid === failedArtistMbid) ||
+                        attemptedArtistMbids.has(similar.mbid ?? "") ||
+                        attemptedArtistNames.has(nameKey(similar.name))
+                    ) {
                         continue; // Skip - we already have an album from this artist
                     }
 
                     // Get more albums to increase chances of finding available one
-                    const albums = await lastFmService.getArtistTopAlbums(
-                        similar.mbid,
+                    const albums = await getArtistTopAlbums(
+                        similar.mbid || "",
                         similar.name,
                         5,
                     );
@@ -148,12 +158,20 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
                                 continue; // Skip on error
                             }
 
+                            const albumArtist: AlbumArtist = similar.mbid
+                                ? { isOther: false, mbid: similar.mbid }
+                                : await checkAlbumArtist(
+                                      mbAlbum.id,
+                                      similar.name,
+                                  );
+                            if (albumArtist.isOther) continue;
+
                             logger.debug(
                                 `[Discovery]   Tier 2 replacement found: ${album.name} by ${similar.name} (NEW artist!)`,
                             );
                             return {
                                 artistName: similar.name,
-                                artistMbid: similar.mbid,
+                                artistMbid: albumArtist.mbid,
                                 albumTitle: album.name,
                                 albumMbid: mbAlbum.id,
                                 similarity: similar.match || 0.5,
@@ -320,6 +338,8 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
         userId: string,
         targetCount: number,
         seenAlbums: Set<string>,
+        /** Lower-case names of artists that already have an album. */
+        seenArtists: Set<string> = new Set(),
     ): Promise<RecommendedAlbum[]> {
         logger.debug(
             `\n[STRATEGY] Tag Exploration - finding studio albums by genre`,
@@ -359,17 +379,18 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
             if (recommendations.length >= targetCount) break;
 
             try {
-                // Use Last.fm's getTopAlbumsByTag
-                const tagAlbums = await lastFmService.getTopAlbumsByTag(
-                    genre,
-                    30,
-                );
+                // Popular albums of the genre
+                const tagAlbums = await getGenreTopAlbums(genre, 30);
 
                 for (const album of tagAlbums) {
                     if (recommendations.length >= targetCount) break;
 
-                    const artistName = album.artist?.name || album.artist;
+                    const artistName =
+                        typeof album.artist === "string"
+                            ? album.artist
+                            : album.artist?.name;
                     if (!artistName || !album.name) continue;
+                    if (seenArtists.has(artistName.toLowerCase())) continue;
 
                     // Skip non-studio albums
                     if (!isStudioAlbum(album.name)) continue;
@@ -409,9 +430,17 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
                     );
                     if (inLibrary) continue;
 
+                    const albumArtist = await checkAlbumArtist(
+                        mbAlbum.id,
+                        artistName,
+                    );
+                    if (albumArtist.isOther) continue;
+
                     seenAlbums.add(mbAlbum.id);
+                    seenArtists.add(artistName.toLowerCase());
                     recommendations.push({
                         artistName,
+                        artistMbid: albumArtist.mbid,
                         albumTitle: album.name,
                         albumMbid: mbAlbum.id,
                         similarity: 0.7, // Tag-based discovery
@@ -745,6 +774,7 @@ export class RecommendationStrategiesService extends CandidateSelectionService {
             userId,
             wildcardCount,
             seenAlbums,
+            seenArtists,
         );
         for (const wc of wildcards) {
             wc.tier = "wildcard";

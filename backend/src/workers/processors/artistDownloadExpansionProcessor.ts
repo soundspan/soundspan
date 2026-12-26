@@ -7,7 +7,7 @@ import {
     markDownloadAttemptStarted,
     updateActiveDownload,
 } from "../../services/downloadJobStatus";
-import { lastFmService } from "../../services/lastfm";
+import { getArtistCorrection } from "../../services/musicData/artistNames";
 import { musicBrainzService } from "../../services/musicbrainz";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
@@ -81,7 +81,7 @@ async function resolveCanonicalArtistName(
         log.warn("MusicBrainz artist lookup failed", { artistMbid, error });
     }
     try {
-        const correction = await lastFmService.getArtistCorrection(artistName);
+        const correction = await getArtistCorrection(artistName);
         return correction?.canonicalName || artistName;
     } catch (error) {
         log.warn("Last.fm artist correction failed", { artistMbid, error });

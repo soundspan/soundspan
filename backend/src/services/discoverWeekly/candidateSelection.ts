@@ -1,5 +1,6 @@
 import { logger } from "../../utils/logger";
-import { lastFmService } from "../lastfm";
+import { getArtistTopAlbums } from "../musicData/topMusic";
+import { checkAlbumArtist, type AlbumArtist } from "./albumArtist";
 import { musicBrainzService } from "../musicbrainz";
 import { discoverySeeding } from "../discovery";
 import { discoverWeeklyPrisma } from "./state";
@@ -503,7 +504,7 @@ export class CandidateSelectionService {
 
         try {
             // Get 10 albums per artist (was 5) to increase chances of finding available content
-            const topAlbums = await lastFmService.getArtistTopAlbums(
+            const topAlbums = await getArtistTopAlbums(
                 artist.mbid || "",
                 artist.name,
                 10,
@@ -588,11 +589,16 @@ export class CandidateSelectionService {
                     continue;
                 }
 
+                const albumArtist: AlbumArtist = artist.mbid
+                    ? { isOther: false, mbid: artist.mbid }
+                    : await checkAlbumArtist(mbAlbum.id, artist.name);
+                if (albumArtist.isOther) continue;
+
                 // Found a valid album!
                 return {
                     recommendation: {
                         artistName: artist.name,
-                        artistMbid: artist.mbid,
+                        artistMbid: albumArtist.mbid,
                         albumTitle: album.name,
                         albumMbid: mbAlbum.id,
                         similarity: artist.match || 0.5,

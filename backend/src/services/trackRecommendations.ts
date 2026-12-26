@@ -7,12 +7,17 @@ import {
 } from "../utils/librarySorting";
 import { withNumericFileSize } from "../utils/recordingBytes";
 import { lastFmService } from "./lastfm";
+import { getSimilarArtists } from "./musicData/similarArtists";
 import {
     matchTrackSuggestions,
     parseTrackSuggestions,
     TRACK_RECOMMENDATION_LIMIT,
     type TrackSuggestion,
 } from "./trackRecommendationMatches";
+
+/** Similar artists whose songs are read. */
+const SIMILAR_ARTISTS = 15;
+const SONGS_PER_SIMILAR_ARTIST = 2;
 
 type SeedInput = { seedTrackId?: string; artist?: string; title?: string };
 
@@ -124,6 +129,50 @@ async function providerRecommendations(
     return matchTrackSuggestions(suggestions, fallback);
 }
 
+/** Library songs of artists that are similar to the artist of the seed. */
+async function similarArtistRecommendations(artist: string) {
+    const matches = new Map<string, number>();
+    for (const { name, match } of await getSimilarArtists(
+        "",
+        artist,
+        SIMILAR_ARTISTS,
+    )) {
+        // Two spellings of a name are one artist in the library.
+        const key = normalizeArtistName(name);
+        if (!matches.has(key)) matches.set(key, match);
+    }
+    // The seed can be one of its songs.
+    matches.delete(normalizeArtistName(artist));
+    const found = await Promise.all(
+        [...matches].map(async ([normalizedName, match]) => {
+            const tracks = await loadCandidates(
+                {
+                    album: {
+                        artist: { normalizedName },
+                    },
+                },
+                SONGS_PER_SIMILAR_ARTIST,
+            );
+            return tracks.map((track) => ({
+                ...withNumericFileSize(track),
+                inLibrary: true,
+                similarity: match,
+                matchConfidence: 100,
+                recommendationSource: "similar-artist-fallback",
+            }));
+        }),
+    );
+    return found.flat().slice(0, TRACK_RECOMMENDATION_LIMIT);
+}
+
+/** Recommendations for a song that has no list of similar songs. */
+async function fallbackRecommendations(
+    seed: NonNullable<Awaited<ReturnType<typeof resolveSeed>>>,
+) {
+    const similar = await similarArtistRecommendations(seed.seedTrack.artist);
+    return similar.length > 0 ? similar : sameArtistRecommendations(seed);
+}
+
 /** Resolve a visible seed and match provider suggestions or fall back to its artist. */
 export async function loadTrackRecommendations(input: SeedInput) {
     const seed = await resolveSeed(input);
@@ -137,6 +186,6 @@ export async function loadTrackRecommendations(input: SeedInput) {
     const suggestions = parseTrackSuggestions(reply);
     const recommendations = suggestions.length
         ? await providerRecommendations(suggestions)
-        : await sameArtistRecommendations(seed);
+        : await fallbackRecommendations(seed);
     return { seedTrack, recommendations };
 }
