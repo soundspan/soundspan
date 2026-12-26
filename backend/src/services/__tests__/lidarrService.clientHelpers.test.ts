@@ -1510,6 +1510,42 @@ describe("lidarr service behavior", () => {
         expect(client.post).not.toHaveBeenCalled();
     });
 
+    it("finds own downloads behind a page of other requesters", async () => {
+        const client = createClientMock();
+        primeServiceWithClient(client);
+        const foreign = Array.from({ length: 100 }, (_, index) => ({
+            id: index + 1,
+            downloadId: `foreign-${index}`,
+            status: "failed",
+            title: "Foreign",
+        }));
+        const own = {
+            id: 500,
+            downloadId: "own",
+            status: "failed",
+            title: "Own",
+        };
+        client.get.mockImplementation(async (_path, { params }) => ({
+            data: { records: params.page === 1 ? foreign : [own] },
+        }));
+        client.delete.mockResolvedValue({ data: undefined });
+        mockFindDownloadJobs.mockImplementation(async ({ where }) =>
+            JSON.stringify(where).includes('"own"') ? [{ metadata: {} }] : [],
+        );
+
+        await expect(lidarrService.clearFailedQueue()).resolves.toEqual({
+            removed: 1,
+            errors: [],
+        });
+        await expect(
+            lidarrService.blocklistAndRemove("own", false),
+        ).resolves.toBe(true);
+        expect(client.delete.mock.calls.map(([path]) => path)).toEqual([
+            "/api/v1/queue/500",
+            "/api/v1/queue/500",
+        ]);
+    });
+
     it("clearFailedQueue removes failed items and searches their albums", async () => {
         const client = createClientMock();
         primeServiceWithClient(client);
@@ -1542,6 +1578,11 @@ describe("lidarr service behavior", () => {
             errors: [],
         });
         expect(client.get).toHaveBeenCalledWith("/api/v1/queue", {
+            params: {
+                page: 1,
+                pageSize: 100,
+                includeUnknownArtistItems: true,
+            },
             timeoutMs: 10_000,
             maxRetries: 0,
             signal,

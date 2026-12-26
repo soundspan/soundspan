@@ -98,6 +98,35 @@ interface QueueResponse {
     records: QueueItem[];
 }
 
+const QUEUE_PAGE_SIZE = 100;
+const MAX_QUEUE_PAGES = 10;
+
+/**
+ * Read the queue before anything is removed from it. Entries of other requesters
+ * stay in the queue, so the first page alone could hide those of soundspan.
+ */
+async function readQueue(
+    client: LidarrHttpClient,
+    config: { maxRetries?: number; signal?: AbortSignal } = {},
+): Promise<QueueItem[]> {
+    const items: QueueItem[] = [];
+    for (let page = 1; page <= MAX_QUEUE_PAGES; page++) {
+        const { data } = await client.get<QueueResponse>("/api/v1/queue", {
+            params: {
+                page,
+                pageSize: QUEUE_PAGE_SIZE,
+                includeUnknownArtistItems: true,
+            },
+            timeoutMs: 10_000,
+            ...config,
+        });
+        const records = data.records ?? [];
+        items.push(...records);
+        if (records.length < QUEUE_PAGE_SIZE) break;
+    }
+    return items;
+}
+
 interface HistoryRecord {
     id: number;
     albumId: number;
@@ -222,21 +251,10 @@ export async function cleanStuckDownloads(
 ): Promise<{ removed: number; items: string[] }> {
     const client = createClient(lidarrUrl, apiKey);
     try {
-        const response = await client.get<QueueResponse>("/api/v1/queue", {
-            params: {
-                page: 1,
-                pageSize: 100,
-                includeUnknownArtistItems: true,
-            },
-            timeoutMs: 10_000,
-            maxRetries: 0,
-            signal,
-        });
-        logger.debug(
-            ` Queue cleaner: checking ${response.data.records.length} items`,
-        );
+        const items = await readQueue(client, { maxRetries: 0, signal });
+        logger.debug(` Queue cleaner: checking ${items.length} items`);
         const removed: string[] = [];
-        for (const item of response.data.records.slice(0, 100)) {
+        for (const item of items) {
             signal?.throwIfAborted();
             const messages =
                 item.statusMessages?.flatMap((status) => status.messages) ?? [];
@@ -276,19 +294,14 @@ export async function blocklistQueueDownload(
     downloadId: string,
     skipRedownload: boolean,
 ): Promise<boolean> {
-    let response;
+    let items: QueueItem[];
     try {
-        response = await client.get<QueueResponse>("/api/v1/queue", {
-            params: { page: 1, pageSize: 100 },
-            timeoutMs: 10_000,
-        });
+        items = await readQueue(client);
     } catch (error: unknown) {
         logger.error("[LIDARR] Failed to blocklist:", toErrorMessage(error));
         return false;
     }
-    const item = response.data.records.find(
-        (record) => record.downloadId === downloadId,
-    );
+    const item = items.find((record) => record.downloadId === downloadId);
     if (!item) {
         logger.debug(
             `[LIDARR] Download ${downloadId} not found in queue (may already be removed)`,
@@ -324,15 +337,9 @@ export async function clearFailedQueue(
     signal?: AbortSignal,
 ): Promise<{ removed: number; errors: string[] }> {
     try {
-        const response = await client.get<QueueResponse>("/api/v1/queue", {
-            timeoutMs: 10_000,
-            maxRetries: 0,
-            signal,
-        });
+        const items = await readQueue(client, { maxRetries: 0, signal });
         const failedItems = await selectOwnItems(
-            (response.data.records ?? [])
-                .slice(0, 100)
-                .filter(isFailedQueueItem),
+            items.filter(isFailedQueueItem),
         );
         const results = await allSettledWithConcurrency(
             failedItems,

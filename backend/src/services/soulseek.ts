@@ -34,7 +34,7 @@ import { validateTrackBatch } from "./trackBatch";
 import { searchAlbumBatch } from "./soulseek/batchSearch";
 import { publishDownload } from "./soulseek/publishDownload";
 import {
-    batchPartialPath,
+    privatePartialPath,
     removePartialFile,
     runTrackTransfer,
 } from "./soulseek/trackTransfer";
@@ -65,7 +65,6 @@ export interface SearchTrackResult {
 
 interface DownloadDestination {
     finalPath: string;
-    tempPath: string;
 }
 
 interface DownloadTrackResult {
@@ -804,11 +803,7 @@ class SoulseekService {
         const relativePath = path.join(artist, album, file);
         const singlesRoot = path.resolve(musicPath, "Singles");
         const finalPath = safeResolvePath(singlesRoot, relativePath);
-        const tempPath = safeResolvePath(singlesRoot, `${relativePath}.part`);
-        if (!finalPath || !tempPath) {
-            return null;
-        }
-        return { finalPath, tempPath };
+        return finalPath ? { finalPath } : null;
     }
 
     /**
@@ -946,14 +941,12 @@ class SoulseekService {
      * @param match - Remote Soulseek match to download.
      * @param destPath - Final destination path.
      * @param attemptNumber - Zero-based retry number used for timeout selection.
-     * @param tempPath - Prevalidated staging path for a single-track transfer.
      * @param options - Batch cancellation and shutdown signal, when applicable.
      */
     async downloadTrack(
         match: TrackMatch,
         destPath: string,
         attemptNumber: number = 0,
-        tempPath: string = `${destPath}.part`,
         options: { signal?: AbortSignal } = {},
     ): Promise<DownloadTrackResult> {
         options.signal?.throwIfAborted();
@@ -972,7 +965,7 @@ class SoulseekService {
                 match,
                 destPath,
                 attemptNumber,
-                options.signal ? batchPartialPath(destPath) : tempPath,
+                privatePartialPath(destPath),
                 options.signal,
             );
         } finally {
@@ -1053,7 +1046,7 @@ class SoulseekService {
         timeout: number,
         signal?: AbortSignal,
     ): Promise<DownloadTrackResult> {
-        let cleanup = !!signal;
+        let cleanup = true;
         try {
             const outcome = await runTrackTransfer(client, match, {
                 tempPath,
@@ -1071,10 +1064,8 @@ class SoulseekService {
                 return this.handleDownloadRejection(outcome.error, match);
             }
             if (outcome.kind === "timeout") {
-                cleanup = true;
                 return this.handleDownloadTimeout(match, timeout);
             }
-            cleanup = true;
             const result = await this.finalizeDownload(
                 match,
                 destPath,
@@ -1219,7 +1210,6 @@ class SoulseekService {
                 match,
                 destination.finalPath,
                 0,
-                destination.tempPath,
             );
 
             if (downloadResult.success) {
@@ -1309,7 +1299,6 @@ class SoulseekService {
                 match,
                 destination.finalPath,
                 0,
-                destination.tempPath,
             );
 
             if (downloadResult.success) {
@@ -1431,7 +1420,6 @@ class SoulseekService {
                 match,
                 destination.finalPath,
                 attempt,
-                destination.tempPath,
                 { signal },
             );
             if (result.success) {

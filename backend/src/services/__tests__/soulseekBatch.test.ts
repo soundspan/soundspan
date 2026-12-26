@@ -467,13 +467,12 @@ describe("Soulseek batch transfers", () => {
         expect(mockPublish).not.toHaveBeenCalled();
     });
 
-    it("isolates cancellable downloads from a shared partial path", async () => {
+    it("writes each download to a private partial path", async () => {
         const controller = new AbortController();
         const work = soulseekService.downloadTrack(
             offer("first"),
             "/music/file",
             0,
-            "/music/file.part",
             { signal: controller.signal },
         );
         await expect(work).resolves.toMatchObject({ success: true });
@@ -482,7 +481,7 @@ describe("Soulseek batch transfers", () => {
         );
     });
 
-    it("does not clean a reused single-track path after late settlement", async () => {
+    it("cleans a late single-track write after the transfer timeout", async () => {
         await soulseekService.connect();
         jest.useFakeTimers();
         const late = latch();
@@ -493,13 +492,11 @@ describe("Soulseek batch transfers", () => {
         );
         await jest.advanceTimersByTimeAsync(60_001);
         expect((await work).success).toBe(false);
-        expect(mockRm).toHaveBeenCalledWith("/music/file.part", {
-            force: true,
-        });
+        const { path } = mockDownload.mock.calls[0][0];
         mockRm.mockClear();
         late.resolve();
         await jest.advanceTimersByTimeAsync(0);
-        expect(mockRm).not.toHaveBeenCalled();
+        expect(mockRm.mock.calls).toEqual([[path, { force: true }]]);
     });
 
     it("awaits partial-file cleanup on an ordinary transfer failure", async () => {

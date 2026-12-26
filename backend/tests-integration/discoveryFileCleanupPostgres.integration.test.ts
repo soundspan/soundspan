@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Prisma } from "@prisma/client";
 import type { Client } from "pg";
 import { isOwnTransfer } from "../src/services/download/lidarrWebhookJobs";
 import { DiscoveryAlbumLifecycle } from "../src/services/discovery/discoveryAlbumLifecycle";
@@ -26,6 +27,8 @@ type File = { id: number; dateAdded: string };
 class FakeLidarr {
     files: File[] = [];
     writes: string[] = [];
+    /** Path that answers with a server error. */
+    broken = "";
     private server!: Server;
 
     async start(): Promise<string> {
@@ -40,6 +43,7 @@ class FakeLidarr {
                     `${request.method} ${pathname}${flag ? ` deleteFiles=${flag}` : ""}`,
                 );
             }
+            response.statusCode = pathname === this.broken ? 500 : 200;
             response.setHeader("content-type", "application/json");
             response.end(
                 JSON.stringify(request.method === "GET" ? this.files : {}),
@@ -81,6 +85,7 @@ describeWithPostgres("files of a rejected discovery album", () => {
     });
     beforeEach(async () => {
         lidarr.writes = [];
+        lidarr.broken = "";
         lidarr.files = [
             { id: 1, dateAdded: AFTER },
             { id: 2, dateAdded: AFTER },
@@ -139,7 +144,11 @@ describeWithPostgres("files of a rejected discovery album", () => {
         });
     }
 
-    function addDiscovery(userId: string, catalogAlbumId: string | null) {
+    function addDiscovery(
+        userId: string,
+        catalogAlbumId: string | null,
+        fields: Partial<Prisma.DiscoveryAlbumUncheckedCreateInput> = {},
+    ) {
         return prisma.discoveryAlbum.create({
             data: {
                 userId,
@@ -149,6 +158,7 @@ describeWithPostgres("files of a rejected discovery album", () => {
                 albumTitle: "Album",
                 lidarrAlbumId: LIDARR_ALBUM,
                 weekStartDate: WEEK,
+                ...fields,
             },
         });
     }
@@ -200,6 +210,31 @@ describeWithPostgres("files of a rejected discovery album", () => {
         ],
         ["no download is known", async () => undefined],
         [
+            "somebody liked it under another identity",
+            async () => {
+                await addDownload("alice");
+                await addDiscovery("bob", null, {
+                    rgMbid: "rg-deluxe",
+                    status: "LIKED",
+                });
+            },
+        ],
+        [
+            "a new request has no Lidarr album yet",
+            async () => {
+                await addDownload("alice");
+                await prisma.downloadJob.create({
+                    data: {
+                        userId: "bob",
+                        subject: "Artist - Album",
+                        type: "album",
+                        targetMbid: "rg",
+                        status: "pending",
+                    },
+                });
+            },
+        ],
+        [
             "somebody requested the album for the library",
             async () => {
                 await addDownload("alice");
@@ -224,10 +259,9 @@ describeWithPostgres("files of a rejected discovery album", () => {
         ).resolves.toBe(false);
 
         expect(lidarr.writes).toEqual([]);
-        await expect(state()).resolves.toEqual({
-            album: "LIBRARY",
-            rows: ["alice:DELETED"],
-        });
+        const { album: location, rows } = await state();
+        expect(location).toBe("LIBRARY");
+        expect(rows).toContain("alice:DELETED");
         await expect(
             prisma.ownedAlbum.findFirst({ select: { source: true } }),
         ).resolves.toEqual({ source: "native_scan" });
@@ -257,6 +291,66 @@ describeWithPostgres("files of a rejected discovery album", () => {
             expect(lidarr.writes).toEqual(REMOVED);
         },
     );
+
+    it("keeps the album for a listener who has it under another identity", async () => {
+        await addDownload("alice");
+        const album = await addDiscovery("alice", "album");
+        await addDiscovery("bob", null, { rgMbid: "rg-deluxe" });
+
+        await expect(
+            lifecycle.deleteRejectedAlbum(album, settings),
+        ).resolves.toBe(false);
+
+        expect(lidarr.writes).toEqual([]);
+        await expect(state()).resolves.toEqual({
+            album: "DISCOVER",
+            rows: ["alice:DELETED", "bob:ACTIVE"],
+        });
+    });
+
+    it("keeps the album when Lidarr is off", async () => {
+        const album = await addDiscovery("alice", "album");
+
+        await expect(
+            lifecycle.deleteRejectedAlbum(album, { lidarrEnabled: false }),
+        ).resolves.toBe(false);
+
+        await expect(state()).resolves.toEqual({
+            album: "LIBRARY",
+            rows: ["alice:DELETED"],
+        });
+    });
+
+    it("finishes a cleanup that Lidarr interrupted", async () => {
+        await addDownload("alice");
+        const album = await addDiscovery("alice", "album");
+        lidarr.broken = "/api/v1/trackFile/2";
+
+        await expect(
+            lifecycle.deleteRejectedAlbum(album, settings),
+        ).resolves.toBe(false);
+        await expect(state()).resolves.toEqual({
+            album: null,
+            rows: ["alice:ACTIVE"],
+        });
+
+        lidarr.broken = "";
+        lidarr.writes = [];
+        lidarr.files = [{ id: 2, dateAdded: AFTER }];
+        await expect(
+            lifecycle.deleteRejectedAlbum(
+                { ...album, catalogAlbumId: null },
+                settings,
+            ),
+        ).resolves.toBe(true);
+        expect(lidarr.writes).toEqual(
+            REMOVED.filter((write) => !write.endsWith("/1")),
+        );
+        await expect(state()).resolves.toEqual({
+            album: null,
+            rows: ["alice:DELETED"],
+        });
+    });
 
     it("keeps the files of an album that left the catalog without proof", async () => {
         await prisma.artist.deleteMany();

@@ -177,7 +177,7 @@ If you filter outgoing traffic, allow `api.deezer.com` and
 You do not need to act. Deletions and downloads behave differently in some places:
 
 - Deleting an artist removes the files of its tracks, not the folder. Artwork,
-  playlists and files that were not scanned stay on disk. Lidarr stops managing
+  playlists, and files that are new or changed since the last scan stay on disk. Lidarr stops managing
   the artist and keeps its files too. If soundspan cannot write to the music
   folder, delete the files yourself, or the next scan adds them again.
 - A TIDAL download keeps a file that is already there. To get a song in another

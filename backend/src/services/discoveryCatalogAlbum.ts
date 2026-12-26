@@ -8,6 +8,7 @@ export interface DiscoveryCatalogIdentity {
     rgMbid: string;
     albumTitle: string;
     artistName: string;
+    lidarrAlbumId?: number | null;
 }
 
 /** Catalog album shape shared by discovery ownership workflows. */

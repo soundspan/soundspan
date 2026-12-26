@@ -159,8 +159,15 @@ def _publish_by_copy(staged: Path, target: Path) -> None:
             output.flush()
             os.fsync(output.fileno())
         except BaseException:
-            target.unlink(missing_ok=True)
+            _remove_own_copy(target, os.fstat(output.fileno()))
             raise
+
+
+def _remove_own_copy(target: Path, created: os.stat_result) -> None:
+    """Remove an incomplete copy unless another program put its own file there."""
+    with suppress(FileNotFoundError):
+        if os.path.samestat(os.lstat(target), created):
+            target.unlink()
 
 
 def _publish_by_rename(staged: Path, target: Path, link_error: OSError) -> None:

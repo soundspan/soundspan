@@ -305,42 +305,6 @@ describe("DiscoveryAlbumLifecycle", () => {
             expect(new Set(requestedMethods())).toEqual(new Set(["GET"]));
         });
 
-        it("should skip Lidarr deletion when disabled", async () => {
-            const disabledSettings: LidarrSettings = { lidarrEnabled: false };
-            (mockPrisma.album.findFirst as jest.Mock).mockResolvedValue(null);
-            (
-                mockPrisma.discoveryTrack.deleteMany as jest.Mock
-            ).mockResolvedValue({});
-            (mockPrisma.discoveryAlbum.update as jest.Mock).mockResolvedValue(
-                {},
-            );
-
-            await lifecycle.deleteRejectedAlbum(mockAlbum, disabledSettings);
-
-            expect(mockRequest).not.toHaveBeenCalled();
-        });
-
-        it("should skip Lidarr deletion when album has no lidarrAlbumId", async () => {
-            const albumWithoutLidarr: DiscoveryAlbumInfo = {
-                ...mockAlbum,
-                lidarrAlbumId: null,
-            };
-            (mockPrisma.album.findFirst as jest.Mock).mockResolvedValue(null);
-            (
-                mockPrisma.discoveryTrack.deleteMany as jest.Mock
-            ).mockResolvedValue({});
-            (mockPrisma.discoveryAlbum.update as jest.Mock).mockResolvedValue(
-                {},
-            );
-
-            await lifecycle.deleteRejectedAlbum(
-                albumWithoutLidarr,
-                mockSettings,
-            );
-
-            expect(mockRequest).not.toHaveBeenCalled();
-        });
-
         it("should delete the guarded album transactionally and cascade its tracks", async () => {
             const dbAlbum = {
                 id: "album-db-1",
@@ -433,9 +397,7 @@ describe("DiscoveryAlbumLifecycle", () => {
             );
 
             await expect(
-                lifecycle.deleteRejectedAlbum(mockAlbum, {
-                    lidarrEnabled: false,
-                }),
+                lifecycle.deleteRejectedAlbum(mockAlbum, mockSettings),
             ).resolves.toBe(true);
 
             expect(mockPrisma.discoveryTrack.deleteMany).toHaveBeenCalledWith({

@@ -109,12 +109,13 @@ export class DiscoveryAlbumLifecycle {
         settings: LidarrSettings,
     ): Promise<boolean> {
         const lidarrAlbumId = album.lidarrAlbumId;
-        const client = lidarrAlbumId ? createLidarrClient(settings) : null;
-        // A Lidarr failure throws here, so the next generation tries again.
+        const client = createLidarrClient(settings);
+        // Without Lidarr nothing proves whose files these are. A Lidarr failure
+        // throws here, so the next generation tries again.
         const fileIds =
             client && lidarrAlbumId
                 ? await findDiscoveryFiles(client, { ...album, lidarrAlbumId })
-                : [];
+                : null;
         const catalogResult = await deleteDiscoveryAlbumCatalogEntry(
             album,
             new Date(),
@@ -127,10 +128,20 @@ export class DiscoveryAlbumLifecycle {
             return false;
         }
 
-        // Catalog deletion commits first. Remote files are best-effort so a
-        // retry can still converge discovery links and status after failure.
-        if (client && lidarrAlbumId && fileIds)
-            await removeDiscoveryFiles(client, lidarrAlbumId, fileIds);
+        // Catalog deletion commits first, so a like that wins the race keeps the
+        // files. An active row makes the next generation finish the cleanup.
+        if (
+            client &&
+            lidarrAlbumId &&
+            fileIds &&
+            !(await removeDiscoveryFiles(client, lidarrAlbumId, fileIds))
+        ) {
+            await prisma.discoveryAlbum.updateMany({
+                where: { id: album.id, status: "DELETED" },
+                data: { status: "ACTIVE" },
+            });
+            return false;
+        }
 
         await prisma.discoveryTrack.deleteMany({
             where: { discoveryAlbumId: album.id },

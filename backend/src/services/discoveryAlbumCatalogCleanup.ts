@@ -62,22 +62,26 @@ async function claimDiscoveryRows(
 }
 
 /**
- * Whether another listener still plays the album. Rows without a catalog link
- * count through their release group.
+ * Whether another listener still plays the album. Rows with another or no
+ * catalog link count through their release group and their Lidarr album.
  */
 async function hasOtherListener(
     transaction: Prisma.TransactionClient,
-    { rgMbid }: DiscoveryCatalogIdentity,
+    { rgMbid, lidarrAlbumId }: DiscoveryCatalogIdentity,
     rows: readonly LockedDiscoveryCatalogRow[],
     userId: string,
 ): Promise<boolean> {
     if (rows.some((row) => row.userId !== userId && row.status === "ACTIVE"))
         return true;
-    const unlinked = await transaction.discoveryAlbum.findFirst({
-        where: { rgMbid, userId: { not: userId }, status: "ACTIVE" },
+    const other = await transaction.discoveryAlbum.findFirst({
+        where: {
+            userId: { not: userId },
+            status: "ACTIVE",
+            OR: [{ rgMbid }, ...(lidarrAlbumId ? [{ lidarrAlbumId }] : [])],
+        },
         select: { id: true },
     });
-    return unlinked !== null;
+    return other !== null;
 }
 
 async function deleteDiscoveryTracks(
@@ -139,7 +143,10 @@ export async function deleteDiscoveryAlbumCatalogEntry(
                             .map((row) => row.id);
                         await claimDiscoveryRows(transaction, ownIds);
                         await deleteDiscoveryTracks(transaction, ownIds);
-                        if (keepAlbum && resolution.catalogAlbum) {
+                        if (
+                            keepAlbum &&
+                            resolution.catalogAlbum?.location === "DISCOVER"
+                        ) {
                             await promoteAlbumOwnership(
                                 transaction,
                                 resolution.catalogAlbum,

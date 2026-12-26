@@ -91,6 +91,28 @@ describe("deleteTrackFiles", () => {
         expect(tree()).toContain("music/Artist/one.flac");
     });
 
+    it("keeps a file that changed after the last scan", () => {
+        add("music/Artist/one.flac");
+        add("music/Artist/two.flac");
+
+        expect(
+            deleteTrackFiles([
+                { filePath: "Artist/one.flac", fileSize: 999n },
+                { filePath: "Artist/two.flac", fileSize: 5n },
+            ]),
+        ).toBe(1);
+        expect(tree()).toContain("music/Artist/one.flac");
+        expect(tree()).not.toContain("music/Artist/two.flac");
+    });
+
+    it("does not take a backslash in a name for a folder", () => {
+        add("music/Artist/A/B.flac");
+        add("music/Artist/A\\B.flac");
+
+        expect(deleteTrackFiles([{ filePath: "Artist/A\\B.flac" }])).toBe(1);
+        expect(tree()).toContain("music/Artist/A/B.flac");
+    });
+
     it("never leaves the music folder", () => {
         add("outside.flac");
         const outside = path.join(root, "outside.flac");

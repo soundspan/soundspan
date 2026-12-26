@@ -14,7 +14,8 @@ export interface PersistedTrackDeletionPath {
 export const resolvePersistedTrackDeletionPath = (
     persistedPath: string,
 ): PersistedTrackDeletionPath | null => {
-    const normalizedPath = persistedPath.replace(/\\/g, "/");
+    // On Linux a backslash is part of a name, so `A\B` is not `A/B`.
+    const normalizedPath = persistedPath.split(path.sep).join("/");
     if (
         path.posix.isAbsolute(normalizedPath) ||
         path.win32.isAbsolute(persistedPath)
@@ -40,7 +41,15 @@ export const resolvePersistedTrackDeletionPath = (
 /** Scoped logger shared by library deletion handlers. */
 export const libraryDeletionLogger = logger.child("LibraryDeletion");
 
-function deleteTrackFile(persistedPath: string): string | null {
+/** Whether the file still has the size of the scanned recording. */
+function isScannedFile(file: string, scannedSize?: bigint): boolean {
+    return !scannedSize || BigInt(fs.statSync(file).size) === scannedSize;
+}
+
+function deleteTrackFile(
+    persistedPath: string,
+    scannedSize?: bigint,
+): string | null {
     const target = resolvePersistedTrackDeletionPath(persistedPath);
     if (!target) {
         libraryDeletionLogger.warn("Skipped unsafe persisted track path");
@@ -48,6 +57,12 @@ function deleteTrackFile(persistedPath: string): string | null {
     }
     try {
         if (!fs.existsSync(target.absolutePath)) return null;
+        if (!isScannedFile(target.absolutePath, scannedSize)) {
+            libraryDeletionLogger.warn(
+                "Kept a file that changed after the last scan",
+            );
+            return null;
+        }
         fs.unlinkSync(target.absolutePath);
         return path.dirname(target.absolutePath);
     } catch (error) {
@@ -75,6 +90,7 @@ function removeEmptiedFolders(folder: string): void {
 
 interface CatalogTrackFile {
     filePath: string | null;
+    fileSize?: bigint;
     removedAt?: Date | null;
 }
 
@@ -85,9 +101,10 @@ interface CatalogTrackFile {
  */
 export function deleteTrackFiles(tracks: readonly CatalogTrackFile[]): number {
     const folders: string[] = [];
-    for (const { filePath, removedAt } of tracks) {
+    for (const { filePath, fileSize, removedAt } of tracks) {
         // A new file can have the path of a track that left the library.
-        const folder = filePath && !removedAt && deleteTrackFile(filePath);
+        const folder =
+            filePath && !removedAt && deleteTrackFile(filePath, fileSize);
         if (folder) folders.push(folder);
     }
     for (const folder of new Set(folders)) removeEmptiedFolders(folder);

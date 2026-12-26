@@ -20,6 +20,7 @@ interface TrackFile {
 interface DiscoveryAlbumFilesQuery {
     id: string;
     catalogAlbumId?: string | null;
+    rgMbid: string;
     lidarrAlbumId: number;
 }
 
@@ -40,6 +41,7 @@ async function findDownloadStart({
     const job = await prisma.downloadJob.findFirst({
         where: {
             lidarrAlbumId,
+            status: "completed",
             metadata: {
                 path: ["emptyLidarrAlbumId"],
                 equals: lidarrAlbumId,
@@ -57,12 +59,26 @@ async function findDownloadStart({
     return job?.createdAt ?? null;
 }
 
-async function wasRequestedForLibrary(lidarrAlbumId: number): Promise<boolean> {
-    const job = await prisma.downloadJob.findFirst({
-        where: { lidarrAlbumId, discoveryBatchId: null },
-        select: { id: true },
-    });
-    return job !== null;
+/** Whether somebody liked the album or requested it for the library. */
+async function isWanted({
+    rgMbid,
+    lidarrAlbumId,
+}: DiscoveryAlbumFilesQuery): Promise<boolean> {
+    const [request, liked] = await Promise.all([
+        prisma.downloadJob.findFirst({
+            where: {
+                discoveryBatchId: null,
+                // A new request has no Lidarr album yet.
+                OR: [{ lidarrAlbumId }, { targetMbid: rgMbid }],
+            },
+            select: { id: true },
+        }),
+        prisma.discoveryAlbum.findFirst({
+            where: { lidarrAlbumId, status: { in: ["LIKED", "MOVED"] } },
+            select: { id: true },
+        }),
+    ]);
+    return request !== null || liked !== null;
 }
 
 /**
@@ -78,11 +94,10 @@ export async function findDiscoveryFiles(
     });
     if (files.length === 0) return [];
     const start = await findDownloadStart(album);
-    if (!start || (await wasRequestedForLibrary(album.lidarrAlbumId)))
-        return null;
+    if (!start || (await isWanted(album))) return null;
     const allDownloaded = files.every(
         ({ dateAdded }) =>
-            dateAdded !== undefined && Date.parse(dateAdded) >= start.getTime(),
+            dateAdded !== undefined && Date.parse(dateAdded) > start.getTime(),
     );
     return allDownloaded ? files.map((file) => file.id) : null;
 }
@@ -103,13 +118,14 @@ async function deleteIfPresent(
 
 /**
  * Delete exactly the listed files, then the album entry in Lidarr. The entry
- * is removed without its folder, so files that appeared meanwhile stay.
+ * is removed without its folder, so files that appeared meanwhile stay. Returns
+ * whether Lidarr did all of it.
  */
 export async function removeDiscoveryFiles(
     client: LidarrHttpClient,
     lidarrAlbumId: number,
     fileIds: readonly number[],
-): Promise<void> {
+): Promise<boolean> {
     try {
         // A monitored album without files would be downloaded again.
         await client.put("/api/v1/album/monitor", {
@@ -121,10 +137,12 @@ export async function removeDiscoveryFiles(
         await deleteIfPresent(client, `/api/v1/album/${lidarrAlbumId}`, {
             deleteFiles: false,
         });
+        return true;
     } catch (error) {
         log.warn("Lidarr kept a rejected discovery album", {
             lidarrAlbumId,
             error,
         });
+        return false;
     }
 }

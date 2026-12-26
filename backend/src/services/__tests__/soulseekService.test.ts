@@ -80,6 +80,10 @@ const { soulseekService } =
 
 const ONE_MB = 1024 * 1024;
 
+const PRIVATE_PART = expect.stringMatching(
+    /^\/music\/\.soundspan-[a-f0-9-]+\.part$/,
+);
+
 /** A transfer that got the library name it asked for. */
 const published = async (_match: unknown, filePath: string) => ({
     success: true,
@@ -156,9 +160,9 @@ function expectedDownloadDestination(
     artist: string,
     album: string,
     filename: string,
-): { finalPath: string; tempPath: string } {
+): { finalPath: string } {
     const finalPath = path.join(musicPath, "Singles", artist, album, filename);
-    return { finalPath, tempPath: `${finalPath}.part` };
+    return { finalPath };
 }
 
 function resetServiceState(): void {
@@ -1359,14 +1363,12 @@ describe("soulseek service", () => {
             first,
             firstDestination.finalPath,
             0,
-            firstDestination.tempPath,
         );
         expect(downloadTrackSpy).toHaveBeenNthCalledWith(
             2,
             second,
             secondDestination.finalPath,
             0,
-            secondDestination.tempPath,
         );
         expect(result).toEqual({
             success: true,
@@ -1571,7 +1573,6 @@ describe("soulseek service", () => {
             first,
             firstDestination.finalPath,
             0,
-            firstDestination.tempPath,
             { signal: expect.any(AbortSignal) },
         );
         expect(downloadTrackSpy).toHaveBeenNthCalledWith(
@@ -1579,7 +1580,6 @@ describe("soulseek service", () => {
             second,
             secondDestination.finalPath,
             1,
-            secondDestination.tempPath,
             { signal: expect.any(AbortSignal) },
         );
         expect(result).toEqual({
@@ -1655,7 +1655,6 @@ describe("soulseek service", () => {
             nextPeer,
             expect.stringContaining("01 - Opening.flac"),
             1,
-            expect.stringContaining("01 - Opening.flac.part"),
             { signal: expect.any(AbortSignal) },
         );
         expect(mockRecordSoulseekAlbumFolderDecision).toHaveBeenCalledWith(
@@ -1937,14 +1936,12 @@ describe("soulseek service", () => {
             first,
             firstDestination.finalPath,
             0,
-            firstDestination.tempPath,
         );
         expect(downloadTrackSpy).toHaveBeenNthCalledWith(
             2,
             second,
             secondDestination.finalPath,
             0,
-            secondDestination.tempPath,
         );
         expect(result).toEqual({
             success: true,
@@ -2055,7 +2052,7 @@ describe("soulseek service", () => {
                 success: false,
                 error: "Download timed out",
             });
-            expect(mockRm).toHaveBeenCalledWith("/music/timeout.flac.part", {
+            expect(mockRm).toHaveBeenCalledWith(PRIVATE_PART, {
                 force: true,
             });
             expect(
@@ -2228,12 +2225,12 @@ describe("soulseek service", () => {
                     user: "user-1",
                     file: "/remote/Track.mp3",
                     size: 6 * ONE_MB,
-                    path: "/music/success.flac.part",
+                    path: PRIVATE_PART,
                     signal: expect.any(AbortSignal),
                 }),
             );
             expect(mockPublish).toHaveBeenCalledWith(
-                "/music/success.flac.part",
+                PRIVATE_PART,
                 "/music/success.flac",
                 undefined,
             );
@@ -2264,7 +2261,7 @@ describe("soulseek service", () => {
                 success: false,
                 error: "File not written",
             });
-            expect(mockRm).toHaveBeenCalledWith("/music/finalize.flac.part", {
+            expect(mockRm).toHaveBeenCalledWith(PRIVATE_PART, {
                 force: true,
             });
             expect(JSON.stringify(mockSessionLog.mock.calls)).not.toContain(

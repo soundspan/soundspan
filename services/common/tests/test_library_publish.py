@@ -160,23 +160,28 @@ def test_publish_copies_only_when_the_caller_allows_it(
     assert target.read_bytes() == b"new|id:song-1"
 
 
-def test_failed_copy_leaves_no_incomplete_library_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("replaced", [False, True], ids=["own-copy", "replaced-meanwhile"])
+def test_failed_copy_removes_only_the_incomplete_library_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replaced: bool
 ) -> None:
     _refuse_links(monkeypatch)
     _refuse_renames(monkeypatch)
 
+    target = tmp_path / "Track.mp3"
+
     def fail(_source: Any, output: Any) -> None:
         output.write(b"new")
+        if replaced:
+            target.unlink()
+            target.write_bytes(b"imported")
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
     monkeypatch.setattr(library_publish.shutil, "copyfileobj", fail)
-    target = tmp_path / "Track.mp3"
 
     with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
         publish_without_replacing(_staged(tmp_path), target, allow_copy=True)
 
-    assert not target.exists()
+    assert (target.read_bytes() if target.exists() else None) == (b"imported" if replaced else None)
 
 
 @pytest.mark.parametrize(

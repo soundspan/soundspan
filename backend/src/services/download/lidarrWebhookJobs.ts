@@ -315,16 +315,23 @@ function increment(value: unknown, initial: number): number {
 }
 
 function failureMetadata(
-    metadata: Record<string, unknown>,
+    {
+        metadata: stored,
+        lidarrRef,
+    }: Pick<DownloadJob, "metadata" | "lidarrRef">,
     downloadId: string,
     reason: string,
     now: Date,
 ) {
+    const metadata = asPlainObject(stored);
+    // A job that matched only by album does not own the transfer. Somebody can
+    // have started it in Lidarr.
+    const owned = [lidarrRef, metadata.downloadId].includes(downloadId);
     const entries = metadata.previousDownloadIds;
     const history = Array.isArray(entries)
         ? entries.filter((entry): entry is string => typeof entry === "string")
         : [];
-    if (!history.includes(downloadId)) history.push(downloadId);
+    if (owned && !history.includes(downloadId)) history.push(downloadId);
     const lidarrAttempts = increment(metadata.lidarrAttempts, 1);
     return {
         ...metadata,
@@ -381,7 +388,7 @@ export async function recordLidarrFailure(
         where: { id: job.id },
         data: {
             lidarrRef: null,
-            metadata: failureMetadata(metadata, event.downloadId, reason, now),
+            metadata: failureMetadata(job, event.downloadId, reason, now),
         },
     });
     return { kind: "retry", jobId: job.id } as const;
