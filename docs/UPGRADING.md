@@ -145,12 +145,36 @@ One database migration adds columns for saved songs. It runs automatically at
 startup and is safe to apply while old instances still run.
 
 Update the TIDAL and YouTube Music sidecar images together with the backend.
-With an older sidecar, songs that users play are not saved, and the request says
-that the sidecar needs an update. Nothing else changes until an admin turns on
+An older sidecar cannot save songs that users play, and the request says that the
+sidecar needs an update. An older TIDAL sidecar also cannot seek in Hi-Res songs.
+Songs are saved only after an admin turns on
 [Save songs users play](INTEGRATIONS.md#saving-songs-users-play).
 
 TIDAL songs that were still waiting in the old in-memory queue are dropped by the
 restart, as with any earlier restart. Choose `Add song to library` again.
+
+## Unreleased: database migrations, containers and API clients
+
+Six database migrations run at startup. They add columns and tables, and mark
+some artists for another lookup. They remove no data.
+
+A separate worker waits up to 15 minutes for the migrations of its release, and
+then stops with an error. If you set `RUN_DB_MIGRATIONS_ON_STARTUP=false`, run
+`npm run db:migrate` from the upgraded backend before you start the worker.
+
+The split Compose containers run as `SOUNDSPAN_UID` and `SOUNDSPAN_GID`, `1000`
+by default, and join group `0`. You do not need to act when you keep the
+defaults. Before you change the IDs, change the owner of the volumes: see
+[File ownership](DEPLOYMENT.md#file-ownership-uid-and-gid). If you added your own
+`user:` override, remove it.
+
+If you build the analyzer or All-in-One image yourself, the build needs `ghcr.io`
+instead of `essentia.upf.edu`.
+
+**If you use an API client:** `GET /api/recommendations/for-you` returns
+suggestions without `heroUrl` and `albumCount`, and `id` is not an artist id.
+`GET /api/requests` and `GET /api/requests/mine` list songs that were saved from
+plays only with `origin=play`.
 
 ## Unreleased: music data without Last.fm Pro
 

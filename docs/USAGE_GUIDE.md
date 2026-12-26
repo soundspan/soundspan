@@ -16,7 +16,7 @@ Moving from another server? Instead of creating an account, select `Restore from
 ## Home and Search
 
 - Home surfaces continue listening, recently added artists, Made For You mixes, recommendations, popular artists, community playlists, podcasts, and audiobooks
-- Search includes tabs for library, peers, discovery, Soulseek, and podcasts; peer and Soulseek tabs appear when their integrations are enabled
+- Search includes tabs for library, peers, discovery, Soulseek, and podcasts; peer and Soulseek tabs appear when their integrations are enabled. On the `All` tab, Soulseek files have their own section below the songs
 - Search shows one **Songs** section: your library songs first, then the songs you liked on TIDAL or YouTube Music that are not in your library yet (under **From your streaming services**), then matches from outside your library (under **More songs** when one of the first two groups is shown). External songs never repeat a song shown above them. Live versions and remixes count as songs of their own.
 - Songs from outside your library come from Last.fm, Deezer, TIDAL and YouTube Music, so far as your server has them set up. See [Search catalogs](INTEGRATIONS.md#search-catalogs). Results appear as each service answers. A song that several services have is one row, with a badge for each streaming service that can play it
 - Search shows the first ten of these songs. Select **Show all songs** for the full list, which loads more as you scroll

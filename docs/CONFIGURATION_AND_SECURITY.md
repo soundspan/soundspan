@@ -119,7 +119,7 @@ Never commit `.env` files or credentials.
 | `OIDC_CLIENT_SECRET`      | OIDC confidential client authentication                                         | If using OIDC                                      |
 | `LIDARR_API_KEY`          | Lidarr integration                                                              | If using Lidarr                                    |
 | `OPENAI_API_KEY`          | AI features                                                                     | Optional                                           |
-| `LASTFM_API_KEY`          | Artist recommendations                                                          | Optional                                           |
+| `LASTFM_API_KEY`          | Last.fm scrobbling, and Last.fm data when the key owner has Pro                                                          | Optional                                           |
 | `LASTFM_SHARED_SECRET`    | Signed Last.fm user authentication and scrobble forwarding                       | If using Last.fm scrobbling                        |
 | `FANART_API_KEY`          | Artist images                                                                   | Optional                                           |
 | `YTMUSIC_STREAMER_URL`    | YouTube Music sidecar URL                                                       | If using YouTube Music                             |

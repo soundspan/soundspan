@@ -65,7 +65,8 @@ function sendCatalogFailure(res: Response, provider: string, error: unknown) {
  *     description: >-
  *       Returns one page of songs or albums, or the matching artists that are
  *       not in the library. Call it once per provider to show each catalog as it answers.
- *       Last.fm needs an API key, TIDAL needs a session for the user or the
+ *       Last.fm needs an API key whose owner has Pro, TIDAL needs a session
+ *       for the user or the
  *       shared account, and YouTube Music needs the integration to be enabled.
  *       `available` is false when the user cannot use the provider.
  *     tags: [Search]

@@ -396,6 +396,7 @@ router.get("/", async (req, res) => {
  *               managed only through the TIDAL authentication endpoints.
  *             properties:
  *               federationInstanceName: { type: string, nullable: true, maxLength: 100, description: Empty or whitespace-only values clear the name }
+ *               tidalStreamingUseInstanceAccount: { type: boolean, description: Let all users stream with the TIDAL download account }
  *               saveTidalPlays: { type: boolean, description: Save finished TIDAL songs to the library }
  *               saveYoutubePlays: { type: boolean, description: Save finished YouTube Music songs to the library }
  *               upgradeYoutubeSongs: { type: boolean, description: Let a lossless TIDAL download replace a song saved from YouTube Music }
