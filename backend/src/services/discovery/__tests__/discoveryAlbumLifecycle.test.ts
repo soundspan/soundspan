@@ -21,6 +21,7 @@ jest.mock("../../../utils/db", () => ({
             updateMany: jest.fn(),
         },
         discoveryAlbum: {
+            findFirst: jest.fn(),
             findMany: jest.fn(),
             findUnique: jest.fn(),
             update: jest.fn(),
@@ -67,6 +68,10 @@ const mockRequest = mockAxios.request;
 const mockPrisma = prisma as jest.Mocked<typeof prisma>;
 const mockUpdateArtistCounts = updateArtistCounts as jest.Mock;
 
+function requestedMethods(): (string | undefined)[] {
+    return mockRequest.mock.calls.map(([request]) => request.method);
+}
+
 describe("DiscoveryAlbumLifecycle", () => {
     let lifecycle: DiscoveryAlbumLifecycle;
     let lockedDiscoveryId: string;
@@ -74,6 +79,7 @@ describe("DiscoveryAlbumLifecycle", () => {
     beforeEach(() => {
         jest.clearAllMocks();
         lockedDiscoveryId = "discovery-album-1";
+        mockRequest.mockResolvedValue({ data: [], status: 200 });
         (mockPrisma.$queryRaw as jest.Mock).mockImplementation(
             async (query: {
                 strings: readonly string[];
@@ -86,6 +92,7 @@ describe("DiscoveryAlbumLifecycle", () => {
                 return [
                     {
                         id: lockedDiscoveryId,
+                        userId: "user-123",
                         catalogAlbumId: null,
                         status: sql.includes('OR "catalogAlbumId"')
                             ? "ACTIVE"
@@ -93,6 +100,9 @@ describe("DiscoveryAlbumLifecycle", () => {
                     },
                 ];
             },
+        );
+        (mockPrisma.discoveryAlbum.findFirst as jest.Mock).mockResolvedValue(
+            null,
         );
         (mockPrisma.discoveryAlbum.findUnique as jest.Mock).mockResolvedValue({
             catalogAlbumId: null,
@@ -281,41 +291,18 @@ describe("DiscoveryAlbumLifecycle", () => {
             lidarrApiKey: "test-api-key",
         };
 
-        it("should delete from Lidarr when enabled", async () => {
-            mockRequest.mockResolvedValue({ data: {}, status: 200 });
-            (mockPrisma.album.findFirst as jest.Mock).mockResolvedValue({
-                id: "album-db-1",
-                rgMbid: "rg-mbid-123",
+        it("changes nothing while Lidarr cannot list the files", async () => {
+            mockRequest.mockRejectedValue({
+                response: { status: 401 },
+                message: "Unauthorized",
             });
-            (mockPrisma.album.deleteMany as jest.Mock).mockResolvedValue({
-                count: 1,
-            });
-            (
-                mockPrisma.discoveryTrack.deleteMany as jest.Mock
-            ).mockResolvedValue({});
-            (mockPrisma.discoveryAlbum.update as jest.Mock).mockResolvedValue(
-                {},
-            );
 
-            await lifecycle.deleteRejectedAlbum(mockAlbum, mockSettings);
+            await expect(
+                lifecycle.deleteRejectedAlbum(mockAlbum, mockSettings),
+            ).rejects.toThrow();
 
-            expect(mockRequest).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    method: "DELETE",
-                    url: "/api/v1/album/456",
-                    params: { deleteFiles: true },
-                }),
-            );
-            expect(mockAxios.create).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    baseURL: "http://lidarr:8686",
-                    headers: { "X-Api-Key": "test-api-key" },
-                }),
-            );
-            expect(
-                (mockPrisma.album.deleteMany as jest.Mock).mock
-                    .invocationCallOrder[0],
-            ).toBeLessThan(mockRequest.mock.invocationCallOrder[0]);
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(new Set(requestedMethods())).toEqual(new Set(["GET"]));
         });
 
         it("should skip Lidarr deletion when disabled", async () => {
@@ -354,34 +341,12 @@ describe("DiscoveryAlbumLifecycle", () => {
             expect(mockRequest).not.toHaveBeenCalled();
         });
 
-        it("should ignore Lidarr 404 errors", async () => {
-            const error = { response: { status: 404 }, message: "Not Found" };
-            mockRequest.mockRejectedValue(error);
-            (mockPrisma.album.findFirst as jest.Mock).mockResolvedValue({
-                id: "album-db-1",
-                rgMbid: "rg-mbid-123",
-            });
-            (mockPrisma.album.deleteMany as jest.Mock).mockResolvedValue({
-                count: 1,
-            });
-            (
-                mockPrisma.discoveryTrack.deleteMany as jest.Mock
-            ).mockResolvedValue({});
-            (mockPrisma.discoveryAlbum.update as jest.Mock).mockResolvedValue(
-                {},
-            );
-
-            await expect(
-                lifecycle.deleteRejectedAlbum(mockAlbum, mockSettings),
-            ).resolves.not.toThrow();
-        });
-
         it("should delete the guarded album transactionally and cascade its tracks", async () => {
             const dbAlbum = {
                 id: "album-db-1",
                 rgMbid: "rg-mbid-123",
             };
-            mockRequest.mockResolvedValue({ data: {}, status: 200 });
+            mockRequest.mockResolvedValue({ data: [], status: 200 });
             (mockPrisma.album.findFirst as jest.Mock).mockResolvedValue(
                 dbAlbum,
             );
@@ -419,7 +384,7 @@ describe("DiscoveryAlbumLifecycle", () => {
             });
             await lifecycle.deleteRejectedAlbum(mockAlbum, mockSettings);
 
-            expect(mockRequest).not.toHaveBeenCalled();
+            expect(requestedMethods()).toEqual(["GET"]);
             expect(mockPrisma.discoveryTrack.deleteMany).not.toHaveBeenCalled();
             expect(
                 mockPrisma.discoveryAlbum.updateMany,
@@ -446,7 +411,7 @@ describe("DiscoveryAlbumLifecycle", () => {
             ).resolves.toBe(false);
 
             expect(mockPrisma.album.deleteMany).not.toHaveBeenCalled();
-            expect(mockRequest).not.toHaveBeenCalled();
+            expect(requestedMethods()).toEqual(["GET"]);
             expect(mockPrisma.discoveryTrack.deleteMany).not.toHaveBeenCalled();
         });
 
@@ -455,6 +420,7 @@ describe("DiscoveryAlbumLifecycle", () => {
             (mockPrisma.$queryRaw as jest.Mock).mockResolvedValueOnce([
                 {
                     id: "discovery-album-1",
+                    userId: "user-123",
                     catalogAlbumId: null,
                     status: "ACTIVE",
                 },
@@ -485,7 +451,7 @@ describe("DiscoveryAlbumLifecycle", () => {
         });
 
         it("should delete discovery track records", async () => {
-            mockRequest.mockResolvedValue({ data: {}, status: 200 });
+            mockRequest.mockResolvedValue({ data: [], status: 200 });
             (mockPrisma.album.findFirst as jest.Mock).mockResolvedValue({
                 id: "album-db-1",
                 rgMbid: "rg-mbid-123",
@@ -508,7 +474,7 @@ describe("DiscoveryAlbumLifecycle", () => {
         });
 
         it("should mark discovery album as DELETED", async () => {
-            mockRequest.mockResolvedValue({ data: {}, status: 200 });
+            mockRequest.mockResolvedValue({ data: [], status: 200 });
             (mockPrisma.album.findFirst as jest.Mock).mockResolvedValue({
                 id: "album-db-1",
                 rgMbid: "rg-mbid-123",
@@ -535,7 +501,7 @@ describe("DiscoveryAlbumLifecycle", () => {
         });
 
         it("should throw error when database operation fails", async () => {
-            mockRequest.mockResolvedValue({ data: {}, status: 200 });
+            mockRequest.mockResolvedValue({ data: [], status: 200 });
             (mockPrisma.album.findFirst as jest.Mock).mockRejectedValue(
                 new Error("DB Error"),
             );
@@ -628,7 +594,7 @@ describe("DiscoveryAlbumLifecycle", () => {
             (mockPrisma.discoveryAlbum.findMany as jest.Mock).mockResolvedValue(
                 discoveryAlbums,
             );
-            mockRequest.mockResolvedValue({ data: {}, status: 200 });
+            mockRequest.mockResolvedValue({ data: [], status: 200 });
             (mockPrisma.album.findFirst as jest.Mock).mockResolvedValue({
                 id: "album-1",
                 rgMbid: "rg-1",

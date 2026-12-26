@@ -25,6 +25,8 @@ const candidateFields = {
     discoveryBatchId: true,
 } as const satisfies Prisma.DownloadJobSelect;
 type Candidate = Pick<DownloadJob, keyof typeof candidateFields>;
+/** Marks a job for a transfer that Lidarr started without a request. */
+const AUTO_GRAB_SOURCE = "lidarr-auto-grab";
 const DUPLICATE_STATUSES = [...ACTIVE_DOWNLOAD_JOB_STATUSES, "completed"];
 
 function matchNames(jobs: Candidate[], input: AlbumFields) {
@@ -148,7 +150,7 @@ async function trackAutoGrab(tx: Tx, event: Grab, now: Date): Promise<Match> {
                 albumTitle,
                 downloadId,
                 grabbedAt: now.toISOString(),
-                source: "lidarr-auto-grab",
+                source: AUTO_GRAB_SOURCE,
             },
         },
         select: { id: true },
@@ -164,6 +166,34 @@ function byTransfer(downloadId: string): Prisma.DownloadJobWhereInput {
             { metadata: { path: ["completedDownloadId"], equals: downloadId } },
         ],
     };
+}
+
+/**
+ * Whether soundspan requested a transfer. Lidarr also downloads what people
+ * request there, and removing such a transfer would delete their data.
+ */
+export async function isOwnTransfer(
+    tx: Tx,
+    downloadId: string | undefined,
+): Promise<boolean> {
+    if (!downloadId) return false;
+    const jobs = await tx.downloadJob.findMany({
+        where: {
+            OR: [
+                byTransfer(downloadId),
+                {
+                    metadata: {
+                        path: ["previousDownloadIds"],
+                        array_contains: downloadId,
+                    },
+                },
+            ],
+        },
+        select: { metadata: true },
+    });
+    return jobs.some(
+        ({ metadata }) => asPlainObject(metadata).source !== AUTO_GRAB_SOURCE,
+    );
 }
 
 /** Bind a grab once. Preserve an inferred origin when no eligible job matches. */

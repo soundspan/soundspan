@@ -8,10 +8,6 @@ import { asyncHandler } from "../../middleware/asyncHandler";
 import { prisma, Prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { withFederatedTrackPlayback } from "../../services/federatedTrackPayload";
-import path from "path";
-import fs from "fs";
-import { config } from "../../config";
-import { safeResolvePath } from "../../utils/safeResolvePath";
 import {
     applyTrackPreferenceOrderBias,
     applyTrackPreferenceSimilarityBias,
@@ -50,12 +46,7 @@ import {
     parseLibraryBrowseOrigin,
     trackBrowseWhere,
 } from "../../utils/librarySorting";
-import {
-    PersistedTrackDeletionPath,
-    resolvePersistedTrackDeletionPath,
-    isSafeRecursiveDeletionTarget,
-    libraryDeletionLogger,
-} from "../../utils/libraryDeletion";
+import { deleteTrackFiles } from "../../utils/libraryDeletion";
 import { bumpSearchCacheVersion } from "../../services/searchCacheVersion";
 import {
     collapseProviderDuplicateSets,
@@ -865,52 +856,7 @@ export async function handleDeleteAlbum(
     await bumpSearchCacheVersion();
 
     // Delete track files only after the database transaction commits.
-    let deletedFiles = 0;
-    for (const track of album.tracks) {
-        if (track.filePath) {
-            const deletionPath = resolvePersistedTrackDeletionPath(
-                track.filePath,
-            );
-            if (!deletionPath) {
-                libraryDeletionLogger.warn(
-                    "Skipped unsafe persisted album track path",
-                );
-            } else {
-                try {
-                    if (fs.existsSync(deletionPath.absolutePath)) {
-                        fs.unlinkSync(deletionPath.absolutePath);
-                        deletedFiles++;
-                    }
-                } catch (err) {
-                    libraryDeletionLogger.warn(
-                        "Could not delete album track file",
-                        { error: err },
-                    );
-                }
-            }
-        }
-    }
-
-    // Try to delete album folder if empty
-    try {
-        const artistName = album.artist.name;
-        const albumFolder = safeResolvePath(
-            config.music.musicPath,
-            path.join(artistName, album.title),
-        );
-
-        if (albumFolder && fs.existsSync(albumFolder)) {
-            const files = fs.readdirSync(albumFolder);
-            if (files.length === 0) {
-                fs.rmdirSync(albumFolder);
-                logger.debug(
-                    `[DELETE] Deleted empty album folder: ${albumFolder}`,
-                );
-            }
-        }
-    } catch (err) {
-        logger.warn("[DELETE] Could not delete album folder:", err);
-    }
+    const deletedFiles = deleteTrackFiles(album.tracks);
 
     logger.debug(
         `[DELETE] Deleted album: ${album.title} (${deletedFiles} files)`,

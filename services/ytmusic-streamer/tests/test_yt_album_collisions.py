@@ -112,6 +112,32 @@ def _download_track(app: Any, music_path: Path, video_id: str) -> str:
     return result
 
 
+def test_file_that_appears_before_the_install_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ytmusic_album_downloads as downloads
+
+    app = _configure_fake_download(monkeypatch)
+    planned = tmp_path / "Artist" / "Album" / "01. Intro_ Part 1.mp3"
+    publish = downloads.publish_without_replacing
+    raced: list[Path] = []
+
+    def publish_after_an_import(staged: Path, target: Path, **options: Any) -> None:
+        if not raced:
+            target.write_bytes(b"imported|ytmusic:video000009")
+            raced.append(target)
+        publish(staged, target, **options)
+
+    monkeypatch.setattr(downloads, "publish_without_replacing", publish_after_an_import)
+
+    result = Path(_download_track(app, tmp_path, "video000001"))
+
+    assert raced == [planned]
+    assert planned.read_bytes() == b"imported|ytmusic:video000009"
+    assert result == planned.with_name("01. Intro_ Part 1 [video000001].mp3")
+    assert set(planned.parent.iterdir()) == {planned, result}
+
+
 def test_distinct_videos_with_colliding_names_are_both_preserved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

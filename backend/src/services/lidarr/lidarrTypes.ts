@@ -30,6 +30,8 @@ export interface LidarrAlbum {
     anyReleaseOk?: boolean;
     releases?: unknown[];
     artist?: { foreignArtistId: string; artistName: string };
+    /** Set by a discovery download: no file existed before it started. */
+    wasEmpty?: boolean;
     [key: string]: unknown;
 }
 

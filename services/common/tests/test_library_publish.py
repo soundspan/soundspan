@@ -145,6 +145,40 @@ def test_publish_fails_closed_without_an_atomic_primitive(
     assert staged.read_bytes() == b"new|id:song-1"
 
 
+def test_publish_copies_only_when_the_caller_allows_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refuse_links(monkeypatch)
+    _refuse_renames(monkeypatch)
+    target = tmp_path / "Track.mp3"
+
+    publish_without_replacing(_staged(tmp_path), target, allow_copy=True)
+
+    assert target.read_bytes() == b"new|id:song-1"
+    with pytest.raises(FileExistsError):
+        publish_without_replacing(_staged(tmp_path, b"other"), target, allow_copy=True)
+    assert target.read_bytes() == b"new|id:song-1"
+
+
+def test_failed_copy_leaves_no_incomplete_library_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refuse_links(monkeypatch)
+    _refuse_renames(monkeypatch)
+
+    def fail(_source: Any, output: Any) -> None:
+        output.write(b"new")
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(library_publish.shutil, "copyfileobj", fail)
+    target = tmp_path / "Track.mp3"
+
+    with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
+        publish_without_replacing(_staged(tmp_path), target, allow_copy=True)
+
+    assert not target.exists()
+
+
 @pytest.mark.parametrize(
     ("link_code", "rename_code", "reported"),
     [

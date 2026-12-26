@@ -791,7 +791,7 @@ describeWithPostgres(
             ]);
         });
 
-        it("claims every eligible row linked to a shared album", async () => {
+        it("claims only the rows of one listener and deletes with the last one", async () => {
             const prefix = "shared-linked-eligible";
             const secondUserId = `${prefix}-user`;
             await createArtistAndAlbum(prefix);
@@ -835,21 +835,31 @@ describeWithPostgres(
                 ],
             });
 
-            await expect(deleteDiscoveryAlbumCatalogEntry(first)).resolves.toBe(
-                "deleted",
-            );
-            await expect(
+            const states = () =>
                 prisma.discoveryAlbum.findMany({
                     where: { id: { in: [first.id, second.id] } },
                     orderBy: { id: "asc" },
-                    select: { status: true },
-                }),
-            ).resolves.toEqual([{ status: "DELETED" }, { status: "DELETED" }]);
+                    select: {
+                        status: true,
+                        _count: { select: { tracks: true } },
+                    },
+                });
+
+            await expect(deleteDiscoveryAlbumCatalogEntry(first)).resolves.toBe(
+                "released",
+            );
+            await expect(states()).resolves.toEqual([
+                { status: "DELETED", _count: { tracks: 0 } },
+                { status: "ACTIVE", _count: { tracks: 1 } },
+            ]);
+
             await expect(
-                prisma.discoveryTrack.count({
-                    where: { discoveryAlbumId: { in: [first.id, second.id] } },
-                }),
-            ).resolves.toBe(0);
+                deleteDiscoveryAlbumCatalogEntry(second),
+            ).resolves.toBe("deleted");
+            await expect(states()).resolves.toEqual([
+                { status: "DELETED", _count: { tracks: 0 } },
+                { status: "DELETED", _count: { tracks: 0 } },
+            ]);
         });
 
         it("links an exact MBID match instead of a title and artist decoy", async () => {

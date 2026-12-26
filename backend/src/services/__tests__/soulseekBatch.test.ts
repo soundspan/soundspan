@@ -7,14 +7,14 @@ const mockDownload = jest.fn();
 const mockLogin = jest.fn();
 const mockSessionLog = jest.fn();
 const mockMkdir = jest.fn();
-const mockStat = jest.fn();
-const mockRename = jest.fn();
+const mockPublish = jest.fn();
 const mockRm = jest.fn();
 jest.mock("fs/promises", () => ({
     mkdir: (...args: unknown[]) => mockMkdir(...args),
-    rename: (...args: unknown[]) => mockRename(...args),
     rm: (...args: unknown[]) => mockRm(...args),
-    stat: (...args: unknown[]) => mockStat(...args),
+}));
+jest.mock("../soulseek/publishDownload", () => ({
+    publishDownload: (...args: unknown[]) => mockPublish(...args),
 }));
 jest.mock("../soulseek/slskSession", () => ({
     ...jest.requireActual("../soulseek/slskSession"),
@@ -359,8 +359,9 @@ describe("Soulseek batch transfers", () => {
         });
         mockDownload.mockReset().mockResolvedValue({});
         mockMkdir.mockReset().mockResolvedValue(undefined);
-        mockStat.mockReset().mockResolvedValue({ size: 2048 });
-        mockRename.mockReset().mockResolvedValue(undefined);
+        mockPublish
+            .mockReset()
+            .mockImplementation(async (_staged, target) => target);
         mockRm.mockReset().mockResolvedValue(undefined);
     });
 
@@ -370,18 +371,17 @@ describe("Soulseek batch transfers", () => {
         );
         await expect(batch(1)).rejects.toThrow("draining");
         expect(mockDownload).not.toHaveBeenCalled();
-        expect(mockRename).not.toHaveBeenCalled();
+        expect(mockPublish).not.toHaveBeenCalled();
     });
 
-    it("does not publish a stopped file after the size check", async () => {
+    it("removes the staged file when the batch stops before publication", async () => {
         const controller = new AbortController();
         const reason = new Error("cancel");
-        mockStat.mockImplementationOnce(async () => {
+        mockPublish.mockImplementationOnce(async (_staged, _target, signal) => {
             controller.abort(reason);
-            return { size: 2048 };
+            signal.throwIfAborted();
         });
         await expect(batch(1, controller.signal)).rejects.toBe(reason);
-        expect(mockRename).not.toHaveBeenCalled();
         expect(mockRm).toHaveBeenCalledWith(
             mockDownload.mock.calls[0][0].path,
             { force: true },
@@ -419,7 +419,9 @@ describe("Soulseek batch transfers", () => {
         expect(a.path).not.toBe(b.path);
         expect(cleaned).toBe(1);
         expect(mockRm.mock.calls).toEqual([[a.path, { force: true }]]);
-        expect(mockRename.mock.calls).toEqual([[b.path, completed.files[0]]]);
+        expect(mockPublish.mock.calls).toEqual([
+            [b.path, completed.files[0], expect.any(AbortSignal)],
+        ]);
     });
 
     it.each(["complete", "failed"])(
@@ -444,7 +446,7 @@ describe("Soulseek batch transfers", () => {
             expect(mockRm).toHaveBeenCalledTimes(1);
             directory.resolve();
             await tick();
-            expect(mockRename).not.toHaveBeenCalled();
+            expect(mockPublish).not.toHaveBeenCalled();
             expect(files.size).toBe(0);
         },
     );
@@ -462,7 +464,7 @@ describe("Soulseek batch transfers", () => {
         directory.resolve();
         await jest.advanceTimersByTimeAsync(0);
         expect(mockRm.mock.calls).toEqual([[path, { force: true }]]);
-        expect(mockRename).not.toHaveBeenCalled();
+        expect(mockPublish).not.toHaveBeenCalled();
     });
 
     it("isolates cancellable downloads from a shared partial path", async () => {

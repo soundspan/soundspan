@@ -553,9 +553,9 @@ describe("discover weekly runtime behavior", () => {
         expect(lidarrService.removeDiscoveryTagByMbid).toHaveBeenCalledWith(
             "artist-liked",
         );
-        // Only the failed artist of this batch goes, and never its files.
+        // Only the failed artist of this batch goes.
         expect(lidarrService.deleteArtistById).toHaveBeenCalledTimes(1);
-        expect(lidarrService.deleteArtistById).toHaveBeenCalledWith(3, false);
+        expect(lidarrService.deleteArtistById).toHaveBeenCalledWith(3);
         expect(discoveryBatchLogger.info).toHaveBeenCalledWith(
             "batch-artists",
             expect.stringContaining("failed artists removed"),
@@ -1015,52 +1015,6 @@ describe("discover weekly runtime behavior", () => {
         expect(prisma.track.findMany).toHaveBeenCalledTimes(2);
         expect(tx.discoveryAlbum.create).toHaveBeenCalledTimes(1);
         expect(tx.discoveryTrack.create).toHaveBeenCalledTimes(1);
-    });
-
-    it("cleans up extra albums by cancelling jobs and removing empty artists", async () => {
-        const { prisma, lidarrService } = setupDiscoverWeeklyMocks();
-        (lidarrService.deleteAlbum as jest.Mock).mockResolvedValueOnce({
-            success: true,
-            message: "deleted",
-        });
-        (lidarrService.getArtistAlbums as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.ownedAlbum.findFirst as jest.Mock).mockResolvedValueOnce(null);
-        (lidarrService.deleteArtist as jest.Mock).mockResolvedValueOnce({
-            success: true,
-        });
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const { discoverWeeklyService } = require("../discoverWeekly");
-        await expect(
-            (discoverWeeklyService as any).cleanupExtraAlbums(
-                [
-                    {
-                        id: "job-extra-1",
-                        targetMbid: "rg-extra",
-                        lidarrAlbumId: 123,
-                        metadata: {
-                            artistMbid: "artist-extra",
-                            artistName: "Artist Extra",
-                            albumTitle: "Album Extra",
-                        },
-                    },
-                ],
-                "user-1",
-            ),
-        ).resolves.toBeUndefined();
-
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
-            expect.objectContaining({
-                where: { id: "job-extra-1" },
-                data: expect.objectContaining({
-                    status: "cancelled",
-                }),
-            }),
-        );
-        expect(lidarrService.deleteArtist).toHaveBeenCalledWith(
-            "artist-extra",
-            false,
-        );
     });
 
     it("resolves owned albums by normalized name through owned-album rgMbid references", async () => {

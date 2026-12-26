@@ -1700,7 +1700,7 @@ describe("simpleDownloadManager", () => {
         ).not.toHaveBeenCalled();
     });
 
-    it("onImportFailed removes queue entry even when no matching job exists", async () => {
+    it("onImportFailed keeps a transfer that no job requested", async () => {
         const tx = makeTx();
         tx.downloadJob.findFirst.mockResolvedValueOnce(null);
         mockPrisma.$transaction.mockImplementationOnce(
@@ -1712,10 +1712,7 @@ describe("simpleDownloadManager", () => {
         );
 
         expect(result).toEqual({ retried: false, failed: false });
-        expect(mockLidarrService.blocklistAndRemove).toHaveBeenCalledWith(
-            "dl-no-job",
-            false,
-        );
+        expect(mockLidarrService.blocklistAndRemove).not.toHaveBeenCalled();
     });
 
     it("onImportFailed deduplicates rapid repeat failures", async () => {

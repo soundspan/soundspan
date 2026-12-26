@@ -332,6 +332,9 @@ async function peerGeneration(
     return path.basename(filled.filePath);
 }
 
+const STALE_OFFSET_FILE =
+    "soundspan-offset-00000000-0000-4000-8000-000000000000.mp3";
+
 describe("AudioStreamingService", () => {
     const createdServices: AudioStreamingService[] = [];
     let setIntervalSpy: jest.SpyInstance;
@@ -434,7 +437,8 @@ describe("AudioStreamingService", () => {
     describe("getStreamFilePath", () => {
         it("sweeps stale offset files from the transcode volume", async () => {
             mockFsReaddir.mockResolvedValueOnce([
-                { name: "stale.mp3", isFile: () => true },
+                { name: "My Song.mp3", isFile: () => true },
+                { name: STALE_OFFSET_FILE, isFile: () => true },
             ]);
             mockFsStat.mockResolvedValueOnce({
                 size: 1024,
@@ -444,9 +448,9 @@ describe("AudioStreamingService", () => {
             createService();
             await waitForOffsetSweepForTests();
 
-            expect(mockFsUnlink).toHaveBeenCalledWith(
-                "/cache/offset-tmp/stale.mp3",
-            );
+            expect(mockFsUnlink.mock.calls).toEqual([
+                [`/cache/offset-tmp/${STALE_OFFSET_FILE}`],
+            ]);
             expect(mockFsMkdirSync).toHaveBeenCalledWith("/cache/offset-tmp", {
                 recursive: true,
             });
@@ -493,7 +497,10 @@ describe("AudioStreamingService", () => {
         it("attempts to remove at most 1000 entries during one sweep", async () => {
             mockFsReaddir.mockResolvedValueOnce(
                 Array.from({ length: 1001 }, (_, index) => ({
-                    name: `stale-${index}.mp3`,
+                    name: STALE_OFFSET_FILE.replace(
+                        /^soundspan-offset-\d{4}/,
+                        `soundspan-offset-${String(index).padStart(4, "0")}`,
+                    ),
                     isFile: () => true,
                 })),
             );
@@ -518,7 +525,7 @@ describe("AudioStreamingService", () => {
                     );
                 } else {
                     mockFsReaddir.mockResolvedValueOnce([
-                        { name: "stale.mp3", isFile: () => true },
+                        { name: STALE_OFFSET_FILE, isFile: () => true },
                     ]);
                     if (operation === "stat") {
                         mockFsStat.mockRejectedValueOnce(

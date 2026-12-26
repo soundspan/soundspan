@@ -1766,91 +1766,103 @@ describe("lidarr service behavior", () => {
         setTimeoutSpy.mockRestore();
     });
 
-    it("addAlbum does not mark an artist that Lidarr has already as removable", async () => {
-        const client = createClientMock();
-        primeServiceWithClient(client);
+    it.each([
+        ["another album has files", 900, true],
+        ["the album has files", 901, false],
+    ])(
+        "addAlbum does not mark an artist that Lidarr has already as removable when %s",
+        async (_case, albumWithFiles, wasEmpty) => {
+            const client = createClientMock();
+            primeServiceWithClient(client);
 
-        const addTagsSpy = jest
-            .spyOn(lidarrService as any, "addTagsToArtist")
-            .mockResolvedValue(true);
-        const discoverySpy = jest
-            .spyOn(lidarrService as any, "getOrCreateDiscoveryTag")
-            .mockResolvedValue(88);
-        const waitSpy = jest
-            .spyOn(lidarrService as any, "waitForCommand")
-            .mockResolvedValue({
-                status: "completed",
-                message: "Search completed with 1 report",
-            });
+            const addTagsSpy = jest
+                .spyOn(lidarrService as any, "addTagsToArtist")
+                .mockResolvedValue(true);
+            const discoverySpy = jest
+                .spyOn(lidarrService as any, "getOrCreateDiscoveryTag")
+                .mockResolvedValue(88);
+            const waitSpy = jest
+                .spyOn(lidarrService as any, "waitForCommand")
+                .mockResolvedValue({
+                    status: "completed",
+                    message: "Search completed with 1 report",
+                });
 
-        client.get
-            .mockResolvedValueOnce({
-                data: [
-                    {
-                        id: 99,
-                        artistName: "Disc Artist",
-                        foreignArtistId: "artist-disc",
-                        tags: [1],
-                        monitored: true,
-                    },
-                ],
-            })
-            .mockResolvedValueOnce({
-                data: [
-                    {
+            client.get
+                .mockResolvedValueOnce({
+                    data: [
+                        {
+                            id: 99,
+                            artistName: "Disc Artist",
+                            foreignArtistId: "artist-disc",
+                            tags: [1],
+                            monitored: true,
+                        },
+                    ],
+                })
+                .mockResolvedValueOnce({
+                    data: [
+                        {
+                            id: 901,
+                            title: "Disc Album",
+                            foreignAlbumId: "album-mbid",
+                            artistId: 99,
+                            monitored: true,
+                        },
+                    ],
+                })
+                .mockResolvedValueOnce({
+                    data: [{ id: 1, albumId: albumWithFiles }],
+                })
+                .mockResolvedValueOnce({
+                    data: {
                         id: 901,
                         title: "Disc Album",
                         foreignAlbumId: "album-mbid",
-                        artistId: 99,
                         monitored: true,
+                        releases: [{ id: 1 }],
                     },
-                ],
-            })
-            .mockResolvedValueOnce({
-                data: {
-                    id: 901,
-                    title: "Disc Album",
-                    foreignAlbumId: "album-mbid",
-                    monitored: true,
-                    releases: [{ id: 1 }],
-                },
-            })
-            .mockResolvedValueOnce({
-                data: {
-                    id: 901,
-                    title: "Disc Album",
-                    foreignAlbumId: "album-mbid",
-                    monitored: true,
-                    anyReleaseOk: false,
-                    releases: [{ id: 1 }],
-                },
+                })
+                .mockResolvedValueOnce({
+                    data: {
+                        id: 901,
+                        title: "Disc Album",
+                        foreignAlbumId: "album-mbid",
+                        monitored: true,
+                        anyReleaseOk: false,
+                        releases: [{ id: 1 }],
+                    },
+                });
+            client.put.mockResolvedValue({
+                data: { id: 901, monitored: true },
             });
-        client.put.mockResolvedValue({ data: { id: 901, monitored: true } });
-        client.post.mockResolvedValue({ data: { id: 9901 } });
+            client.post.mockResolvedValue({ data: { id: 9901 } });
 
-        await expect(
-            lidarrService.addAlbum(
-                "album-mbid",
-                "Disc Artist",
-                "Disc Album",
-                "/music",
-                "artist-disc",
-                true,
-            ),
-        ).resolves.toEqual(
-            expect.objectContaining({
-                id: 901,
-                foreignAlbumId: "album-mbid",
-            }),
-        );
+            await expect(
+                lidarrService.addAlbum(
+                    "album-mbid",
+                    "Disc Artist",
+                    "Disc Album",
+                    "/music",
+                    "artist-disc",
+                    true,
+                ),
+            ).resolves.toEqual(
+                expect.objectContaining({
+                    id: 901,
+                    foreignAlbumId: "album-mbid",
+                    wasEmpty,
+                }),
+            );
 
-        expect(addTagsSpy).not.toHaveBeenCalled();
-        expect(waitSpy).toHaveBeenCalledWith(9901, 30000);
+            expect(addTagsSpy).not.toHaveBeenCalled();
+            expect(waitSpy).toHaveBeenCalledWith(9901, 30000);
 
-        addTagsSpy.mockRestore();
-        discoverySpy.mockRestore();
-        waitSpy.mockRestore();
-    });
+            addTagsSpy.mockRestore();
+            discoverySpy.mockRestore();
+            waitSpy.mockRestore();
+        },
+    );
 
     it("addAlbum throws when Lidarr is disabled", async () => {
         const svc = lidarrService as any;

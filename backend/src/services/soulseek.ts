@@ -5,7 +5,7 @@
 
 import type { SlskClient } from "slsk-client";
 import path from "path";
-import { mkdir, rename, stat } from "fs/promises";
+import { mkdir } from "fs/promises";
 import { getSystemSettings } from "../utils/systemSettings";
 import { getRuntimeDrainSignal } from "../utils/runtimeLifecycle";
 import { sessionLog } from "../utils/playlistLogger";
@@ -32,6 +32,7 @@ import { normalizeSoulseekTrackTitle } from "./soulseek/trackTitleNormalization"
 import { normalizeSoulseekSearchTerm } from "./soulseek/searchTermNormalization";
 import { validateTrackBatch } from "./trackBatch";
 import { searchAlbumBatch } from "./soulseek/batchSearch";
+import { publishDownload } from "./soulseek/publishDownload";
 import {
     batchPartialPath,
     removePartialFile,
@@ -69,6 +70,8 @@ interface DownloadDestination {
 
 interface DownloadTrackResult {
     success: boolean;
+    /** Library path of the song. It differs when another file had the name. */
+    filePath?: string;
     error?: string;
 }
 
@@ -1144,14 +1147,12 @@ class SoulseekService {
         signal?: AbortSignal,
     ): Promise<DownloadTrackResult> {
         try {
-            const stats = await stat(tempPath);
-            signal?.throwIfAborted();
-            await rename(tempPath, destPath);
+            const filePath = await publishDownload(tempPath, destPath, signal);
             sessionLog(
                 "SOULSEEK",
-                `✓ Downloaded: ${match.filename} (${Math.round(stats.size / 1024)}KB)`,
+                `✓ Downloaded: ${match.filename} (${Math.round(match.size / 1024)}KB)`,
             );
-            return { success: true };
+            return { success: true, filePath };
         } catch (error) {
             signal?.throwIfAborted();
             log.error("Failed to finalize Soulseek download", {
@@ -1230,7 +1231,7 @@ class SoulseekService {
                         })`,
                     );
                 }
-                return { success: true, filePath: destination.finalPath };
+                return { success: true, filePath: downloadResult.filePath };
             }
 
             // Log failure and try next user
@@ -1320,7 +1321,7 @@ class SoulseekService {
                         })`,
                     );
                 }
-                return { success: true, filePath: destination.finalPath };
+                return { success: true, filePath: downloadResult.filePath };
             }
 
             // Log failure and try next user
@@ -1440,7 +1441,7 @@ class SoulseekService {
                         `${label} ✓ Success on attempt ${attempt + 1}`,
                     );
                 }
-                return { success: true, filePath: destination.finalPath };
+                return { success: true, filePath: result.filePath };
             }
             errors.push(`${match.username}: ${result.error}`);
         }

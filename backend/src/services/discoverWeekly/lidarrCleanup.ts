@@ -229,7 +229,6 @@ export class LidarrCleanupService extends RecommendationStrategiesService {
                 }
                 const result = await lidarrService.deleteArtistById(
                     lidarrArtist.id,
-                    false,
                 );
                 if (result.success) {
                     logger.debug(` Removed: ${artistName}`);
@@ -246,105 +245,6 @@ export class LidarrCleanupService extends RecommendationStrategiesService {
         await discoveryBatchLogger.info(
             batchId,
             `Lidarr cleanup: ${removed} failed artists removed`,
-        );
-    }
-
-    /**
-     * Cleanup extra albums that won't be in the final playlist
-     * Called when we have more successful downloads than needed
-     */
-    private async cleanupExtraAlbums(
-        extraJobs: any[],
-        userId: string,
-    ): Promise<void> {
-        logger.debug(
-            `\n[CLEANUP] Removing ${extraJobs.length} extra albums from Lidarr and filesystem...`,
-        );
-
-        // Track artists to potentially remove (if they have no other albums)
-        const artistsToCheck = new Set<string>();
-        let albumsRemoved = 0;
-        let errors = 0;
-
-        for (const job of extraJobs) {
-            const metadata = job.metadata as any;
-            const albumMbid = job.targetMbid;
-            const artistMbid = metadata?.artistMbid;
-            const albumTitle = metadata?.albumTitle || "Unknown";
-            const artistName = metadata?.artistName || "Unknown";
-
-            try {
-                // Get Lidarr album ID if we have it
-                if (job.lidarrAlbumId) {
-                    // Delete the album from Lidarr (with files)
-                    const result = await lidarrService.deleteAlbum(
-                        job.lidarrAlbumId,
-                        true,
-                    );
-                    if (result.success) {
-                        logger.debug(
-                            `   ✓ Removed: ${artistName} - ${albumTitle}`,
-                        );
-                        albumsRemoved++;
-
-                        // Track artist for potential cleanup
-                        if (artistMbid) {
-                            artistsToCheck.add(artistMbid);
-                        }
-                    } else {
-                        logger.debug(
-                            `   - Skip: ${artistName} - ${albumTitle} (${result.message})`,
-                        );
-                    }
-                } else {
-                    logger.debug(
-                        `   - Skip: ${artistName} - ${albumTitle} (no Lidarr ID)`,
-                    );
-                }
-
-                // Mark the job as cancelled (not used in playlist)
-                await discoverWeeklyPrisma.downloadJob.update({
-                    where: { id: job.id },
-                    data: {
-                        status: "cancelled",
-                        error: "Extra album - not needed for playlist",
-                        completedAt: new Date(),
-                    },
-                });
-            } catch (error: any) {
-                logger.error(
-                    `   ✗ Error: ${artistName} - ${albumTitle}: ${error.message}`,
-                );
-                errors++;
-            }
-        }
-
-        // Check if any artists now have no albums and should be removed
-        for (const artistMbid of artistsToCheck) {
-            try {
-                // Check if artist has any remaining albums in Lidarr
-                const albums = await lidarrService.getArtistAlbums(artistMbid);
-
-                if (
-                    albums?.length === 0 &&
-                    !(await hasLibraryMusic({ mbid: artistMbid }))
-                ) {
-                    // No albums left, remove artist
-                    const result = await lidarrService.deleteArtist(
-                        artistMbid,
-                        false,
-                    );
-                    if (result.success) {
-                        logger.debug(` Removed empty artist: ${artistMbid}`);
-                    }
-                }
-            } catch (error) {
-                // Ignore errors when checking/removing artists
-            }
-        }
-
-        logger.debug(
-            `   Extra album cleanup: ${albumsRemoved} removed, ${errors} errors`,
         );
     }
 }

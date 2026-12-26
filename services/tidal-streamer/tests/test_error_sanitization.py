@@ -243,7 +243,7 @@ def test_provider_status_only(
     assert MARKER not in str(caught.value) + caplog.text
 
 
-@pytest.mark.parametrize("site", ["unlink", "cover", "metadata"])
+@pytest.mark.parametrize("site", ["cover", "metadata"])
 def test_track_warnings(
     site: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -253,9 +253,7 @@ def test_track_warnings(
 
     fail = Mock(side_effect=PermissionError(13, "denied token=" + MARKER))
     album = types.SimpleNamespace(cover="cover", releaseDate=None, artists=[])
-    if site == "unlink":
-        downloads._unlink_staged_path(Mock(unlink=fail), 42)
-    elif site == "cover":
+    if site == "cover":
         monkeypatch.setattr(downloads, "Cover", fail)
         downloads._fetch_download_cover(album, 42)
     else:
@@ -319,8 +317,7 @@ def test_flac_warning(
     )
     monkeypatch.setitem(sys.modules, "tiddl.core.utils.ffmpeg", ffmpeg)
     monkeypatch.setattr(downloads, "_require_regular_converted_path", Mock(side_effect=failure))
-    monkeypatch.setattr(downloads, "_fallback_flac_download", Mock())
-    downloads._finalize_flac_download(Mock(), Mock(), Mock(), 42)
+    downloads._extract_staged_codec(Mock(), ".flac", 42)
     assert kind.__name__ in caplog.text and "conversion" in caplog.text
     assert all(MARKER not in repr(vars(record)) for record in caplog.records)
     assert len(caplog.records[-1].getMessage()) < 450

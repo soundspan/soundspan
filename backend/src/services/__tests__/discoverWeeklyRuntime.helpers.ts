@@ -7,7 +7,6 @@ export function setupDiscoverWeeklyMocks() {
         getDiscoveryArtists: jest.fn(async () => []),
         removeDiscoveryTagByMbid: jest.fn(async () => ({ success: true })),
         deleteArtistById: jest.fn(async () => ({ success: true })),
-        deleteAlbum: jest.fn(async () => ({ success: true })),
         getArtistAlbums: jest.fn(async () => []),
         deleteArtist: jest.fn(async () => ({ success: true })),
     };

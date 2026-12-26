@@ -562,7 +562,7 @@ async def test_song_job_fails_closed_without_safe_publication(
 ) -> None:
     from services.common import library_publish
 
-    def refuse(*_args: Any) -> None:
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
         raise library_publish.NoSafePublishError
 
     monkeypatch.setattr(library_publish, "publish_without_replacing", refuse)

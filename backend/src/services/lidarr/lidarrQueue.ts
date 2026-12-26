@@ -1,6 +1,8 @@
+import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { toErrorMessage } from "../../utils/errors";
 import { getSystemSettings } from "../../utils/systemSettings";
+import { isOwnTransfer } from "../download/lidarrWebhookJobs";
 import {
     allSettledWithConcurrency,
     LidarrHttpClient,
@@ -31,6 +33,15 @@ function isFailedQueueItem(item: QueueItem): boolean {
         item.trackedDownloadState === "importFailed" ||
         Boolean(item.statusMessages?.length)
     );
+}
+
+/** Keep the transfers that soundspan requested. Only those may be removed. */
+async function selectOwnItems(items: QueueItem[]): Promise<QueueItem[]> {
+    const own: QueueItem[] = [];
+    for (const item of items) {
+        if (await isOwnTransfer(prisma, item.downloadId)) own.push(item);
+    }
+    return own;
 }
 
 function queueItemTitle(item: QueueItem): string {
@@ -200,7 +211,10 @@ async function removeStuckItem(
     }
 }
 
-/** Removes stuck queue entries and lets Lidarr search for replacements. */
+/**
+ * Removes stuck queue entries that soundspan requested and lets Lidarr search
+ * for replacements.
+ */
 export async function cleanStuckDownloads(
     lidarrUrl: string,
     apiKey: string,
@@ -235,6 +249,7 @@ export async function cleanStuckDownloads(
             }
             if (
                 isStuck(item) &&
+                (await isOwnTransfer(prisma, item.downloadId)) &&
                 (await removeStuckItem(client, item, signal))
             ) {
                 removed.push(item.title);
@@ -252,7 +267,10 @@ export async function cleanStuckDownloads(
     }
 }
 
-/** Removes and blocklists one queued download, accepting DELETE-only 404s. */
+/**
+ * Removes and blocklists one queued download that soundspan requested, accepting
+ * DELETE-only 404s.
+ */
 export async function blocklistQueueDownload(
     client: LidarrHttpClient,
     downloadId: string,
@@ -277,6 +295,10 @@ export async function blocklistQueueDownload(
         );
         return true;
     }
+    if (!(await isOwnTransfer(prisma, downloadId))) {
+        logger.debug(`[LIDARR] Kept a download of another requester`);
+        return false;
+    }
     try {
         logger.debug(`[LIDARR] Blocklisting and removing: ${item.title}`);
         await client.delete(`/api/v1/queue/${item.id}`, {
@@ -293,7 +315,10 @@ export async function blocklistQueueDownload(
     }
 }
 
-/** Clears failed queue entries and asks Lidarr to search their albums again. */
+/**
+ * Clears failed queue entries that soundspan requested and asks Lidarr to search
+ * their albums again.
+ */
 export async function clearFailedQueue(
     client: LidarrHttpClient,
     signal?: AbortSignal,
@@ -304,9 +329,11 @@ export async function clearFailedQueue(
             maxRetries: 0,
             signal,
         });
-        const failedItems = (response.data.records ?? [])
-            .slice(0, 100)
-            .filter(isFailedQueueItem);
+        const failedItems = await selectOwnItems(
+            (response.data.records ?? [])
+                .slice(0, 100)
+                .filter(isFailedQueueItem),
+        );
         const results = await allSettledWithConcurrency(
             failedItems,
             2,

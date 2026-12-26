@@ -2,7 +2,8 @@
 
 The library can be on NFS, SMB or a FUSE union, and other programs write to it.
 A check before the install is therefore never enough: the install itself must fail
-when the path is taken. Nothing here writes to or removes a published path.
+when the path is taken. Nothing here writes to or removes a path that it did not
+create itself.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import ctypes
 import errno
 import logging
 import os
+import shutil
 import stat
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
@@ -126,11 +128,12 @@ def _unlink_regular_files(handle: int) -> None:
             os.unlink(name, dir_fd=handle)
 
 
-def publish_without_replacing(staged: Path, target: Path) -> None:
+def publish_without_replacing(staged: Path, target: Path, *, allow_copy: bool = False) -> None:
     """Give a staged file its library path, or raise FileExistsError when it is taken.
 
-    Raises NoSafePublishError when the filesystem has no atomic way to do this. A hard
-    link keeps the staged name too, which the staging directory removes.
+    Raises NoSafePublishError when the filesystem has no atomic way to do this, unless
+    ``allow_copy`` accepts a copy that others can see before it is complete. A hard link
+    and a copy keep the staged name too, which the caller removes.
     """
     try:
         os.link(staged, target)
@@ -140,7 +143,24 @@ def publish_without_replacing(staged: Path, target: Path) -> None:
             return
         if isinstance(link_error, FileExistsError):
             raise
-        _publish_by_rename(staged, target, link_error)
+        try:
+            _publish_by_rename(staged, target, link_error)
+        except NoSafePublishError:
+            if not allow_copy:
+                raise
+            _publish_by_copy(staged, target)
+
+
+def _publish_by_copy(staged: Path, target: Path) -> None:
+    """Copy to a name that must be free, and remove the copy when it is incomplete."""
+    with staged.open("rb") as source, target.open("xb") as output:
+        try:
+            shutil.copyfileobj(source, output)
+            output.flush()
+            os.fsync(output.fileno())
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
 
 
 def _publish_by_rename(staged: Path, target: Path, link_error: OSError) -> None:
@@ -222,11 +242,16 @@ class LibraryTarget(Generic[Identity]):
         return FiledTrack(unidentified, "other_file") if unidentified is not None else None
 
     def publish(
-        self, staged: Path, before_install: Callable[[], None] = lambda: None
+        self,
+        staged: Path,
+        before_install: Callable[[], None] = lambda: None,
+        *,
+        allow_copy: bool = False,
     ) -> FiledTrack:
         """File a tagged download, or keep a library file that appeared meanwhile.
 
         ``before_install`` runs after each blocking lookup and can raise to stop the install.
+        ``allow_copy`` is explained at ``publish_without_replacing``.
         """
         planned_path = self._planned_path_for(staged)
         for _ in range(_PUBLISH_ATTEMPTS):
@@ -243,7 +268,7 @@ class LibraryTarget(Generic[Identity]):
             )
             before_install()
             try:
-                publish_without_replacing(staged, path)
+                publish_without_replacing(staged, path, allow_copy=allow_copy)
             except FileExistsError:
                 continue
             return FiledTrack(path, None)

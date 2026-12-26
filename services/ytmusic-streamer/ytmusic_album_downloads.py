@@ -28,6 +28,7 @@ from ytmusic_stream import YTDLP_SOCKET_TIMEOUT, _browse_public_bounded, _extrac
 
 from services.common.download_identity import resolve_identity_path
 from services.common.job_registry import JobRegistry
+from services.common.library_publish import publish_without_replacing
 from services.common.logging_utils import failure_reason
 from services.common.sidecar_runtime_utils import env_int
 
@@ -46,6 +47,7 @@ _yt_album_download_jobs = _yt_album_download_registry.jobs
 _album_tasks = DownloadTasks(_yt_album_download_executor)
 _album_track_install_lock = threading.Lock()
 _MAX_OWNED_TEMP_ARTIFACTS = 64
+_INSTALL_ATTEMPTS = 5
 
 
 def _album_search_artists(value: object) -> list[str]:
@@ -214,26 +216,29 @@ def _install_album_track(
     destination_root: Path,
     video_id: str,
 ) -> Path:
-    """Atomically install a tagged temp file into a race-safe resolved candidate."""
+    """Install a tagged temp file under a free name, never over a library file."""
     with _album_track_install_lock:
-        final_path = _resolve_album_track_path(planned_path, destination_root, video_id)
-        if _album_tasks.cancelled(job):
-            raise CancelledError
-        if final_path.is_file():
-            tmp_path.unlink()
+        for _ in range(_INSTALL_ATTEMPTS):
+            final_path = _resolve_album_track_path(planned_path, destination_root, video_id)
+            # The destination lookup can block on the shared music volume.
+            if _album_tasks.cancelled(job):
+                raise CancelledError
+            if not final_path.is_file():
+                try:
+                    publish_without_replacing(tmp_path, final_path, allow_copy=True)
+                except FileExistsError:
+                    # Another program took the name after the lookup.
+                    continue
+                if final_path != planned_path:
+                    log.info(
+                        "Album path collision at %s; saved YouTube Music video %s to %s",
+                        planned_path,
+                        video_id,
+                        final_path,
+                    )
+            tmp_path.unlink(missing_ok=True)
             return final_path
-        if final_path != planned_path:
-            log.info(
-                "Album path collision at %s; saving YouTube Music video %s to %s",
-                planned_path,
-                video_id,
-                final_path,
-            )
-        # The destination lookup can block on the shared music volume.
-        if _album_tasks.cancelled(job):
-            raise CancelledError
-        os.replace(tmp_path, final_path)
-        return final_path
+    raise RuntimeError("The planned album track path keeps changing")
 
 
 def _album_progress_hook(

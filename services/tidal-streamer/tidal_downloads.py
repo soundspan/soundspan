@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
 import threading
 from base64 import b64decode
 from pathlib import Path
 from typing import Any, Protocol, cast
-from uuid import uuid4
 from xml.etree.ElementTree import Element
 from xml.etree.ElementTree import fromstring as xml_fromstring
 
@@ -20,14 +18,13 @@ from tiddl.core.metadata import Cover, add_track_metadata
 from tiddl.core.utils import parse_track_stream
 from tiddl.core.utils.format import format_template
 
-from services.common.download_identity import build_bounded_filename as _build_bounded_filename
-from services.common.download_identity import build_identity_candidates, resolve_identity_path
 from services.common.download_paths import (
     require_contained_download_path as _require_contained_download_path,
 )
 from services.common.download_paths import (
     sanitize_download_relative_path as _sanitize_download_relative_path,
 )
+from services.common.library_publish import FiledTrack, LibraryTarget, staging_directory
 from services.common.logging_utils import exception_diagnostics, redact_diagnostic
 from services.common.sidecar_runtime_utils import env_float
 
@@ -39,7 +36,6 @@ __all__ = (
     "_download_album_tracks",
     "_download_track_sync",
     "_extract_dash_init_url",
-    "_finalize_flac_download",
     "_get_album_tracks",
     "_get_album_with_tracks",
     "_parse_dash_mpd",
@@ -48,6 +44,7 @@ __all__ = (
 )
 
 JsonObject = dict[str, Any]
+_LIBRARY_EXTENSIONS = (".flac", ".m4a")
 log = logging.getLogger("tidal-streamer")
 
 # Backend queue claims serialize downloads across replicas; this lock closes in-process races.
@@ -95,30 +92,6 @@ class _TrackDownloaderProtocol(Protocol):
     ) -> JsonObject: ...
 
 
-def _build_download_file_path(
-    relative_stem: Path,
-    file_extension: str,
-    dest_base: Path,
-) -> tuple[Path, Path, Path]:
-    """Build a final path and a ``<stem>.<32 lowercase uuid4 hex>.tmp`` path."""
-    relative_file = relative_stem.parent / f"{relative_stem.name}{file_extension}"
-    destination_root = dest_base.resolve()
-    file_path = _require_contained_download_path(
-        destination_root / relative_file,
-        destination_root,
-    )
-    temporary_name = _build_bounded_filename(
-        file_path.stem,
-        f".{uuid4().hex}",
-        ".tmp",
-    )
-    tmp_path = _require_contained_download_path(
-        file_path.with_name(temporary_name),
-        destination_root,
-    )
-    return relative_file, file_path, tmp_path
-
-
 def _parse_tidal_comment(tag_values: object) -> int | None:
     """Parse the single identity value written by tiddl's comment metadata."""
     if not isinstance(tag_values, list) or not tag_values:
@@ -144,96 +117,6 @@ def _read_embedded_tidal_id(path: Path) -> int | None:
     return None
 
 
-def _resolve_final_download_path(
-    planned_path: Path,
-    destination_root: Path,
-    track_id: int,
-) -> Path:
-    """Reuse planned legacy files but require identity for occupied suffixes."""
-    resolved = resolve_identity_path(
-        planned_path,
-        destination_root,
-        f"tidal-{track_id}",
-        track_id,
-        _read_embedded_tidal_id,
-    )
-    if resolved != planned_path:
-        log.info(
-            "Download path collision at %s; saving track %s to %s",
-            planned_path,
-            track_id,
-            resolved,
-        )
-    elif resolved.is_file() and _read_embedded_tidal_id(resolved) is None:
-        log.debug(
-            "Refreshing unidentified legacy file at planned path %s for track %s",
-            resolved,
-            track_id,
-        )
-    return resolved
-
-
-def _build_download_candidates(planned_path: Path, track_id: int) -> tuple[Path, ...]:
-    """Build the planned path and five byte-bounded identity alternatives."""
-    return build_identity_candidates(planned_path, f"tidal-{track_id}")
-
-
-def _finalize_flac_download(
-    tmp_path: Path,
-    planned_file_path: Path,
-    destination_root: Path,
-    track_id: int,
-) -> Path:
-    """Extract a FLAC stream and return its contained final codec-specific path."""
-    from tiddl.core.utils.ffmpeg import FFmpegError, extract_flac
-
-    try:
-        try:
-            converted_path = extract_flac(tmp_path)
-        except (FFmpegError, FileNotFoundError) as error:
-            log.warning(
-                "FLAC extraction failed for track %s: %s: %s; saving original download",
-                track_id,
-                *exception_diagnostics(error)[:2],
-            )
-            return _fallback_flac_download(
-                tmp_path,
-                planned_file_path,
-                destination_root,
-                track_id,
-            )
-
-        try:
-            trusted_converted_path = _require_regular_converted_path(
-                converted_path,
-                destination_root,
-            )
-        except ValueError as error:
-            log.warning(
-                "FLAC extraction returned an unsafe path for track %s: %s: %s; "
-                "saving original download",
-                track_id,
-                *exception_diagnostics(error)[:2],
-            )
-            return _fallback_flac_download(
-                tmp_path,
-                planned_file_path,
-                destination_root,
-                track_id,
-            )
-
-        return _install_converted_flac_download(
-            tmp_path,
-            trusted_converted_path,
-            planned_file_path,
-            destination_root,
-            track_id,
-        )
-    except Exception:
-        _cleanup_staged_download(tmp_path, track_id)
-        raise
-
-
 def _require_regular_converted_path(converted_path: Path, destination_root: Path) -> Path:
     """Validate an extractor result before it can become a library file."""
     resolved_path = _require_contained_download_path(converted_path.resolve(), destination_root)
@@ -242,159 +125,38 @@ def _require_regular_converted_path(converted_path: Path, destination_root: Path
     return resolved_path
 
 
-def _fallback_flac_download(
-    tmp_path: Path,
-    planned_file_path: Path,
+def _build_library_target(
+    relative_stem: Path,
     destination_root: Path,
     track_id: int,
-) -> Path:
-    """Remove ffmpeg output and retain the original download at its planned path."""
-    _cleanup_extractor_intermediates(tmp_path, track_id, None)
-    final_path = _resolve_final_download_path(planned_file_path, destination_root, track_id)
-    shutil.move(str(tmp_path), str(final_path))
-    return final_path
-
-
-def _remove_stale_codec_siblings(
-    planned_path: Path,
-    final_path: Path,
-    destination_root: Path,
-    track_id: int,
-) -> None:
-    """Remove current-track codec siblings for both planned and resolved stems."""
-    contained_planned_path = _require_contained_download_path(planned_path, destination_root)
-    contained_final_path = _require_contained_download_path(final_path, destination_root)
-    sibling_extension = _opposite_codec_extension(contained_final_path)
-    if sibling_extension is None:
-        return
-    sibling_paths = {
-        contained_planned_path.with_suffix(sibling_extension),
-        contained_final_path.with_suffix(sibling_extension),
-    }
-    for sibling_path in sibling_paths:
-        _remove_owned_codec_sibling(sibling_path, destination_root, track_id)
-
-
-def _opposite_codec_extension(path: Path) -> str | None:
-    """Return the other supported library codec extension."""
-    if path.suffix == ".flac":
-        return ".m4a"
-    if path.suffix == ".m4a":
-        return ".flac"
-    return None
-
-
-def _remove_owned_codec_sibling(
-    sibling_path: Path,
-    destination_root: Path,
-    track_id: int,
-) -> None:
-    """Remove one sibling only when its embedded identity matches the download."""
-    contained_sibling_path = _require_contained_download_path(sibling_path, destination_root)
-    if not contained_sibling_path.exists():
-        return
-    sibling_track_id = _read_embedded_tidal_id(contained_sibling_path)
-    # Planned UNKNOWN files may be refreshed, but deletion requires positive ownership proof.
-    if sibling_track_id != track_id:
-        log.debug(
-            "Keeping codec sibling %s for track %s because its embedded TIDAL id is %s",
-            contained_sibling_path,
-            track_id,
-            sibling_track_id,
-        )
-        return
-    contained_sibling_path.unlink()
-
-
-def _cleanup_failed_flac_install(
-    tmp_path: Path,
-    converted_path: Path,
-    track_id: int,
-) -> None:
-    """Remove UUID staging and a validated extractor result after failure."""
-    _cleanup_staged_download(tmp_path, track_id)
-    if converted_path not in _extractor_intermediate_paths(tmp_path):
-        _unlink_staged_path(converted_path, track_id)
-
-
-def _extractor_intermediate_paths(tmp_path: Path) -> tuple[Path, Path, Path]:
-    """Return every filename shape the FLAC extractor can derive from UUID staging."""
-    return (
-        tmp_path.with_suffix(".flac"),
-        tmp_path.with_suffix(".m4a"),
-        tmp_path.with_suffix(".tmp.flac"),
+) -> LibraryTarget[int]:
+    """Plan one library path for each codec that TIDAL can deliver."""
+    planned_parent = destination_root / relative_stem.parent
+    return LibraryTarget(
+        planned_paths=tuple(
+            planned_parent / f"{relative_stem.name}{extension}" for extension in _LIBRARY_EXTENSIONS
+        ),
+        destination_root=destination_root,
+        identity_token=f"tidal-{track_id}",
+        expected_identity=track_id,
+        read_embedded_id=_read_embedded_tidal_id,
     )
 
 
-def _cleanup_extractor_intermediates(
-    tmp_path: Path,
-    track_id: int,
-    additional_path: Path | None,
-) -> None:
-    """Best-effort remove bounded extractor intermediates for one staged download."""
-    intermediate_paths = _extractor_intermediate_paths(tmp_path)
-    for intermediate_path in intermediate_paths:
-        _unlink_staged_path(intermediate_path, track_id)
-    if additional_path is not None and additional_path not in intermediate_paths:
-        _unlink_staged_path(additional_path, track_id)
-
-
-def _cleanup_staged_download(tmp_path: Path, track_id: int) -> None:
-    """Best-effort remove the exact UUID temp and its known extractor outputs."""
-    _unlink_staged_path(tmp_path, track_id)
-    _cleanup_extractor_intermediates(tmp_path, track_id, None)
-
-
-def _unlink_staged_path(path: Path, track_id: int) -> None:
-    """Remove a staged artifact without replacing the active exception."""
-    try:
-        path.unlink(missing_ok=True)
-    except OSError as error:
-        name, message, _ = exception_diagnostics(error)
-        log.warning("Could not clean staged artifact track_id=%s: %s: %s", track_id, name, message)
-
-
-def _install_converted_flac_download(
-    tmp_path: Path,
-    converted_path: Path,
-    planned_file_path: Path,
-    destination_root: Path,
-    track_id: int,
-) -> Path:
-    """Install a validated extractor result and remove temporary codec siblings."""
-    final_path = planned_file_path.with_suffix(converted_path.suffix)
-    try:
-        final_path = _resolve_final_download_path(final_path, destination_root, track_id)
-        shutil.move(str(converted_path), str(final_path))
-    except Exception:
-        _cleanup_failed_flac_install(tmp_path, converted_path, track_id)
-        raise
-    _cleanup_staged_download(tmp_path, track_id)
-    return final_path
-
-
-def _install_staged_download(
-    tmp_path: Path,
-    planned_file_path: Path,
-    file_extension: str,
-    destination_root: Path,
-    track_id: int,
-) -> Path:
-    """Move one staged download into its identity-checked final candidate."""
+def _extract_staged_codec(tmp_path: Path, file_extension: str, track_id: int) -> Path:
+    """Give staged audio its codec extension, extracting FLAC from its container."""
     if file_extension == ".flac":
-        return _finalize_flac_download(
-            tmp_path,
-            planned_file_path,
-            destination_root,
-            track_id,
-        )
-    final_path = _resolve_final_download_path(
-        planned_file_path,
-        destination_root,
-        track_id,
-    )
-    shutil.move(str(tmp_path), str(final_path))
-    return final_path
+        from tiddl.core.utils.ffmpeg import FFmpegError, extract_flac
+
+        try:
+            return _require_regular_converted_path(extract_flac(tmp_path), tmp_path.parent)
+        except (FFmpegError, FileNotFoundError, ValueError) as error:
+            log.warning(
+                "FLAC extraction failed for track %s: %s: %s; keeping the original audio",
+                track_id,
+                *exception_diagnostics(error)[:2],
+            )
+    return tmp_path.replace(tmp_path.with_suffix(file_extension))
 
 
 def _fetch_download_cover(album: Any, track_id: int) -> tuple[bool, bytes | None]:
@@ -441,34 +203,27 @@ def _embed_download_metadata(
         log.warning("Failed to embed metadata track_id=%s: %s: %s", track_id, name, message)
 
 
-def _install_download_with_metadata(
-    tmp_path: Path,
-    planned_file_path: Path,
+def _publish_new_track(
+    urls: list[str],
     file_extension: str,
-    destination_root: Path,
+    target: LibraryTarget[int],
     track_id: int,
     track: Any,
     album: Any,
-) -> Path:
-    """Serialize candidate allocation, installation, tagging, and codec cleanup."""
-    cover_fetched, cover_data = _fetch_download_cover(album, track_id)
-    with _DOWNLOAD_INSTALL_LOCK:
-        final_path = _install_staged_download(
-            tmp_path,
-            planned_file_path,
-            file_extension,
-            destination_root,
-            track_id,
-        )
+) -> FiledTrack:
+    """Fetch and tag a track in staging, then publish it as a new library file."""
+    from tiddl.core.utils.download import download as download_bytes
+
+    stream_data = download_bytes(urls)
+    with staging_directory(target.planned_paths[0].parent, log) as staging:
+        tmp_path = staging / "audio.tmp"
+        tmp_path.write_bytes(stream_data)
+        staged = _extract_staged_codec(tmp_path, file_extension, track_id)
+        cover_fetched, cover_data = _fetch_download_cover(album, track_id)
         if cover_fetched:
-            _embed_download_metadata(final_path, track, album, track_id, cover_data)
-        _remove_stale_codec_siblings(
-            planned_file_path,
-            final_path,
-            destination_root,
-            track_id,
-        )
-    return final_path
+            _embed_download_metadata(staged, track, album, track_id, cover_data)
+        with _DOWNLOAD_INSTALL_LOCK:
+            return target.publish(staged, allow_copy=True)
 
 
 def _build_download_result(
@@ -499,16 +254,9 @@ def _download_track_sync(
     output_template: str,
     dest_base: Path,
 ) -> JsonObject:
-    """
-    Download a single track synchronously.
-
-    Returns a dict with file info on success.
-    """
-    # 1. Fetch track metadata
+    """Download one track, or describe the library file that already holds its place."""
     track = api.get_track(track_id)
     album = api.get_album(track.album.id)
-
-    # 2. Build output path from template
     relative_path = format_template(
         template=output_template,
         item=track,
@@ -516,46 +264,19 @@ def _download_track_sync(
         with_asterisk_ext=False,
     )
     relative_stem = _sanitize_download_relative_path(relative_path)
-
-    # 3. Get stream data
     stream = api.get_track_stream(track_id=track_id, quality=quality)
     urls, file_extension = parse_track_stream(stream)
     urls = _prepend_dash_init_segment(stream, urls, track_id)
 
-    _relative_file, planned_file_path, tmp_path = _build_download_file_path(
-        relative_stem,
-        file_extension,
-        dest_base,
+    destination_root = dest_base.resolve()
+    target = _build_library_target(relative_stem, destination_root, track_id)
+    filed = target.find_existing() or _publish_new_track(
+        urls, file_extension, target, track_id, track, album
     )
-
-    # Download raw bytes
-    from tiddl.core.utils.download import download as download_bytes
-
-    stream_data = download_bytes(urls)
-
-    # 4. Write to disk
-    planned_file_path.parent.mkdir(parents=True, exist_ok=True)
-
-    try:
-        # The 33-byte ``.<uuid4 hex>`` infix is included in the 255-byte name budget.
-        tmp_path.write_bytes(stream_data)
-
-        # 5-6. Install, embed identity, then clean only same-track codec siblings.
-        destination_root = dest_base.resolve()
-        file_path = _install_download_with_metadata(
-            tmp_path,
-            planned_file_path,
-            file_extension,
-            destination_root,
-            track_id,
-            track,
-            album,
-        )
-    except Exception:
-        _cleanup_staged_download(tmp_path, track_id)
-        raise
-    relative_file = file_path.relative_to(destination_root)
-    return _build_download_result(track, album, stream, track_id, file_path, relative_file)
+    if filed.existing_file is not None:
+        log.info("Keeping the library file for track_id=%s", track_id)
+    relative_file = filed.path.relative_to(destination_root)
+    return _build_download_result(track, album, stream, track_id, filed.path, relative_file)
 
 
 # Maximum decoded manifest size we're willing to parse (1 MiB).

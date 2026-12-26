@@ -2,6 +2,7 @@ import {
     AcquisitionError,
     AcquisitionErrorType,
     cleanStuckDownloads,
+    mockFindDownloadJobs,
     getQueue,
     getQueueCount,
     getRecentCompletedDownloads,
@@ -144,7 +145,7 @@ describe("lidarr service behavior", () => {
         expect(calendar).toEqual([]);
     });
 
-    it("deletes artists/albums and checks availability helpers", async () => {
+    it("deletes artists without their files and checks availability", async () => {
         const client = createClientMock();
         primeServiceWithClient(client);
 
@@ -157,16 +158,6 @@ describe("lidarr service behavior", () => {
                         artistName: "Artist 1",
                     },
                 ],
-            })
-            .mockResolvedValueOnce({
-                data: {
-                    id: 81,
-                    artistId: 51,
-                    title: "Album 81",
-                },
-            })
-            .mockResolvedValueOnce({
-                data: [{ id: 801 }, { id: 802 }],
             })
             .mockResolvedValueOnce({
                 data: [
@@ -182,9 +173,9 @@ describe("lidarr service behavior", () => {
         await expect(
             lidarrService.deleteArtist("artist-mbid-1"),
         ).resolves.toEqual(expect.objectContaining({ success: true }));
-        await expect(lidarrService.deleteAlbum(81)).resolves.toEqual(
-            expect.objectContaining({ success: true }),
-        );
+        expect(client.delete).toHaveBeenCalledWith("/api/v1/artist/51", {
+            params: { deleteFiles: false, addImportListExclusion: false },
+        });
         await expect(lidarrService.isAlbumAvailable("album-1")).resolves.toBe(
             true,
         );
@@ -323,46 +314,6 @@ describe("lidarr service behavior", () => {
         });
     });
 
-    it("deleteAlbum removes cached track files and unmonitors album", async () => {
-        const client = createClientMock();
-        primeServiceWithClient(client);
-
-        client.get
-            .mockResolvedValueOnce({
-                data: { id: 81, artistId: 33, title: "Album 81" },
-            })
-            .mockResolvedValueOnce({ data: [{ id: 201 }, { id: 202 }] });
-        client.delete.mockResolvedValue({});
-        client.put.mockResolvedValue({ data: {} });
-
-        await expect(lidarrService.deleteAlbum(81)).resolves.toEqual(
-            expect.objectContaining({
-                success: true,
-                message: "Deleted files and unmonitored Album 81",
-            }),
-        );
-
-        expect(client.delete).toHaveBeenCalledWith("/api/v1/trackFile/201");
-        expect(client.delete).toHaveBeenCalledWith("/api/v1/trackFile/202");
-        expect(client.put).toHaveBeenCalledWith("/api/v1/album/81", {
-            id: 81,
-            artistId: 33,
-            title: "Album 81",
-            monitored: false,
-        });
-    });
-
-    it("deleteAlbum returns a failure object on Lidarr errors", async () => {
-        const client = createClientMock();
-        primeServiceWithClient(client);
-        client.get.mockRejectedValueOnce(new Error("album missing"));
-
-        await expect(lidarrService.deleteAlbum(99)).resolves.toEqual({
-            success: false,
-            message: "album missing",
-        });
-    });
-
     it("deleteArtist returns failure object when Lidarr delete fails", async () => {
         const client = createClientMock();
         primeServiceWithClient(client);
@@ -395,10 +346,6 @@ describe("lidarr service behavior", () => {
         await expect(
             lidarrService.deleteArtist("artist-disabled"),
         ).resolves.toEqual({
-            success: false,
-            message: "Lidarr not enabled or configured",
-        });
-        await expect(lidarrService.deleteAlbum(9)).resolves.toEqual({
             success: false,
             message: "Lidarr not enabled or configured",
         });
@@ -699,9 +646,7 @@ describe("lidarr service behavior", () => {
             message: "server down",
         });
 
-        await expect(
-            lidarrService.deleteArtistById(99, false),
-        ).resolves.toEqual({
+        await expect(lidarrService.deleteArtistById(99)).resolves.toEqual({
             success: false,
             message: "server down",
         });
@@ -1252,6 +1197,7 @@ describe("lidarr service behavior", () => {
                 records: [
                     {
                         id: 11,
+                        downloadId: "dl-11",
                         title: "Terminal Import Failed",
                         statusMessages: [],
                         trackedDownloadStatus: "warning",
@@ -1518,15 +1464,68 @@ describe("lidarr service behavior", () => {
         );
     });
 
+    it.each([
+        ["no soundspan job", []],
+        [
+            "a job for a grab of Lidarr",
+            [{ metadata: { source: "lidarr-auto-grab" } }],
+        ],
+    ])("keeps queued downloads with %s", async (_name, jobs) => {
+        const client = createClientMock();
+        primeServiceWithClient(client);
+        mockFindDownloadJobs.mockResolvedValue(jobs);
+        const queue = {
+            data: {
+                records: [
+                    {
+                        id: 5,
+                        albumId: 50,
+                        downloadId: "manual-grab",
+                        title: "Waits for a manual import",
+                        trackedDownloadStatus: "warning",
+                        trackedDownloadState: "importPending",
+                        statusMessages: [
+                            { title: "x", messages: ["missing tracks"] },
+                        ],
+                    },
+                ],
+            },
+        };
+        client.get.mockResolvedValue(queue);
+        mockLidarrClient.get.mockResolvedValue(queue);
+
+        await expect(lidarrService.clearFailedQueue()).resolves.toEqual({
+            removed: 0,
+            errors: [],
+        });
+        await expect(
+            cleanStuckDownloads("http://lidarr:8686", "api-key"),
+        ).resolves.toEqual({ removed: 0, items: [] });
+        await expect(
+            lidarrService.blocklistAndRemove("manual-grab", false),
+        ).resolves.toBe(false);
+
+        expect(client.delete).not.toHaveBeenCalled();
+        expect(mockLidarrClient.delete).not.toHaveBeenCalled();
+        expect(client.post).not.toHaveBeenCalled();
+    });
+
     it("clearFailedQueue removes failed items and searches their albums", async () => {
         const client = createClientMock();
         primeServiceWithClient(client);
         client.get.mockResolvedValueOnce({
             data: {
                 records: [
-                    { id: 10, albumId: 20, status: "failed", title: "Failed" },
+                    {
+                        id: 10,
+                        downloadId: "dl-10",
+                        albumId: 20,
+                        status: "failed",
+                        title: "Failed",
+                    },
                     {
                         id: 11,
+                        downloadId: "dl-11",
                         status: "downloading",
                         title: "Healthy",
                         statusMessages: [],
@@ -1573,8 +1572,18 @@ describe("lidarr service behavior", () => {
         client.get.mockResolvedValueOnce({
             data: {
                 records: [
-                    { id: 301, albumId: 91, status: "failed" },
-                    { id: 302, albumId: 92, status: "warning" },
+                    {
+                        id: 301,
+                        downloadId: "dl-301",
+                        albumId: 91,
+                        status: "failed",
+                    },
+                    {
+                        id: 302,
+                        downloadId: "dl-302",
+                        albumId: 92,
+                        status: "warning",
+                    },
                 ],
             },
         });
@@ -1608,8 +1617,8 @@ describe("lidarr service behavior", () => {
         client.get.mockResolvedValueOnce({
             data: {
                 records: [
-                    { id: 901, status: "failed" },
-                    { id: 902, status: "warning" },
+                    { id: 901, downloadId: "dl-901", status: "failed" },
+                    { id: 902, downloadId: "dl-902", status: "warning" },
                 ],
             },
         });
@@ -1630,6 +1639,7 @@ describe("lidarr service behavior", () => {
             data: {
                 records: Array.from({ length: 5 }, (_, index) => ({
                     id: index + 1,
+                    downloadId: `dl-${index + 1}`,
                     status: "failed",
                     title: `Failed ${index + 1}`,
                 })),
@@ -1641,8 +1651,8 @@ describe("lidarr service behavior", () => {
         );
 
         const cleanup = lidarrService.clearFailedQueue();
-        await Promise.resolve();
-        await Promise.resolve();
+        // The ownership check of each item comes first.
+        await new Promise(setImmediate);
         expect(client.delete).toHaveBeenCalledTimes(2);
         releases.splice(0, 2).forEach((release) => release());
         await Promise.resolve();
@@ -1660,7 +1670,16 @@ describe("lidarr service behavior", () => {
         const client = createClientMock();
         primeServiceWithClient(client);
         client.get.mockResolvedValueOnce({
-            data: { records: [{ id: 10, status: "failed", title: "Gone" }] },
+            data: {
+                records: [
+                    {
+                        id: 10,
+                        downloadId: "dl-10",
+                        status: "failed",
+                        title: "Gone",
+                    },
+                ],
+            },
         });
         client.delete.mockRejectedValueOnce(
             new LidarrHttpError({
@@ -1949,6 +1968,7 @@ describe("lidarr exported queue/history helpers", () => {
                 records: [
                     {
                         id: 1,
+                        downloadId: "dl-1",
                         title: "Album One",
                         statusMessages: [
                             {
@@ -1963,6 +1983,7 @@ describe("lidarr exported queue/history helpers", () => {
                     },
                     {
                         id: 2,
+                        downloadId: "dl-2",
                         title: "Album Two",
                         statusMessages: [],
                         trackedDownloadStatus: "warning",
@@ -1970,6 +1991,7 @@ describe("lidarr exported queue/history helpers", () => {
                     },
                     {
                         id: 3,
+                        downloadId: "dl-3",
                         title: "Album Three",
                         statusMessages: [],
                         trackedDownloadStatus: "ok",
@@ -2096,6 +2118,7 @@ describe("lidarr exported queue/history helpers", () => {
                 records: [
                     {
                         id: 9,
+                        downloadId: "dl-9",
                         title: "Already Gone",
                         statusMessages: [],
                         trackedDownloadStatus: "warning",
@@ -2128,6 +2151,7 @@ describe("lidarr exported queue/history helpers", () => {
                 records: [
                     {
                         id: 77,
+                        downloadId: "dl-77",
                         title: "Sticky item",
                         statusMessages: [
                             {
@@ -2242,6 +2266,7 @@ describe("lidarr exported queue/history helpers use the shared client seam", () 
                 records: [
                     {
                         id: 5,
+                        downloadId: "dl-5",
                         title: "Stuck Album",
                         statusMessages: [],
                         trackedDownloadStatus: "warning",

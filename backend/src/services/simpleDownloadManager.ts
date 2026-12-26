@@ -269,6 +269,10 @@ class SimpleDownloadManager {
                         artistMbid,
                         albumMbid,
                         lidarrMbid: actualLidarrMbid,
+                        // Discovery may delete only files of such an album.
+                        ...(result.wasEmpty && {
+                            emptyLidarrAlbumId: result.id,
+                        }),
                         downloadType: current.downloadType || "library",
                         startedAt: now.toISOString(),
                         currentSource: "lidarr" as const,
@@ -546,7 +550,7 @@ class SimpleDownloadManager {
                 ),
             { logPrefix: "[FAIL-TX]" },
         );
-        if (result.kind === "retry" || result.kind === "untracked") {
+        if (result.kind === "retry") {
             await this.removeFromLidarrQueue(downloadId);
         }
         if (result.kind === "ignored" || result.kind === "untracked") {
@@ -658,10 +662,7 @@ class SimpleDownloadManager {
         }
     }
 
-    /**
-     * Remove a failed download from Lidarr's queue (without retrying)
-     * Used when we don't have a tracking job but still need to clean up
-     */
+    /** Remove a failed download from Lidarr's queue, which searches again. */
     private async removeFromLidarrQueue(downloadId: string) {
         try {
             await lidarrService.blocklistAndRemove(downloadId, false);

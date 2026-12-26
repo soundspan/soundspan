@@ -163,8 +163,30 @@ One database migration marks artists without similar artists or genres for
 another lookup. The worker then fills them in the background. This takes a while
 for a large library that never had Last.fm data. Stored data is not removed.
 
+**Stop all old backend workers before you start the new version** when you run
+separate or several backend workers. An old worker that still runs after the
+migration clears the similar artists of the artists that wait for a lookup, if
+your Last.fm key has no Pro subscription. `docker compose down` before the
+upgrade is enough. On Kubernetes, scale the worker to 0 first.
+
 If you filter outgoing traffic, allow `api.deezer.com` and
 `api.listenbrainz.org` for the backend and the worker.
+
+## Unreleased: soundspan keeps files that it did not create
+
+You do not need to act. Deletions and downloads behave differently in some places:
+
+- Deleting an artist removes the files of its tracks, not the folder. Artwork,
+  playlists and files that were not scanned stay on disk. Lidarr stops managing
+  the artist and keeps its files too. If soundspan cannot write to the music
+  folder, delete the files yourself, or the next scan adds them again.
+- A TIDAL download keeps a file that is already there. To get a song in another
+  quality, delete it in soundspan and download it again.
+- Failed downloads that somebody started in Lidarr itself stay in the Lidarr
+  queue. Remove them in Lidarr.
+- With `DISCOVERY_MODE=legacy`, albums that Discover Weekly downloaded before the
+  upgrade become library albums at the next run, because nothing proves who
+  added their files. Delete the ones you do not want.
 
 ## 2.9.0: plays are counted when heard, and web plays scrobble
 

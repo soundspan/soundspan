@@ -13,12 +13,13 @@ from tidal_downloads import (
     JsonObject,
     TrackDownloadAPIProtocol,
     _build_download_result,
+    _build_library_target,
     _embed_download_metadata,
+    _extract_staged_codec,
     _find_segment_template,
     _parse_dash_mpd,
     _prepend_dash_init_segment,
     _read_embedded_tidal_id,
-    _require_regular_converted_path,
     log,
 )
 from tidal_segments import fetch_cover, write_audio_segments
@@ -31,31 +32,12 @@ from services.common.download_paths import sanitize_download_relative_path
 from services.common.library_publish import FiledTrack, LibraryTarget, staging_directory
 from services.common.logging_utils import exception_diagnostics
 
-_LIBRARY_EXTENSIONS = (".flac", ".m4a")
 _LOSSLESS_QUALITIES = frozenset({"LOSSLESS", "HI_RES_LOSSLESS"})
 _PROBE_TIMEOUT_SECONDS = 30
 
 
 class LosslessUnavailableError(Exception):
     """TIDAL did not offer or deliver FLAC for a download that requires lossless audio."""
-
-
-def _build_library_target(
-    relative_stem: Path,
-    destination_root: Path,
-    track_id: int,
-) -> LibraryTarget[int]:
-    """Plan one library path for each codec that TIDAL can deliver."""
-    planned_parent = destination_root / relative_stem.parent
-    return LibraryTarget(
-        planned_paths=tuple(
-            planned_parent / f"{relative_stem.name}{extension}" for extension in _LIBRARY_EXTENSIONS
-        ),
-        destination_root=destination_root,
-        identity_token=f"tidal-{track_id}",
-        expected_identity=track_id,
-        read_embedded_id=_read_embedded_tidal_id,
-    )
 
 
 def _listed_segment_urls(stream: Any, urls: list[str]) -> list[str]:
@@ -79,22 +61,6 @@ def _listed_segment_urls(stream: Any, urls: list[str]) -> list[str]:
     if not init_url:
         return listed
     return [init_url, *(url for url in listed if url != init_url)]
-
-
-def _extract_staged_codec(tmp_path: Path, file_extension: str, track_id: int) -> Path:
-    """Give staged audio its codec extension, extracting FLAC from its container."""
-    if file_extension == ".flac":
-        from tiddl.core.utils.ffmpeg import FFmpegError, extract_flac
-
-        try:
-            return _require_regular_converted_path(extract_flac(tmp_path), tmp_path.parent)
-        except (FFmpegError, FileNotFoundError, ValueError) as error:
-            log.warning(
-                "FLAC extraction failed for track %s: %s: %s; keeping the original audio",
-                track_id,
-                *exception_diagnostics(error)[:2],
-            )
-    return tmp_path.replace(tmp_path.with_suffix(file_extension))
 
 
 def _probe_audio_codec(path: Path) -> str | None:

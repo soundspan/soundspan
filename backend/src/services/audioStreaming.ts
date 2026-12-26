@@ -56,6 +56,7 @@ const inflightFederatedStreams = new Map<
 >();
 const BYTES_PER_GIBIBYTE = 1024 * 1024 * 1024;
 const OFFSET_TEMP_DIRECTORY = "offset-tmp";
+const OFFSET_TEMP_FILE = /^soundspan-offset-[0-9a-f-]{36}\.\w+$/;
 const OFFSET_TEMP_MAX_AGE_MS = 60 * 60 * 1000;
 const OFFSET_SWEEP_INTERVAL_MS = 15 * 60 * 1000;
 const OFFSET_SWEEP_FILE_LIMIT = 1000;
@@ -130,7 +131,7 @@ async function sweepStaleOffsetFiles(
         const cutoff = nowMs - OFFSET_TEMP_MAX_AGE_MS;
         const boundedEntries = entries.slice(0, OFFSET_SWEEP_FILE_LIMIT);
         for (const entry of boundedEntries) {
-            if (!entry.isFile()) continue;
+            if (!entry.isFile() || !OFFSET_TEMP_FILE.test(entry.name)) continue;
             const filePath = path.join(offsetTempPath, entry.name);
             if (activeOffsetFiles.has(filePath)) continue;
             try {

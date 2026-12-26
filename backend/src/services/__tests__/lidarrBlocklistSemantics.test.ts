@@ -8,7 +8,11 @@ jest.mock("../../config", () => ({
     },
 }));
 
-jest.mock("../../utils/db", () => ({ prisma: {} }));
+jest.mock("../../utils/db", () => ({
+    prisma: {
+        downloadJob: { findMany: jest.fn(async () => [{ metadata: {} }]) },
+    },
+}));
 
 jest.mock("../../utils/systemSettings", () => ({
     getSystemSettings: jest.fn(async () => ({

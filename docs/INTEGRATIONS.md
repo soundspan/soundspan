@@ -33,6 +33,11 @@ Connect soundspan to Lidarr to request/download new music and trigger imports.
 4. Set Lidarr API key (Lidarr → Settings → General)
 5. Test and save
 
+### Your files and downloads in Lidarr
+
+- soundspan never asks Lidarr to delete an artist's files. When you delete an artist in soundspan, Lidarr stops managing it, and only the files of its scanned tracks are deleted.
+- The automatic queue cleanup removes failed downloads that soundspan requested, and lets Lidarr search again. Downloads that you start in Lidarr stay in its queue.
+
 ### Networking note
 
 Lidarr must reach the soundspan callback URL.
@@ -325,6 +330,10 @@ Use TIDAL as a download source for tracks/albums.
 5. Save
 
 The download account is separate from personal streaming accounts. An admin can [share it for streaming](#share-one-tidal-account). Use the direct sidecar URL. The backend rejects redirects and accepts device links on TIDAL domains over HTTPS. A session check, catalog search or download can retry once when the sidecar returns HTTP 401 and the same account gets a refreshed token. HTTP 400 does not trigger a retry. A pending refresh cannot replace a newer sign-in or undo a country change.
+
+### Existing files
+
+A download never replaces or deletes a file. If the song is already in the planned place, as FLAC or as M4A, soundspan keeps that file and counts the song as present. To get a song in another quality, delete it in soundspan first.
 
 ### Albums, EPs and singles
 
