@@ -40,6 +40,7 @@ import {
     sendAudiobookCover,
     trySendResizedNativeCover,
 } from "../../utils/libraryCoverArt";
+import { ownCoverPath } from "../../utils/ownCoverPath";
 import { normalizeRouteName } from "../routeParamName";
 import { rgMbidKind } from "../../utils/musicIds";
 import { isLibrarySurfaceAlbumLocation } from "../../utils/librarySorting";
@@ -222,7 +223,9 @@ export async function handleGetCoverArt(
                     const deezerCover =
                         await tryHealMissingNativeAlbumCover(nativePath);
                     if (deezerCover) {
-                        return res.redirect(deezerCover);
+                        return res.redirect(
+                            ownCoverPath(req.query, deezerCover),
+                        );
                     }
                 } catch (error) {
                     logger.error(
@@ -359,8 +362,9 @@ export async function handleGetCoverArt(
                 const deezerCover =
                     await tryHealMissingNativeAlbumCover(nativePath);
                 if (deezerCover) {
-                    // Redirect to the Deezer cover
-                    return res.redirect(deezerCover);
+                    return res.redirect(
+                        ownCoverPath(req.query, deezerCover),
+                    );
                 }
             } catch (error) {
                 logger.error(
@@ -391,7 +395,7 @@ export async function handleGetCoverArt(
                 return sendRouteError(res, 404, "Album not found");
             }
 
-            // If album already has a cover URL, redirect to it
+            // If album already has a cover URL, redirect to its proxy
             if (album.coverUrl) {
                 if (
                     album.location === "FEDERATED" &&
@@ -408,10 +412,9 @@ export async function handleGetCoverArt(
                     }
                 }
 
-                const redirectUrl = album.coverUrl.startsWith("native:")
-                    ? `/api/library/cover-art?url=${encodeURIComponent(album.coverUrl)}`
-                    : album.coverUrl;
-                return res.redirect(redirectUrl);
+                return res.redirect(
+                    ownCoverPath(req.query, album.coverUrl),
+                );
             }
 
             if (album.location === "FEDERATED") {

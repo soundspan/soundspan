@@ -73,7 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Seeking works in TIDAL songs that play in Max / Hi-Res quality. The TIDAL sidecar ignored seek requests for these songs.
 - A background job that failed right after a start runs again after the next restart. The failed job blocked its successors, so for example the chart of Trending Now stayed empty until the regular run hours later.
 - Podcast covers show in the queue. Covers that soundspan had stored did not load there.
-- With `CSP_ENFORCE=true`, Deezer previews of missing playlist songs play again. The covers of podcasts in the queue, related artists, YouTube links in Search and the picture preview of the metadata editor load through the server, so the policy no longer blocks them. See [Browser Content Security Policy](docs/CONFIGURATION_AND_SECURITY.md#browser-content-security-policy).
+- Covers load when the server answers with a redirect. The redirect dropped the sign-in token of the picture request, so for example a cover that soundspan had just restored stayed empty until a reload.
+- With `CSP_ENFORCE=true`, Deezer previews of missing playlist songs play again. The covers of podcasts in the queue, related artists, YouTube links in Search and the picture preview of the metadata editor load through the server, so the policy no longer blocks them. The cover routes for albums and podcasts also send pictures of other hosts themselves instead of a redirect to that host. See [Browser Content Security Policy](docs/CONFIGURATION_AND_SECURITY.md#browser-content-security-policy).
 
 ## [2.9.0] - 2026-12-23
 

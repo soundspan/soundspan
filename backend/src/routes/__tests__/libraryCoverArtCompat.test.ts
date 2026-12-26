@@ -1573,7 +1573,7 @@ describe("library cover-art proxy compatibility", () => {
         });
 
         const req = {
-            query: {},
+            query: { token: "listener" },
             params: { id: "album-native" },
             headers: {},
         } as any;
@@ -1582,13 +1582,13 @@ describe("library cover-art proxy compatibility", () => {
         await coverArtHandler(req, res);
 
         expect(res.redirect).toHaveBeenCalledWith(
-            "/api/library/cover-art?url=native%3Aalbums%2Falbum-native.jpg",
+            "/api/library/cover-art?url=native%3Aalbums%2Falbum-native.jpg&token=listener",
         );
         expect(mockCoverArtClearNotFoundCache).not.toHaveBeenCalled();
         expect(mockResolveAlbumCover).not.toHaveBeenCalled();
     });
 
-    it("redirects on-demand album ids directly when a remote coverUrl already exists", async () => {
+    it("keeps on-demand album ids with a remote coverUrl on this server and signed in", async () => {
         mockAlbumFindUnique.mockResolvedValueOnce({
             id: "album-remote",
             location: "REMOTE",
@@ -1599,7 +1599,7 @@ describe("library cover-art proxy compatibility", () => {
         });
 
         const req = {
-            query: {},
+            query: { size: "200", token: "a+b" },
             params: { id: "album-remote" },
             headers: {},
         } as any;
@@ -1608,10 +1608,44 @@ describe("library cover-art proxy compatibility", () => {
         await coverArtHandler(req, res);
 
         expect(res.redirect).toHaveBeenCalledWith(
-            "https://images.example/album-remote.jpg",
+            "/api/library/cover-art?url=https%3A%2F%2Fimages.example%2Falbum-remote.jpg&size=200&token=a%2Bb",
         );
         expect(mockCoverArtClearNotFoundCache).not.toHaveBeenCalled();
         expect(mockResolveAlbumCover).not.toHaveBeenCalled();
+    });
+
+    it("serves the remote cover of a missing native file through this server", async () => {
+        const existsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(false);
+        // Earlier cases leave rejections and once-values on these mocks.
+        mockAlbumFindUnique.mockReset();
+        mockResolveAlbumCover.mockReset();
+        mockAlbumUpdate.mockReset();
+        mockAlbumFindUnique.mockResolvedValue({
+            id: "album-unstored",
+            location: "LIBRARY",
+            title: "Unstored Album",
+            artist: { name: "Example Artist" },
+        });
+        mockResolveAlbumCover.mockResolvedValue({
+            url: "https://images.example/unstored.jpg",
+            source: "deezer",
+        });
+        const native = "native:albums/album-unstored.jpg";
+        const locations = [];
+
+        for (const [params, query] of [
+            [{}, { url: native, token: "listener" }],
+            [{ id: native }, { token: "listener" }],
+        ]) {
+            const res = createRes();
+            await coverArtHandler({ params, query, headers: {} } as any, res);
+            locations.push(res.redirectedTo);
+        }
+
+        const own =
+            "/api/library/cover-art?url=https%3A%2F%2Fimages.example%2Funstored.jpg&token=listener";
+        expect(locations).toEqual([own, own]);
+        existsSpy.mockRestore();
     });
 
     it("fails closed for CATALOG album cover ids", async () => {
@@ -1670,7 +1704,7 @@ describe("library cover-art proxy compatibility", () => {
                 expect.objectContaining({ where: { id: coverId } }),
             );
             expect(res.redirect).toHaveBeenCalledWith(
-                "https://images.example/opaque-id.jpg",
+                "/api/library/cover-art?url=https%3A%2F%2Fimages.example%2Fopaque-id.jpg",
             );
         },
     );

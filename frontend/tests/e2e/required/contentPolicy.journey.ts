@@ -40,21 +40,33 @@ async function observeViolations(page: Page) {
     return violations;
 }
 
-/** Answer the image proxies and keep the external addresses they receive. */
+/** Answer the image proxies and record which proxy received which address. */
 async function observeProxiedImages(page: Page) {
     const requested = new Set<string>();
     await page.route(
         /\/api\/(library\/cover-art|browse\/ytmusic\/image)\?/,
         (route) => {
             const url = new URL(route.request().url());
-            requested.add(url.searchParams.get("url") ?? "");
+            requested.add(`${url.pathname} ${url.searchParams.get("url")}`);
             return route.fulfill({
                 contentType: "image/svg+xml",
-                body: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+                body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
             });
         },
     );
     return requested;
+}
+
+/** Require decoded pixels, because a blocked image still occupies its box. */
+async function expectPicture(page: Page, name: string) {
+    await expect
+        .poll(() =>
+            page
+                .getByRole("img", { name })
+                .first()
+                .evaluate((image: HTMLImageElement) => image.naturalWidth),
+        )
+        .toBeGreaterThan(0);
 }
 
 async function mixedQueue(page: Page) {
@@ -113,25 +125,23 @@ test("external artwork loads through the server under the enforced policy", asyn
     expect(document?.headers()["content-security-policy"]).toContain(
         "script-src 'self' 'nonce-",
     );
-    await expect(
-        page.getByRole("img", { name: episode.podcastTitle }),
-    ).toBeVisible();
+    await expectPicture(page, episode.podcastTitle);
     await page.getByRole("button", { name: "Open overlay player" }).click();
     await page.getByRole("button", { name: "Related", exact: true }).click();
-    await expect(
-        page.getByRole("img", { name: "Related artist" }),
-    ).toBeVisible();
+    await expectPicture(page, "Related artist");
     await page.goto(
         "/search?q=" +
             encodeURIComponent("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
     );
-    await expect(
-        page.getByRole("img", { name: "Fixture video" }),
-    ).toBeVisible();
+    await expectPicture(page, "Fixture video");
 
     await expect
         .poll(() => [...proxied].sort())
-        .toEqual(Object.values(external).sort());
+        .toEqual([
+            `/api/browse/ytmusic/image ${external.video}`,
+            `/api/library/cover-art ${external.artist}`,
+            `/api/library/cover-art ${external.episode}`,
+        ]);
     expect(violations).toEqual([]);
 });
 
@@ -176,7 +186,10 @@ test("a missing playlist song plays its Deezer preview under the enforced policy
     await page.getByTitle("Play 30s Deezer preview").click();
 
     await expect
-        .poll(async () => (await mediaState(page)).time)
+        .poll(async () => {
+            const { path, time } = await mediaState(page);
+            return path === new URL(deezerPreview).pathname ? time : 0;
+        })
         .toBeGreaterThan(0.3);
     expect(violations).toEqual([]);
 });

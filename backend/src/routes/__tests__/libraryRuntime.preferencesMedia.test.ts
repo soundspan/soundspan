@@ -2237,7 +2237,8 @@ describe("library catalog list runtime coverage", () => {
         );
 
         expect(res.body).toEqual({
-            redirect: "https://images.example/federated-cover.jpg",
+            redirect:
+                "/api/library/cover-art?url=https%3A%2F%2Fimages.example%2Ffederated-cover.jpg",
         });
         expect(mockProxyFederatedCover).not.toHaveBeenCalled();
         expect(mockDeezerGetAlbumCover).not.toHaveBeenCalled();
