@@ -36,7 +36,6 @@ interface EnsureArtistPresentOptions {
         monitorAllAlbums: boolean,
         isDiscovery: boolean,
     ) => Promise<LidarrArtist | null>;
-    ensureDiscoveryTag: (artist: LidarrArtist) => Promise<void>;
 }
 
 /** Finds an existing artist or creates it through Lidarr's race-safe add path. */
@@ -48,7 +47,8 @@ export async function ensureArtistPresent(
             options.artistMbid && artist.foreignArtistId === options.artistMbid,
     );
     if (existing) {
-        if (options.isDiscovery) await options.ensureDiscoveryTag(existing);
+        // The discovery tag marks artists that discovery may remove again. An
+        // artist that Lidarr has already belongs to the user or has the tag.
         return { artist: existing, justAddedArtist: false };
     }
     if (!options.artistMbid) {

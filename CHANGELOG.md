@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Discover Weekly never deletes music of your library.** When every download of an artist failed, the cleanup could remove the artist from Lidarr together with all files, although the library or another listener had albums of that artist. It now removes only artists that Discover Weekly added itself, only for the batch that failed, and never deletes files. Artists with library music or active discovery albums stay.
 - **Last.fm without Pro no longer erases stored data.** Last.fm refuses every data call when the owner of the API key has no Pro subscription. soundspan took that for "no data": a metadata re-run deleted the stored similar artists, and a mood tag re-run deleted the tags. Both keep what is stored. Search hides Last.fm, and soundspan tries the key again every hour. See [Last.fm data](docs/INTEGRATIONS.md#lastfm-data).
 - The genre picker of the listening preferences does not offer internal marks such as `_no_mood_tags`.
 - The Last.fm key test tells a valid key without Pro from a wrong key.

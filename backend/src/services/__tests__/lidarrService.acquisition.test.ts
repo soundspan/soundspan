@@ -1766,7 +1766,7 @@ describe("lidarr service behavior", () => {
         setTimeoutSpy.mockRestore();
     });
 
-    it("addAlbum applies discovery tag to existing artist before album search", async () => {
+    it("addAlbum does not mark an artist that Lidarr has already as removable", async () => {
         const client = createClientMock();
         primeServiceWithClient(client);
 
@@ -1844,8 +1844,7 @@ describe("lidarr service behavior", () => {
             }),
         );
 
-        expect(discoverySpy).toHaveBeenCalled();
-        expect(addTagsSpy).toHaveBeenCalledWith(99, [88]);
+        expect(addTagsSpy).not.toHaveBeenCalled();
         expect(waitSpy).toHaveBeenCalledWith(9901, 30000);
 
         addTagsSpy.mockRestore();

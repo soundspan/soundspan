@@ -914,8 +914,6 @@ class LidarrService {
             rootFolderPath,
             isDiscovery,
             addArtist: (...args) => this.addArtist(...args),
-            ensureDiscoveryTag: (artist) =>
-                this.ensureDiscoveryTagForArtist(artist),
         });
     }
 
@@ -983,15 +981,6 @@ class LidarrService {
             },
             extractBaseTitle: (title) => this.extractBaseTitle(title),
         });
-    }
-
-    private async ensureDiscoveryTagForArtist(
-        artist: LidarrArtist,
-    ): Promise<void> {
-        const tagId = await this.getOrCreateDiscoveryTag();
-        if (tagId && !artist.tags?.includes(tagId)) {
-            await this.addTagsToArtist(artist.id, [tagId]);
-        }
     }
 
     async getArtists(): Promise<LidarrArtist[]> {
