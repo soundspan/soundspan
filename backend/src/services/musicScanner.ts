@@ -39,6 +39,7 @@ import {
 import { bumpSearchCacheVersion } from "./searchCacheVersion";
 import { deduplicateScannerAlbums } from "./scannerAlbumDedup";
 import { isInHiddenFolder, lookUpLibraryFile } from "./libraryFile";
+import { keepMissingFiles } from "./missingLibraryFiles";
 import { parseScanPaths } from "./libraryFileScan";
 
 const scanLogger = logger.child("MusicScannerService");
@@ -834,10 +835,15 @@ export class MusicScannerService {
         );
         const { result } = batch;
         await this.scanFiles(batch, audioFiles);
-        const missing = existingTracks.filter(
+        const unseen = existingTracks.filter(
             (track) =>
                 !isTrackRemoved(track) && !scannedPaths.has(track.filePath),
         );
+        // An empty folder removes nothing, so it needs no second look.
+        const missing =
+            audioFiles.length > 0
+                ? await keepMissingFiles(musicPath, unseen)
+                : unseen;
         await this.reconcilePaths(batch, missing);
         result.duration = Date.now() - startTime;
         scanLogger.debug("Library scan complete", {

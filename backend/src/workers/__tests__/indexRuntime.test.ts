@@ -249,6 +249,10 @@ function mockMaintenanceProcessors() {
     jest.doMock("../processors/trendingChartProcessor", () => ({
         processTrendingChart: jest.fn(async () => true),
     }));
+    const processLibraryAutoSync = jest.fn(async () => true);
+    jest.doMock("../processors/libraryAutoSyncProcessor", () => ({
+        processLibraryAutoSync,
+    }));
     jest.doMock("../processors/releaseLookupProcessor", () => ({
         processReleaseLookup: jest.fn(async () => 0),
     }));
@@ -271,6 +275,7 @@ function mockMaintenanceProcessors() {
         processRequestFulfillmentBatch,
         processCatalogRetention,
         queueReleaseLookups,
+        processLibraryAutoSync,
         registerRecoveryJobs,
     };
 }
@@ -709,6 +714,16 @@ describe("workers runtime behavior", () => {
             {
                 jobId: "scheduler:trending-chart:repeat",
                 repeat: { every: 6 * 60 * 60_000 },
+                removeOnComplete: true,
+                removeOnFail: 10,
+            },
+        );
+        expect(mocks.schedulerMaintenanceQueue.add).toHaveBeenCalledWith(
+            "library-auto-sync",
+            { mode: "repeat" },
+            {
+                jobId: "scheduler:library-auto-sync:repeat",
+                repeat: { every: 60 * 60_000 },
                 removeOnComplete: true,
                 removeOnFail: 10,
             },
@@ -1301,6 +1316,22 @@ describe("workers runtime behavior", () => {
         await schedulerHandler(job);
 
         expect(mocks.processLoudnessBackfill).toHaveBeenCalledWith(job);
+    });
+
+    it("runs the scheduled library auto sync", async () => {
+        process.env = { ...originalEnv };
+        const mocks = setupWorkerModuleMocks();
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        loadWorkers();
+        await flushPromises();
+        const [, , handler] =
+            mocks.schedulerMaintenanceQueue.process.mock.calls.find(
+                ([jobName]) => jobName === "library-auto-sync",
+            )!;
+        await handler({ name: "library-auto-sync", data: { mode: "repeat" } });
+
+        expect(mocks.processLibraryAutoSync).toHaveBeenCalledTimes(1);
     });
 
     it("removes the persisted Discover Weekly repeatable job and reports backlog when discovery is disabled", async () => {

@@ -50,6 +50,7 @@ export const SCHEDULER_JOB_IDS = {
     releaseLookupsRepeat: "scheduler:release-lookups:repeat",
     trendingChartStartup: "scheduler:trending-chart:startup",
     trendingChartRepeat: "scheduler:trending-chart:repeat",
+    libraryAutoSyncRepeat: "scheduler:library-auto-sync:repeat",
 } as const;
 
 type SchedulerRegistration = {
@@ -379,6 +380,17 @@ export function buildSchedulerJobs(): SchedulerRegistration[] {
             data: { mode: "repeat" },
             opts: {
                 jobId: SCHEDULER_JOB_IDS.remoteAlbumMbidResolutionRepeat,
+                repeat: { every: ONE_HOUR_MS },
+                removeOnComplete: true,
+                removeOnFail: 10,
+            },
+        },
+        // No startup job: a restart alone is no reason to walk the library.
+        {
+            type: SCHEDULER_JOB_TYPES.libraryAutoSync,
+            data: { mode: "repeat" },
+            opts: {
+                jobId: SCHEDULER_JOB_IDS.libraryAutoSyncRepeat,
                 repeat: { every: ONE_HOUR_MS },
                 removeOnComplete: true,
                 removeOnFail: 10,

@@ -43,6 +43,10 @@ describe("MusicScannerService.scanLibrary", () => {
         mockConfig.workers.trackRemovalRetentionDays = 90;
         mockConfig.features.federation = false;
 
+        // Files that a test does not list in the scan are gone from disk.
+        mockLstat.mockRejectedValue(
+            Object.assign(new Error("missing"), { code: "ENOENT" }),
+        );
         mockReaddir.mockResolvedValue([]);
         mockExistsSync.mockReturnValue(true);
         mockStat.mockResolvedValue({
@@ -1774,6 +1778,39 @@ describe("MusicScannerService.scanLibrary", () => {
         expect(mockPrisma.album.deleteMany).not.toHaveBeenCalled();
         expect(mockPrisma.artist.deleteMany).not.toHaveBeenCalled();
         expect(mockParseFile).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [
+            "was added after the scan listed the folder",
+            async () => ({ isFile: () => true }),
+        ],
+        [
+            "cannot be checked",
+            async () => {
+                throw Object.assign(new Error("stale"), { code: "ESTALE" });
+            },
+        ],
+    ])("keeps a track whose file %s", async (_case, lstat) => {
+        const scanner = new MusicScannerService();
+        jest.spyOn(
+            MusicScannerService.prototype as any,
+            "findAudioFiles",
+        ).mockResolvedValue(["/music/Present/Track.mp3"]);
+        mockLstat.mockImplementation(lstat);
+        mockRealpath.mockImplementation(async (file: string) => file);
+        mockPrisma.track.findMany.mockResolvedValue([
+            identityTrack("track-new-1", "New/Track.mp3"),
+            identityTrack("track-present-1", "Present/Track.mp3", {
+                fileModified: new Date("2026-02-02T00:00:00.000Z"),
+            }),
+        ]);
+
+        const result = await scanner.scanLibrary("/music");
+
+        expect(result.tracksRemoved).toBe(0);
+        expect(mockPrisma.track.updateMany).not.toHaveBeenCalled();
+        expect(mockPrisma.libraryHealthRecord.upsert).not.toHaveBeenCalled();
     });
 
     it("soft-removes missing tracks and keeps removed-only albums and artists", async () => {

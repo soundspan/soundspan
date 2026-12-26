@@ -90,10 +90,11 @@ const removeRetainedTerminalLibraryMaintenanceJob = async (): Promise<void> => {
 export const admitLibraryMaintenance = async (
     userId: string,
     kind: LibraryMaintenanceKind,
+    claimTtlSeconds = LIBRARY_MAINTENANCE_CLAIM_TTL_SECONDS,
 ): Promise<LibraryMaintenanceAdmission> => {
     const claimToken = await acquireSchedulerClaim(
         LIBRARY_MAINTENANCE_CLAIM_KEY,
-        LIBRARY_MAINTENANCE_CLAIM_TTL_SECONDS * 1_000,
+        claimTtlSeconds * 1_000,
         "library maintenance admission",
     );
     if (!claimToken) {

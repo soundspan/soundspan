@@ -196,6 +196,20 @@ upgrade is enough. On Kubernetes, scale the worker to 0 first.
 If you filter outgoing traffic, allow `api.deezer.com` and
 `api.listenbrainz.org` for the backend and the worker.
 
+## Unreleased: hourly library scans
+
+`Auto sync library` under `Admin → Cache & Automation` now does what it says. soundspan scans the
+music folder every hour while the switch is on. It had no effect before, and it
+is on by default, so hourly scans start after the upgrade unless you turned it
+off. Songs that did not change are normally not read again, but soundspan looks at the
+name, size and date of every music file.
+
+Turn the switch off if you do not want that, for example when the scan keeps
+sleeping disks awake. Turn it off, or raise the value, if you use
+`TRACK_REMOVAL_RETENTION_DAYS=0` and a part of your music is on a share that can
+go offline. See
+[Adding and removing files yourself](USAGE_GUIDE.md#adding-and-removing-files-yourself).
+
 ## Unreleased: soundspan keeps files that it did not create
 
 Update the TIDAL and YouTube Music sidecar images together with the backend. An

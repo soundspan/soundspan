@@ -1192,7 +1192,7 @@ export function CacheSection({ settings, onUpdate }: CacheSectionProps) {
                 {/* Automation */}
                 <SettingsRow
                     label="Auto sync library"
-                    description="Automatically sync library changes"
+                    description="Check the music folder every hour for new, changed and removed files"
                     htmlFor="auto-sync"
                 >
                     <SettingsToggle
