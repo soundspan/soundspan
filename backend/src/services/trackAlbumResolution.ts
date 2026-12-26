@@ -5,6 +5,7 @@ import { redisClient } from "../utils/redis";
 import { isGenericAlbumTitle } from "./albumTitleGuards";
 import { deezerService } from "./deezer";
 import { lastFmService } from "./lastfm";
+import { LastFmAccessError } from "./lastfmAccess";
 import { musicBrainzService } from "./musicbrainz";
 
 const log = logger.child("TrackAlbumResolution");
@@ -243,7 +244,8 @@ async function tryLastFm(
     } catch (error) {
         if (error instanceof BudgetExpiredError) throw error;
         log.debug("Last.fm track lookup failed");
-        return missedRung(true);
+        // A key that may not read data finds nothing, now or later.
+        return missedRung(!(error instanceof LastFmAccessError));
     }
 }
 

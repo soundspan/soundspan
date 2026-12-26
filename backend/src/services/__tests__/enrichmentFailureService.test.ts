@@ -289,6 +289,7 @@ describe("enrichmentFailureService", () => {
                 entityId: "track-reopened",
                 errorMessage: "failed again",
             });
+            expect(rerecorded.retryCount).toBe(1);
 
             expect(rerecorded).toEqual(
                 expect.objectContaining({

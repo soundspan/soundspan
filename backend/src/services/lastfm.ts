@@ -98,17 +98,25 @@ class LastFmService {
 
     private async request<T = any>(params: Record<string, any>) {
         await this.ensureInitialized();
-        this.access.requireAllowed(this.apiKey);
-        return this.send<T>(this.apiKey, params);
+        const apiKey = this.apiKey;
+        const check = () => this.access.requireAllowed(apiKey);
+        check();
+        return this.send<T>(apiKey, params, check);
     }
 
-    private async send<T = any>(apiKey: string, params: Record<string, any>) {
+    /** `check` runs again when the request leaves the queue. */
+    private async send<T = any>(
+        apiKey: string,
+        params: Record<string, any>,
+        check: () => void = () => {},
+    ) {
         const reply = await rateLimiter
-            .execute("lastfm", () =>
-                this.client.get<T>("/", {
+            .execute("lastfm", async () => {
+                check();
+                return this.client.get<T>("/", {
                     params: { ...params, api_key: apiKey },
-                }),
-            )
+                });
+            })
             .catch((error: unknown) => {
                 this.access.checkRefusal(apiKey, error);
                 throw error;
@@ -222,7 +230,7 @@ class LastFmService {
             format: "json",
             ...params,
         });
-        if (!data?.similarartists)
+        if (!data?.similarartists?.artist)
             throw Object.assign(new Error("Last.fm sent no similar artists"), {
                 error: lastFmErrorCode(data),
             });
@@ -1056,7 +1064,7 @@ class LastFmService {
             const track = data.track;
 
             // Normalize arrays before returning
-            if (track) {
+            if (track?.name) {
                 return {
                     ...track,
                     toptags: track.toptags

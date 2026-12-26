@@ -1346,8 +1346,12 @@ router.post(
                         }
 
                         // Reset track tag status
-                        await prisma.track.update({
-                            where: { id: failure.entityId },
+                        // unless a lookup has just written tags
+                        await prisma.track.updateMany({
+                            where: {
+                                id: failure.entityId,
+                                lastfmTags: { equals: track.lastfmTags },
+                            },
                             data: { lastfmTags: [] },
                         });
                         queued++;

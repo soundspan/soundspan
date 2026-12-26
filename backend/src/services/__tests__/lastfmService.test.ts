@@ -514,6 +514,7 @@ describe("lastFmService", () => {
             .mockResolvedValueOnce({
                 data: {
                     track: {
+                        name: "Song",
                         album: {
                             title: "Album One",
                             image: [],
@@ -524,6 +525,7 @@ describe("lastFmService", () => {
             .mockResolvedValueOnce({
                 data: {
                     track: {
+                        name: "Song",
                         album: {
                             title: "Single Song - Single",
                             image: [],
@@ -1325,7 +1327,7 @@ describe("lastFmService", () => {
         );
     });
 
-    it.each([[{}], ["<html>"]])(
+    it.each([[{}], ["<html>"], [{ track: {} }]])(
         "takes the reply %j for a failure",
         async (data) => {
             mockHttpGet.mockResolvedValueOnce({ data });
@@ -1437,6 +1439,25 @@ describe("lastFmService", () => {
             expect(mockLoggerError).not.toHaveBeenCalled();
         });
 
+        it("does not send a request that waited in the queue meanwhile", async () => {
+            const waiting: (() => void)[] = [];
+            mockRateLimiterExecute.mockImplementation(
+                async (_bucket: string, send: () => Promise<unknown>) => {
+                    await new Promise<void>((resolve) => waiting.push(resolve));
+                    return send();
+                },
+            );
+            mockHttpGet.mockRejectedValue(refusal);
+            const first = lastFmService.getSimilarArtists("", "One");
+            const second = lastFmService.getSimilarArtists("", "Two");
+            await new Promise(setImmediate);
+            waiting[0]();
+            await first;
+            waiting[1]();
+            await second;
+            expect(mockHttpGet).toHaveBeenCalledTimes(1);
+        });
+
         it("asks again after an hour", async () => {
             jest.useFakeTimers({ now: 0, doNotFake: ["nextTick"] });
             mockHttpGet.mockRejectedValueOnce(refusal);
@@ -1474,6 +1495,17 @@ describe("lastFmService", () => {
         });
     });
 
+    it.each([[{}], [{ similarartists: {} }]])(
+        "takes the reply %j for a failed similar-artist lookup",
+        async (data) => {
+            mockHttpGet.mockResolvedValueOnce({ data });
+            await expect(
+                lastFmService.lookUpSimilarArtists("", "Artist"),
+            ).rejects.toThrow("sent no similar artists");
+            expect(mockRedisSetEx).not.toHaveBeenCalled();
+        },
+    );
+
     it("asks again when an empty list is cached", async () => {
         mockRedisGet.mockResolvedValueOnce("[]");
         mockHttpGet.mockResolvedValueOnce({
@@ -1486,7 +1518,9 @@ describe("lastFmService", () => {
 
     it("sends the key from the settings with the first request", async () => {
         mockGetSystemSettings.mockResolvedValue({ lastfmApiKey: "db-key" });
-        mockHttpGet.mockResolvedValueOnce({ data: { track: {} } });
+        mockHttpGet.mockResolvedValueOnce({
+            data: { track: { name: "Track" } },
+        });
         await lastFmService.getTrackInfo("Artist", "Track");
         expect(mockHttpGet).toHaveBeenCalledWith("/", {
             params: expect.objectContaining({ api_key: "db-key" }),
@@ -2383,6 +2417,7 @@ describe("lastFmService", () => {
             .mockResolvedValueOnce({
                 data: {
                     track: {
+                        name: "Song",
                         album: {
                             title: "Enriched Album",
                             image: [],

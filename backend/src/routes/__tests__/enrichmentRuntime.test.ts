@@ -1281,7 +1281,10 @@ describe("enrichment routes / failure handling", () => {
 
         mockArtistFindUnique.mockResolvedValueOnce(null);
         mockTrackFindUnique
-            .mockResolvedValueOnce({ id: "track-present" })
+            .mockResolvedValueOnce({
+                id: "track-present",
+                lastfmTags: ["_not_found"],
+            })
             .mockResolvedValueOnce(null);
 
         const res = createRes();
@@ -1301,8 +1304,12 @@ describe("enrichment routes / failure handling", () => {
 
         expect(mockResolveFailures).toHaveBeenCalledWith(["f-artist-missing"]);
         expect(mockResolveFailures).toHaveBeenCalledWith(["f-audio-missing"]);
-        expect(mockTrackUpdate).toHaveBeenCalledWith({
-            where: { id: "track-present" },
+        // The condition keeps tags that arrive between the read and this write.
+        expect(prisma.track.updateMany).toHaveBeenCalledWith({
+            where: {
+                id: "track-present",
+                lastfmTags: { equals: ["_not_found"] },
+            },
             data: { lastfmTags: [] },
         });
         expect(res.statusCode).toBe(200);

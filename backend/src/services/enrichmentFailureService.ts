@@ -265,11 +265,10 @@ class EnrichmentFailureService {
         });
 
         if (existing) {
-            // Update existing failure - cap retry count at maxRetries to prevent unbounded increment
-            const newRetryCount = Math.min(
-                existing.retryCount + 1,
-                existing.maxRetries,
-            );
+            // Cap the count at maxRetries. A resolved failure starts over.
+            const newRetryCount = existing.resolved
+                ? 1
+                : Math.min(existing.retryCount + 1, existing.maxRetries);
 
             return (await client.enrichmentFailure.update({
                 where: { id: existing.id },

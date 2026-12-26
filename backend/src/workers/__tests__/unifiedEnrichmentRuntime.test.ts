@@ -176,6 +176,8 @@ function serviceFixtures() {
     };
     const lastFmService = {
         verifyReadAccess: jest.fn(async () => true),
+        hasReadAccess: jest.fn(async () => true),
+        refreshApiKey: jest.fn(async () => undefined),
         getTrackInfo: jest.fn(async () => null),
     };
     const enrichSimilarArtist = jest.fn(async () => undefined);
@@ -1072,6 +1074,46 @@ describe("enrichment phases and reruns", () => {
             where: { origin: "LOCAL", removedAt: null },
             data: { analysisStatus: "pending" },
         });
+    });
+
+    it("checks a refused key again before it looks up songs", async () => {
+        const { prisma, claimRedisPrimary, lastFmService } =
+            setupUnifiedEnrichmentMocks();
+        (claimRedisPrimary.set as jest.Mock).mockResolvedValue("OK");
+        const order: string[] = [];
+        const note = (step: string, answer: unknown) => async () => {
+            order.push(step);
+            return answer;
+        };
+        (lastFmService.refreshApiKey as jest.Mock).mockImplementation(
+            note("refresh", undefined),
+        );
+        (lastFmService.hasReadAccess as jest.Mock).mockImplementation(
+            note("known", false),
+        );
+        (lastFmService.getTrackInfo as jest.Mock).mockImplementation(
+            note("song", null),
+        );
+        (prisma.track.findMany as jest.Mock).mockImplementation(
+            async (query?: any) =>
+                query?.include?.album
+                    ? [
+                          {
+                              id: "new",
+                              title: "New",
+                              album: { artist: { name: "Artist" } },
+                          },
+                      ]
+                    : [],
+        );
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const enrichment = require("../unifiedEnrichment");
+        await enrichment.reRunMoodTagsOnly();
+
+        expect(order).toEqual(["refresh", "known", "song"]);
+        // Once before the tags are cleared, once before the lookups.
+        expect(lastFmService.verifyReadAccess).toHaveBeenCalledTimes(2);
     });
 
     it("runs a claimed full enrichment cycle without crashing when no pending artist/track rows exist", async () => {

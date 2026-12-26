@@ -405,6 +405,7 @@ export async function resetArtistsOnly(): Promise<{ count: number }> {
 export async function resetMoodTagsOnly(): Promise<{ count: number }> {
     if (!(await lastFmService.verifyReadAccess()))
         throw new LastFmAccessError("Last.fm cannot send mood tags");
+    await enrichmentFailureService.clearAllFailures("track");
     log.debug("Resetting ONLY mood tags...");
 
     const result = await prisma.track.updateMany({
@@ -773,6 +774,17 @@ async function enrichArtistsBatch(): Promise<number> {
     return processed;
 }
 
+/**
+ * An admin can change the key, or its owner can get Pro, while this process
+ * runs. Songs looked up with outdated knowledge would count as unknown.
+ */
+async function recheckLastFmKey(): Promise<void> {
+    await getSystemSettings(true);
+    await lastFmService.refreshApiKey();
+    if (!(await lastFmService.hasReadAccess()))
+        await lastFmService.verifyReadAccess();
+}
+
 /** Read a song from Last.fm. A key that may not read data finds no song. */
 async function loadTrackInfo(artistName: string, title: string) {
     try {
@@ -848,6 +860,8 @@ async function enrichTrackTagsBatch(): Promise<number> {
     log.debug(
         `[Track Tags] Processing ${tracks.length} tracks (concurrency: ${concurrency})...`,
     );
+
+    await recheckLastFmKey();
 
     // Use p-limit to control concurrency
     const limit = pLimit(concurrency);
