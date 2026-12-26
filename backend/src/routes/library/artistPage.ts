@@ -12,6 +12,7 @@ import { lastFmService } from "../../services/lastfm";
 import type { readLibraryArtist } from "../../services/libraryArtistReads";
 import { musicBrainzService } from "../../services/musicbrainz";
 import { getSimilarArtists } from "../../services/musicData/similarArtists";
+import { withinPageTime } from "../../services/musicData/sources";
 import { buildSimilarArtistCards } from "../../services/similarArtistCards";
 import { prisma } from "../../utils/db";
 import { toErrorMessage } from "../../utils/errors";
@@ -335,10 +336,12 @@ export async function loadSimilarArtists(artist: LibraryArtist, mbid: string) {
     if (hasCachedRows(cached)) return JSON.parse(cached);
     try {
         const cards = await buildSimilarArtistCards(
-            await getSimilarArtists(
-                isRealArtistMbid(mbid) ? mbid : "",
-                artist.name,
-                PAGE_ROWS,
+            await withinPageTime(() =>
+                getSimilarArtists(
+                    isRealArtistMbid(mbid) ? mbid : "",
+                    artist.name,
+                    PAGE_ROWS,
+                ),
             ),
         );
         await cacheRows(cacheKey, cards);

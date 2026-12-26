@@ -96,6 +96,12 @@ describe("lookUpSimilarArtists", () => {
         await expect(getSimilarArtists("", "Air")).resolves.toEqual([]);
     });
 
+    it("asks again after an empty list", async () => {
+        mockList.mockResolvedValueOnce([]);
+        await expect(lookUpSimilarArtists("", "Air")).resolves.toEqual([]);
+        await expect(lookUpSimilarArtists("", "Air")).resolves.toHaveLength(2);
+    });
+
     it("reports a Last.fm outage when Deezer knows nobody", async () => {
         mockLastFm.mockRejectedValue(new Error("down"));
         mockSearch.mockResolvedValue([]);

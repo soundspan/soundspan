@@ -9,6 +9,7 @@ import {
 } from "../services/metadata/catalogPersistence";
 import { musicBrainzService } from "../services/musicbrainz";
 import { getSimilarArtists } from "../services/musicData/similarArtists";
+import { withinPageTime } from "../services/musicData/sources";
 import { logger } from "../utils/logger";
 import { normalizeToArray } from "../utils/normalize";
 
@@ -104,7 +105,9 @@ export async function loadDiscoverySimilarArtists(
     const similar: { name: string; mbid?: string; url: string }[] =
         known.length > 0
             ? known
-            : await getSimilarArtists(mbid || "", artistName, SIMILAR_ARTISTS);
+            : await withinPageTime(() =>
+                  getSimilarArtists(mbid || "", artistName, SIMILAR_ARTISTS),
+              );
     return Promise.all(
         similar.slice(0, SIMILAR_ARTISTS).map(async (artist) => {
             const image = await resolveArtistImage({

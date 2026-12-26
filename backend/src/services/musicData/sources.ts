@@ -5,7 +5,10 @@
  */
 import { logger as rootLogger } from "../../utils/logger";
 import { redisClient } from "../../utils/redis";
+import { withinBudget } from "../../utils/withTimeout";
 import { LastFmAccessError } from "../lastfmAccess";
+
+const PAGE_WAIT_MS = 4000;
 
 const log = () => rootLogger.child("MusicData");
 
@@ -39,7 +42,26 @@ export async function askSources<Item>(
     return [];
 }
 
-/** Keep the answer of a service in Redis. A cache failure only costs a request. */
+/**
+ * Wait only briefly for data that a page can do without. A service that asks
+ * for a pause must not hold up the whole page. The lookup goes on and fills
+ * the cache for the next visit.
+ */
+export async function withinPageTime<Item>(
+    load: () => Promise<Item[]>,
+): Promise<Item[]> {
+    try {
+        return await withinBudget(load, Date.now() + PAGE_WAIT_MS);
+    } catch (error) {
+        log().debug("Music data came too late for the page", { error });
+        return [];
+    }
+}
+
+/**
+ * Keep the answer of a service in Redis. A cache failure only costs a request.
+ * An empty list is not kept, because it can stem from a problem of the service.
+ */
 export async function cached<Value>(
     key: string,
     ttlSeconds: number,
@@ -53,6 +75,7 @@ export async function cached<Value>(
         log().debug("Music data cache read failed", { error });
     }
     const value = await load();
+    if (Array.isArray(value) && value.length === 0) return value;
     try {
         await redisClient.setEx(cacheKey, ttlSeconds, JSON.stringify(value));
     } catch (error) {
