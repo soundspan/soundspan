@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Subsonic clients remove the song you selected.** In a playlist that also has TIDAL, YouTube Music or removed songs, a Subsonic client could delete a different song. It now removes the song at the position that the client shows, and the hidden songs stay in place (#1305).
-- **Subsonic clients keep the songs they cannot show.** Some clients save a changed playlist by replacing the whole list. That deleted its TIDAL, YouTube Music and removed songs. They now stay behind the song they followed, or go to the end if the client replaces every song.
+- **Subsonic clients keep the songs they cannot show.** Some clients save a changed playlist by replacing the whole list. That deleted its TIDAL, YouTube Music and removed songs. They now stay behind the song they followed. If that song is removed, they follow the nearest earlier song that is left. If the client replaces every song, they go to the end.
 - **Public playlists open in Subsonic clients.** They show their real owner and their cover, and only the owner can change them. Before, clients listed them as your own and could not open them. `songCount` in `getPlaylists` no longer counts songs that the client cannot see (#1305).
 - Subsonic album lists return starred albums. `type=starred` in `getAlbumList` and `getAlbumList2` was always empty (#1305).
 - Songs from `getAlbum` and album folders in `getMusicDirectory` include `albumGain` and `albumPeak` when the album is measured (#1305).
