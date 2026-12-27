@@ -219,7 +219,7 @@ Branch protection, not this workflow, decides which checks must pass before a me
 
 When the gate is on, the Backend Tests + Coverage job fails if any coverage total is below its floor. These repository variables control the gate:
 
-- `CI_ENFORCE_TEST_GATE`: the gate is on when the variable is unset or `true`. Any other value turns the gate off, and the job only reports coverage.
+- `CI_ENFORCE_TEST_GATE`: the gate is on when the variable is unset or `true` (upper or lower case). Any other value turns the gate off, and the job only reports coverage.
 - `COVERAGE_LINE_MIN`, `COVERAGE_BRANCH_MIN`, `COVERAGE_FUNCTION_MIN`, `COVERAGE_STATEMENT_MIN`: these override the floors that the workflow sets.
 
 ### Backend coverage artifacts

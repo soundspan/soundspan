@@ -4,7 +4,7 @@ Canonical index of the modernization review findings (F1–F53, plus F54 added o
 
 > **Read me first.**
 >
-> - **Status:** 29 findings are complete, 20 are partial and 5 are open. ✅ complete · 🟡 partial · ⬜ open or deferred.
+> - **Status:** 28 findings are complete, 21 are partial and 5 are open. ✅ complete · 🟡 partial · ⬜ open or deferred.
 > - **Titles and bodies are the original review.** They describe the code at the time of the review. Where the code has changed since, the **Current state** line of a finding says what is true.
 > - **Audit corrections are inline.** Where the audit corrected a count, severity, or premise, the finding carries an **Audit note** (✓ = re-verified against the tree here; "per audit" = relayed). Severity columns show `orig→recalibrated` where adjusted for this single-operator deployment.
 > - **Line numbers** in finding bodies were captured against the pre-#3 branch tree and may be off by a few lines on `main`.
@@ -35,7 +35,7 @@ The audit found **0 true false positives** but several packaging/measurement err
 | #10  | CI security scanning & supply-chain guardrails (Wave 0)           | 3 / 0 / 3       |
 | #11  | Secrets & credential storage hardening                            | 4 / 0 / 4       |
 | #12  | Request-path auth & egress hardening                              | 6 / 1 / 8       |
-| #13  | Background-job idempotency, retries & reconciler dedup            | 4 / 3 / 8       |
+| #13  | Background-job idempotency, retries & reconciler dedup            | 3 / 4 / 8       |
 | #14  | Backend error-handling unification & route god-file decomposition | 4 / 2 / 6       |
 | #15  | Type-safety ratchet (backend any + frontend strict + typed API)   | 0 / 2 / 2       |
 | #16  | Frontend consolidation, decomposition & render performance        | 0 / 4 / 5       |
@@ -81,7 +81,7 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 | [F18](#f18) | 🟡  | performance        | medium      | M   | low    |     | #17  | Soulseek downloads buffer whole files into heap; cleanup uses sync fs and audio streami…             |
 | [F19](#f19) | ✅  | idempotency        | high        | S   | low    |     | #13  | Discover processor swallows real failures (returns instead of throws), so Bull never re…             |
 | [F20](#f20) | ⬜  | idempotency        | high→medium | M   | low    |     | #13  | Discover Weekly batch creation has no per-(user, week) idempotency guard — double-trigg…             |
-| [F21](#f21) | ✅  | idempotency        | high        | M   | medium |     | #13  | Audio-analysis / vibe re-queue enqueues BEFORE flipping status and has no per-track ded…             |
+| [F21](#f21) | 🟡  | idempotency        | high        | M   | medium |     | #13  | Audio-analysis / vibe re-queue enqueues BEFORE flipping status and has no per-track ded…             |
 | [F22](#f22) | ✅  | idempotency        | high        | M   | low    |     | #11  | Helm Secret regenerates SESSION_SECRET / SETTINGS_ENCRYPTION_KEY / POSTGRES_PASSWORD on…             |
 | [F23](#f23) | 🟡  | idempotency        | high→medium | M   | medium |     | #13  | Download dedup rides on a JSON-path findFirst plus a 5-strategy heuristic cascade inste…             |
 | [F24](#f24) | 🟡  | idempotency        | high→medium | M   | low    |     | #13  | High-volume scan jobs enqueued from ~15 sites with no coalescing jobId, no attempts/bac…             |
@@ -569,9 +569,9 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ### F21 — Audio-analysis / vibe re-queue enqueues BEFORE flipping status and has no per-track dedup — crash window and duplicate sidecar work
 
-**✅ complete** · dimension: idempotency · severity: high · effort: M · risk: medium · epic: #13
+**🟡 partial** · dimension: idempotency · severity: high · effort: M · risk: medium · epic: #13
 
-> **Current state.** One Redis script reserves a track and adds it to the queue (`workers/enrichmentQueue.ts`), and the consumers claim tracks in the database (PRs #456, #566, #570). The admin endpoints in `routes/analysis.ts` still add jobs without a reservation.
+> **Current state.** One Redis script reserves a track and adds it to the queue (`workers/enrichmentQueue.ts`), and the consumers claim tracks in the database (PRs #456, #566, #570). The two manual audio-analysis endpoints in `routes/analysis.ts` still add jobs without a reservation, and one of them updates the status after that.
 
 **Files:** `backend/src/workers/unifiedEnrichment.ts:1336`, `backend/src/workers/unifiedEnrichment.ts:1350`, `backend/src/workers/unifiedEnrichment.ts:1402`, `backend/src/workers/unifiedEnrichment.ts:1414`
 
@@ -1294,13 +1294,13 @@ The most important architectural fact the issue-by-issue review never states: **
 | Centralized Bull queue registry                                | `workers/queues.ts`                                      |
 | Per-component multi-stage Dockerfiles + `docker-bake`          | `backend/Dockerfile`, `docker-bake.json`                 |
 
-**Strategic answer:** don't revamp, and don't ship churny PRs that split god-files now. (a) Lean into the kernel; (b) clear cheap cruft so the next reader/LLM isn't misled by phantom paths; and (c) **unify shared infra (retry / lock / error) _before_ any god-file split**.
+**Strategic answer:** don't revamp, and don't ship churny PRs that split god-files. (a) Lean into the kernel; (b) clear cheap cruft so the next reader/LLM isn't misled by phantom paths; and (c) **unify shared infra (retry / lock / error) _before_ any god-file split**.
 
 ### Tiered cleanup
 
-**NOW — a bundled "janitor PR" + a few small ones (XS–M, low risk, behavior-preserving).** Finished items of this list are left out:
+**FIRST — a bundled "janitor PR" + a few small ones (XS–M, low risk, behavior-preserving).** Finished items of this list are left out:
 
-- Delete dead **`analysisQueue`** (`workers/queues.ts:106`, defined never produced/consumed — confirm no sidecar producer), dead **`generateMoodTagMix`** (`programmaticPlaylists.ts:2568`, only its own test calls it), dead **`safeError`/`wrapNodeError`** (`utils/errors.ts`, 0 prod callers), and orphan UI **`MediaCard.tsx`** + **`PagedGridCarousel.tsx`** (0 imports).
+- Delete dead **`analysisQueue`** (`workers/queues.ts:106`, defined never produced/consumed — confirm no sidecar producer), dead **`generateMoodTagMix`** (`programmaticPlaylists.ts:2568`, only its own test calls it), dead **`wrapNodeError`** (`utils/errors.ts`, 0 prod callers), and orphan UI **`MediaCard.tsx`** + **`PagedGridCarousel.tsx`** (0 imports).
 - Unify the sidecar `from common.*` import root.
 - **Toast unification** (own PR): two systems mounted at once in `app/layout.tsx` (sonner + custom `toast-context`, ~26 files) → migrate to sonner, delete the custom context (F9).
 
@@ -1311,7 +1311,7 @@ The most important architectural fact the issue-by-issue review never states: **
 - Adopt npm **workspaces** (collapses the ~8 `tsc` pre-hooks + the `file:`-copy trap) — **F8/#8**, highest-leverage build-friction fix.
 - A thin `SidecarClient` to collapse the per-source streaming triplets — **F39/F43**, driven by a concrete new-source need, not preemptively.
 
-**LEAVE for the big-bang (or whenever the file is next touched):** the AIO single-stage image (its one-container simplicity is a real self-host feature), further orchestrator decomposition (`AudioPlaybackOrchestrator` has about 1,380 lines, see F5; keep extracting policies behind the component-test harness if it grows again, do **not** rewrite), routes-own-Prisma → repository layering (**F44**, only pays off folded into the error/retry unification), and the vibe-vocabulary/legacy-column changes (behavior changes needing eval + destructive migration, not refactors).
+**LEAVE for the big-bang (or whenever the file is next touched):** the AIO one-container image (its simplicity is a real self-host feature), further orchestrator decomposition (`AudioPlaybackOrchestrator` has about 1,380 lines, see F5; keep extracting policies behind the component-test harness if it grows again, do **not** rewrite), routes-own-Prisma → repository layering (**F44**, only pays off folded into the error/retry unification), and the vibe-vocabulary/legacy-column changes (behavior changes needing eval + destructive migration, not refactors).
 
 ### Two course-corrections
 

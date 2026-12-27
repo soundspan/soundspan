@@ -30,7 +30,7 @@ Do not switch between one container and separate containers during the migration
 
 ### What does not move
 
-- **Browser settings.** The player layout, volume and queue start fresh. Everyone must sign in again.
+- **Browser settings.** The player layout and the volume start fresh. Everyone must sign in again.
 - **The job queue.** Downloads and analysis jobs that were waiting in Lidify are lost. soundspan finds unfinished analysis again by itself.
 - **The mobile app.** Use the web app or a [Subsonic client](SUBSONIC_CLIENTS.md) instead.
 
@@ -98,7 +98,7 @@ root of the soundspan repository.
        gosu postgres $pg/pg_ctl -D /data/postgres -w stop'
    ```
 
-   The output must show `ALTER DATABASE`, `ALTER ROLE` and `server stopped`. If it does not, do not start soundspan. The Lidify data is unchanged, so you can start Lidify again.
+   The output must show `ALTER DATABASE`, `ALTER ROLE` and `server stopped`. If it does not, do not start soundspan. The Lidify data is unchanged, so you can start Lidify again. To repeat this step, use a fresh volume as in [If the library is empty](#if-the-library-is-empty).
 
 5. Start soundspan. The first start updates the database:
 
@@ -108,8 +108,8 @@ root of the soundspan repository.
 
 6. Continue with [After the migration](#after-the-migration).
 
-The stopped `lidify` container and its data are your backup. Keep both until you
-are sure that you do not need them.
+The stopped `lidify` container and its data are your backup of the database. Keep
+both until you are sure that you do not need them. They do not contain your music.
 
 ## Path B: Split stack
 
@@ -174,11 +174,17 @@ the root of the soundspan repository, in one terminal.
 
 ### 2. Create the soundspan settings
 
-1. Copy the Lidify settings. This command does not replace an existing `.env`:
+> **Warning:** These steps are for a new soundspan folder. If the folder already has
+> a file `.env`, stop. The commands below would remove the passwords of that
+> installation.
+
+1. Copy the Lidify settings:
 
    ```bash
-   test ! -e .env && cp "$BACKUP_DIR/lidify.env" .env
+   if [ -e .env ]; then echo "STOP: .env already exists"; else cp "$BACKUP_DIR/lidify.env" .env && echo "Copied"; fi
    ```
+
+   Continue only if the command prints `Copied`.
 
 2. Remove the values that do not fit soundspan. `DATABASE_URL` from the Lidify example file points at the wrong address, and soundspan would use it:
 
@@ -200,7 +206,13 @@ the root of the soundspan repository, in one terminal.
    printf '\nPOSTGRES_PASSWORD=%s\nINTERNAL_API_SECRET=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" >> .env
    ```
 
-5. Open `.env` and check `SESSION_SECRET` and `SETTINGS_ENCRYPTION_KEY`. Both need at least 32 characters. Keep a good encryption key as it is. Create a missing or short value with `openssl rand -base64 32`.
+5. Open `.env` and check `MUSIC_PATH`. It must be a full path that starts with `/`. If it is missing or starts with `./`, Lidify used a folder inside its own repository. Replace the value with the full path of that folder. This command shows it:
+
+   ```bash
+   docker inspect lidify_backend --format '{{range .Mounts}}{{if eq .Destination "/music"}}{{.Source}}{{end}}{{end}}'
+   ```
+
+6. In the same file, check `SESSION_SECRET` and `SETTINGS_ENCRYPTION_KEY`. Both need at least 32 characters. Keep a good encryption key as it is. Create a missing or short value with `openssl rand -base64 32`.
 
 ### 3. Restore the database
 
@@ -240,36 +252,72 @@ the root of the soundspan repository, in one terminal.
 
 ## Path C: Helm
 
-> **Warning:** This path changes the existing database in place. Rolling back the
-> Helm release does not undo that. Save the database with `pg_dump` first.
+> **Warning:** Do not run `helm upgrade` with the soundspan chart on your Lidify
+> release. The chart can start PostgreSQL in a different folder of the same volume,
+> or create a new encryption key. Install soundspan as a new release instead.
 
-> **Warning:** Do not use this path when the release runs in All-in-One mode
-> (`deploymentMode: aio`). The All-in-One container opens a database named
-> `soundspan` and ignores one named `lidify`.
+> **Warning:** This path was checked against the chart, but not on a cluster. Try it
+> with a copy of the database first.
 
-Keep the release name and the database names, so that the new release finds the
-existing volumes and data:
+The commands use the namespace of Lidify and the release name `soundspan`. Replace
+the parts in angle brackets.
 
-```bash
-helm upgrade lidify ./charts/soundspan \
-  --namespace <namespace> \
-  --reset-then-reuse-values \
-  --set deploymentMode=individual \
-  --set nameOverride=lidify \
-  --set secrets.postgresUser=lidifydb \
-  --set secrets.postgresDatabase=lidify
-```
+1. Stop the Lidify backend and its analyzers, so that nothing changes during the backup:
 
-`--reset-then-reuse-values` needs Helm 3.14 or newer. Do not use `--reuse-values`.
-It leaves out the default values that newer chart versions need, and the upgrade
-fails.
+   ```bash
+   kubectl -n <namespace> scale deployment <lidify-backend> <lidify-analyzers> --replicas=0
+   ```
 
-Run the command with `--dry-run=server` first. Compare the names of the
-PersistentVolumeClaims in the output with the existing ones. If they differ,
-soundspan starts with an empty database.
+2. Save the database. Use the database user and name of your Lidify release. The defaults of Lidify are `lidifydb` and `lidify`:
 
-If you use `secrets.existingSecret`, set the user and database names in that Secret
-instead.
+   ```bash
+   kubectl -n <namespace> exec <lidify-postgres-pod> -- \
+     pg_dump --no-owner --no-acl -U <user> <database> > lidify.sql
+   ```
+
+3. Check the backup. Do not continue unless this command prints `PostgreSQL database dump complete`:
+
+   ```bash
+   grep -o 'PostgreSQL database dump complete' lidify.sql
+   ```
+
+4. Create the file `lidify-migration.yaml`. It holds a secret, so do not commit it:
+
+   ```yaml
+   deploymentMode: individual
+   backend:
+     replicas: 0 # Keeps the database empty until the restore
+   music:
+     persistence:
+       existingClaim: <claim-with-your-music>
+   secrets:
+     settingsEncryptionKey: "<SETTINGS_ENCRYPTION_KEY of Lidify>"
+   ```
+
+   Leave the key out if soundspan [cannot use it](#check-the-encryption-key).
+
+5. Install soundspan without a running backend:
+
+   ```bash
+   helm install soundspan ./charts/soundspan --namespace <namespace> -f lidify-migration.yaml
+   ```
+
+6. Wait for the database, then restore the backup. The command must print `Restore complete`:
+
+   ```bash
+   kubectl -n <namespace> rollout status deployment/soundspan-postgresql
+   kubectl -n <namespace> exec -i deployment/soundspan-postgresql -- \
+     sh -c 'psql -q -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+     < lidify.sql > /dev/null && echo "Restore complete"
+   ```
+
+7. Start the backend. Use the same file again in every later upgrade, without `replicas: 0`:
+
+   ```bash
+   helm upgrade soundspan ./charts/soundspan --namespace <namespace> -f lidify-migration.yaml --set backend.replicas=1
+   ```
+
+This path does not move the cover images that Lidify stored.
 
 ## After the migration
 
@@ -279,11 +327,11 @@ instead.
    curl -fsS http://127.0.0.1:3030/api/webhooks/lidarr/verify
    ```
 
-   The reply contains `"service":"soundspan"`.
+   The reply contains `"service":"soundspan"`. Use your own port if you changed it. With Helm, run `kubectl -n <namespace> port-forward service/soundspan-frontend 3030:3030` in a second terminal first.
 
 2. Sign in with your Lidify account. Check that your playlists and the number of songs are right.
-3. If you use Lidarr, open the Lidarr settings on the Admin page. Replace an address such as `http://lidarr:8686` with one that soundspan can reach, for example `http://192.168.1.20:8686`. Save the settings, even if nothing changed. This updates the webhook in Lidarr.
-4. If the encryption key changed, enter all integration passwords and API keys again.
+3. If the encryption key changed, enter all integration passwords and API keys again.
+4. If you use Lidarr, open the Lidarr settings on the Admin page. Replace an address such as `http://lidarr:8686` with one that soundspan can reach, for example `http://192.168.1.20:8686`. Save the settings, even if nothing changed. This updates the address of the webhook in Lidarr. soundspan rejects webhook calls without a secret: see [Configure the Lidarr webhook secret](UPGRADING_TO_2.0.0.md#7-configure-the-lidarr-webhook-secret).
 5. Point mobile apps at the soundspan address. See [Subsonic clients](SUBSONIC_CLIENTS.md).
 
 ### If the library is empty
@@ -303,8 +351,11 @@ is still complete.
 
 ## Going back to Lidify
 
-Path A and Path B do not change the Lidify data. Everything you did in soundspan
-since the migration is missing in Lidify.
+The migration does not change the Lidify database. Everything you did in soundspan
+since then is missing in Lidify.
+
+> **Warning:** Both servers use the same music files. A song that you deleted in
+> soundspan is gone in Lidify too. Going back does not restore it.
 
 1. Stop soundspan. Use the Compose file of your path:
 
@@ -330,5 +381,5 @@ since the migration is missing in Lidify.
 
 3. If you use Lidarr, save the Lidarr settings in Lidify again.
 
-For Path C, restore the `pg_dump` backup into an empty database before you start
-Lidify.
+For Path C, scale the backend of soundspan to 0 and the Lidify deployments back
+to 1.
