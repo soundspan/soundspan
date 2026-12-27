@@ -11,13 +11,14 @@ import { encrypt } from "../../utils/encryption";
 
 const findUser = jest.fn();
 const findApiKey = jest.fn();
+const findAppPasswords = jest.fn();
 const comparePassword = jest.fn();
 
 jest.mock("../../utils/db", () => ({
     prisma: {
         user: { findUnique: (...args: unknown[]) => findUser(...args) },
         appPassword: {
-            findMany: jest.fn().mockResolvedValue([]),
+            findMany: () => findAppPasswords(),
             update: jest.fn().mockResolvedValue({}),
         },
         apiKey: {
@@ -132,6 +133,14 @@ async function failSignIns(count: number, params: Params): Promise<void> {
     }
 }
 
+/** Waits until a mock has run, and until the code after it has continued. */
+async function untilCalls(mock: jest.Mock, count: number): Promise<void> {
+    while (mock.mock.calls.length < count) {
+        await new Promise((resolve) => setImmediate(resolve));
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+}
+
 function abortStream(): Promise<void> {
     const { port } = server.address() as AddressInfo;
     const query = new URLSearchParams(withProtocol(rightPassword));
@@ -182,6 +191,7 @@ describe("Subsonic sign-in rate limit", () => {
             }),
         );
         findApiKey.mockResolvedValue(null);
+        findAppPasswords.mockResolvedValue([]);
         runDummyBcrypt.mockResolvedValue(undefined);
         comparePassword.mockImplementation(
             async (provided: string) => provided === "correct-password",
@@ -371,23 +381,21 @@ describe("Subsonic sign-in rate limit", () => {
         const hashes = new Promise<void>((resolve) => {
             finishHashes = resolve;
         });
-        let started = 0;
-        const allStarted = new Promise<void>((resolve) => {
-            runDummyBcrypt.mockImplementation(() => {
-                started += 1;
-                if (started === ACCOUNT_LIMIT) resolve();
-                return hashes;
-            });
-        });
+        runDummyBcrypt.mockReturnValue(hashes);
         const wrongGuesses = Array.from({ length: ACCOUNT_LIMIT }, () =>
             signIn({ u: "alice", t: "bad", s: salt }),
         );
-        await allStarted;
+        await untilCalls(runDummyBcrypt, ACCOUNT_LIMIT);
+        findUser.mockRejectedValueOnce(new Error("database unavailable"));
+        const brokenCheck = get("/ping", { u: "alice", t: "x", s: salt });
+        const brokenStatus = brokenCheck.then(({ status }) => status);
+        await untilCalls(findUser, ACCOUNT_LIMIT + 1);
 
         const rightGuess = signIn({ u: "alice", t: token, s: salt });
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await untilCalls(findAppPasswords, ACCOUNT_LIMIT + 1);
         finishHashes();
 
+        expect(await brokenStatus).toBe(500);
         const failures = await Promise.all(wrongGuesses);
         expect(
             failures.every(({ error }) => error?.code === WRONG_CREDENTIALS),
@@ -402,5 +410,28 @@ describe("Subsonic sign-in rate limit", () => {
         const other = await signIn({ ...rightPassword, u: `${start}2` });
 
         expect(other.status).toBe("ok");
+    });
+
+    it("does not let a stalled check hold up others at the address", async () => {
+        let finishStalled = (_user: null): void => undefined;
+        findUser.mockReturnValueOnce(
+            new Promise((resolve) => {
+                finishStalled = resolve;
+            }),
+        );
+        const stalled = signIn(wrongPassword);
+        await untilCalls(findUser, 1);
+        jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] });
+        try {
+            const other = signIn({ ...rightPassword, u: "bob" });
+            await untilCalls(comparePassword, 1);
+            jest.advanceTimersByTime(5_000);
+
+            expect((await other).status).toBe("ok");
+        } finally {
+            jest.useRealTimers();
+            finishStalled(null);
+        }
+        expect((await stalled).error?.code).toBe(WRONG_CREDENTIALS);
     });
 });

@@ -29,6 +29,8 @@ const ACCOUNT_FAILURE_LIMIT = 30;
 // Bounds one address that tries many accounts. Four accounts whose apps still
 // use an old password leave attempts for everyone else in the household.
 const ADDRESS_FAILURE_LIMIT = 150;
+// A stalled check must not hold up the other clients behind one address.
+const MAX_WAIT_FOR_EARLIER_MS = 5_000;
 const BLOCKED_MESSAGE =
     "Too many failed sign-in attempts. Try again in 15 minutes.";
 
@@ -160,8 +162,30 @@ async function recordSignInFailure(req: Request): Promise<boolean> {
     return addressLimit.recordFailure(req);
 }
 
-/** The latest unanswered sign-in of each address in this process. */
+/** The latest sign-in of each address that is not counted yet. */
 const latestSignIns = new Map<string, Promise<unknown>>();
+
+/** Waits until an earlier sign-in is counted, for a limited time. */
+async function waitForEarlier(earlier: Promise<unknown>): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, MAX_WAIT_FOR_EARLIER_MS);
+    });
+    await Promise.race([Promise.allSettled([earlier]), deadline]);
+    clearTimeout(timer);
+}
+
+/** Resolves to null for a right credential, else as recordSignInFailure. */
+async function countSignIn(
+    req: Request,
+    failed: Promise<boolean>,
+    earlier: Promise<unknown> | undefined,
+): Promise<boolean | null> {
+    // A check that throws keeps its place, so later sign-ins still wait.
+    await Promise.allSettled([failed]);
+    if (earlier) await waitForEarlier(earlier);
+    return (await failed) ? recordSignInFailure(req) : null;
+}
 
 /**
  * Counts a sign-in if it failed, and resolves to true when the client must be
@@ -177,15 +201,12 @@ export async function settleSignIn(
     failed: Promise<boolean>,
 ): Promise<boolean> {
     const address = addressKey(req);
-    const earlier = latestSignIns.get(address);
-    const settled = Promise.allSettled([failed, earlier]).then(async () =>
-        (await failed) ? recordSignInFailure(req) : isSignInBlocked(req),
-    );
-    latestSignIns.set(address, settled);
+    const counted = countSignIn(req, failed, latestSignIns.get(address));
+    latestSignIns.set(address, counted);
     try {
-        return await settled;
+        return (await counted) ?? (await isSignInBlocked(req));
     } finally {
-        if (latestSignIns.get(address) === settled) {
+        if (latestSignIns.get(address) === counted) {
             latestSignIns.delete(address);
         }
     }

@@ -231,8 +231,12 @@ Two limits apply to failed sign-ins on `/rest` in a 15-minute window:
   limit is reached.
 
 If all clients appear to come from one address, they share the limit of 150.
-Check that your proxy sends `X-Forwarded-For` and that `TRUST_PROXY_HOPS`
-matches your proxy chain.
+Check that your reverse proxy sends `X-Forwarded-For`.
+
+> **Warning:** Address limits need a reverse proxy in front of soundspan and the
+> correct `TRUST_PROXY_HOPS`. Count only your reverse proxies, not the soundspan
+> frontend. A client that reaches the frontend port directly can send a forged
+> `X-Forwarded-For` and get a new budget for each address.
 
 ## OIDC and App-Password Security
 
