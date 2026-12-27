@@ -273,10 +273,39 @@ describe("Lidarr webhook setup", () => {
             new URL(url).hostname,
             sentHeaders(webhook)[0].value,
         ]);
-        expect(sent).toEqual([
-            ["lidarr", "first"],
-            ["moved", "second"],
-        ]);
+        expect(sent[0]).toEqual(["lidarr", "first"]);
+        expect(sent.at(-1)).toEqual(["moved", "second"]);
+    });
+
+    it("repairs the webhook when another replica saved during the update", async () => {
+        lidarrHasWebhook([]);
+        mockAxios.put.mockImplementationOnce(async () => {
+            mockStored = { ...mockStored, lidarrWebhookSecret: "enc:newer" };
+            return { data: {} };
+        });
+        await save({ ...lidarrForm, lidarrWebhookSecret: "older" });
+
+        const secrets = mockAxios.put.mock.calls.map(
+            ([, webhook]) => sentHeaders(webhook)[0].value,
+        );
+        expect(secrets).toEqual(["older", "newer"]);
+    });
+
+    it("gives up when the settings never stop changing", async () => {
+        lidarrHasWebhook([]);
+        let change = 0;
+        mockAxios.put.mockImplementation(async () => {
+            change += 1;
+            mockStored = {
+                ...mockStored,
+                lidarrWebhookSecret: `enc:s${change}`,
+            };
+            return { data: {} };
+        });
+        await save(lidarrForm);
+
+        expect(mockAxios.put).toHaveBeenCalledTimes(3);
+        expect(loggedText()).toContain("Webhook setup failed");
     });
 
     it("accepts a secret that another replica stored a moment ago", async () => {

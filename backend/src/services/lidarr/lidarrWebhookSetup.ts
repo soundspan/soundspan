@@ -13,6 +13,7 @@ const log = logger.child("LidarrWebhook");
 const REQUEST_TIMEOUT_MS = 10_000;
 // The web app gives up on a save after 15 seconds.
 const RESPONSE_WAIT_MS = 5_000;
+const MAX_SYNC_ROUNDS = 3;
 const SECRET_BYTES = 32;
 const SECRET_MAX_LENGTH = 1_024;
 const SECRET_HEADER = "x-webhook-secret";
@@ -39,6 +40,10 @@ type WebhookHeader = z.infer<typeof headersSchema>[number];
 interface LidarrConnection {
     url: string;
     apiKey: string;
+}
+
+interface WebhookTarget extends LidarrConnection {
+    secret: string | null;
 }
 
 function readField(notification: LidarrNotification, name: string): unknown {
@@ -225,23 +230,45 @@ function failureDetails(cause: unknown) {
     return { name, code, status: response?.status };
 }
 
-async function syncWebhook(): Promise<void> {
-    await createMissingSecret();
-    // One read for all three: a secret must not go to an earlier address.
+/** Read address, key and secret at once: a secret must not go to an earlier address. */
+async function readTarget(): Promise<WebhookTarget | null> {
     const settings = await readSettings();
     const apiKey = decryptStored(settings?.lidarrApiKey);
-    if (!settings?.lidarrEnabled || !settings.lidarrUrl || !apiKey) return;
+    if (!settings?.lidarrEnabled || !settings.lidarrUrl || !apiKey) return null;
+    return {
+        url: settings.lidarrUrl,
+        apiKey,
+        secret: readSecret(settings.lidarrWebhookSecret),
+    };
+}
 
-    const connection = { url: settings.lidarrUrl, apiKey };
-    const secret = readSecret(settings.lidarrWebhookSecret);
-    const existing = await findWebhook(connection);
-    const saved = await saveWebhook(connection, existing, secret);
+async function sendWebhook(target: WebhookTarget): Promise<void> {
+    const existing = await findWebhook(target);
+    const saved = await saveWebhook(target, existing, target.secret);
     log.debug(existing ? "Webhook updated" : "Webhook created");
-    if (secret && dropsHeaders(saved)) {
+    if (target.secret && dropsHeaders(saved)) {
         log.warn(
             "This Lidarr version cannot send the webhook secret, so its calls are rejected. Update Lidarr to 2.9.4 or later, then save the Lidarr settings again.",
         );
     }
+}
+
+/**
+ * Send the webhook until it matches the saved settings. Another replica can save
+ * and finish while this one waits for Lidarr, and this write would then put back
+ * the old secret.
+ */
+async function syncWebhook(): Promise<void> {
+    await createMissingSecret();
+    let target = await readTarget();
+    for (let round = 0; target && round < MAX_SYNC_ROUNDS; round += 1) {
+        await sendWebhook(target);
+        const latest = await readTarget();
+        if (latest?.url === target.url && latest.secret === target.secret)
+            return;
+        target = latest;
+    }
+    if (target) throw new Error("The Lidarr settings kept changing");
 }
 
 let lastSetup: Promise<void> = Promise.resolve();
