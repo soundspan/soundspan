@@ -33,6 +33,21 @@ Connect soundspan to Lidarr to request/download new music and trigger imports.
 4. Set Lidarr API key (Lidarr → Settings → General)
 5. Test and save
 
+Use Lidarr 2.9.4 or later. The first stable version that works is 2.9.6.
+
+### The webhook
+
+When you save the settings with Lidarr enabled, soundspan creates or updates a webhook with its own name in Lidarr. The setup wizard does the same if its connection test succeeds. Lidarr uses the webhook to report downloads that started, finished or failed. You do not need to add anything in Lidarr.
+
+- soundspan creates a random secret and stores it encrypted. Lidarr sends it with each call in the `x-webhook-secret` header. soundspan rejects calls without the correct secret.
+- soundspan never shows or logs the secret. Lidarr shows it to its own admins in the settings of the webhook.
+- Each save sends the stored secret to Lidarr again. Other headers that you add to the webhook in Lidarr stay.
+- Lidarr versions before 2.9.4 cannot send the header, so soundspan rejects their calls. Update Lidarr, then save the settings again.
+
+If the setup fails, soundspan still saves your settings and logs `Webhook setup failed`. Make sure that Lidarr can reach the [callback URL](#networking-note), then save again.
+
+To set your own secret, send `lidarrWebhookSecret` to `POST /api/system-settings`. Use up to 1024 ASCII characters. Send `null` to replace it with a random one. WARNING: while `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` is set, `null` only removes the secret, and soundspan then accepts calls from anyone.
+
 ### Your files and downloads in Lidarr
 
 - soundspan never asks Lidarr to delete an artist's files. When you delete an artist in soundspan, Lidarr stops managing it, and only the files of its scanned tracks are deleted.
@@ -40,7 +55,7 @@ Connect soundspan to Lidarr to request/download new music and trigger imports.
 
 ### Networking note
 
-Lidarr must reach the soundspan callback URL.
+Lidarr must reach the soundspan callback URL. Lidarr calls it before it accepts a new webhook.
 
 - AIO: default callback uses `host.docker.internal:3030`
 - Split stack: usually `http://backend:3006` on compose network

@@ -1030,7 +1030,10 @@
                     "soulseekRuntime.test.ts",
                     "webhooksRuntime.test.ts"
                 ],
-                "backend_contract": []
+                "backend_contract": [
+                    "lidarrWebhookFailClosed.test.ts",
+                    "lidarrWebhookSetup.test.ts"
+                ]
             }
         },
         {
