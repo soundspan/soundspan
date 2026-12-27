@@ -276,6 +276,8 @@ services:
             STREAMING_ENGINE_MODE: ${STREAMING_ENGINE_MODE:-}
             # Exposed to the browser; leave empty by default so the app uses /api via rewrites.
             NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+            # Only for the startup log. The build argument above sets the mode.
+            NEXT_PUBLIC_API_PATH_MODE:
             NEXT_PUBLIC_LISTEN_TOGETHER_ALLOW_POLLING: ${NEXT_PUBLIC_LISTEN_TOGETHER_ALLOW_POLLING:-false}
             # Next-served documents start in report-only CSP mode.
             CSP_ENFORCE: ${CSP_ENFORCE:-false}

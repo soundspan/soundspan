@@ -238,7 +238,7 @@ test("accepts a variable that reaches every container that reads it", () => {
     const root = createFixture({
         ".env.example": "# FORWARDED=1\n",
         "backend/src/config.ts": "process.env.FORWARDED;",
-        "docs/ENVIRONMENT_VARIABLES.md": "`FORWARDED`\n",
+        "docs/ENVIRONMENT_VARIABLES.md": "| `FORWARDED`\n",
         ...composeFixture({
             aio: "      - FORWARDED\n",
             backend: "      FORWARDED:\n",
@@ -257,7 +257,7 @@ test("rejects a variable that only comments and .env.example mention", () => {
     const root = createFixture({
         ".env.example": "MENTIONED=1\n",
         "backend/src/config.ts": "process.env.MENTIONED;",
-        "docs/ENVIRONMENT_VARIABLES.md": "`MENTIONED`\n",
+        "docs/ENVIRONMENT_VARIABLES.md": "| `MENTIONED`\n",
         ...composeFixture({
             aio: "      # - MENTIONED\n      - OTHER=1 # MENTIONED=1\n",
             backend: "      # MENTIONED: ${MENTIONED}\n",
@@ -288,7 +288,8 @@ test("reports the one container and the documentation that a variable misses", (
         ".env.example": "",
         "backend/src/config.ts":
             "process.env.API_ONLY;\nprocess.env.UNDOCUMENTED;",
-        "docs/ENVIRONMENT_VARIABLES.md": "`API_ONLY` and UNDOCUMENTED\n",
+        "docs/ENVIRONMENT_VARIABLES.md":
+            "| `API_ONLY` |\n\nSee `UNDOCUMENTED`.\n",
         ...composeFixture({
             aio: "      - API_ONLY\n      - UNDOCUMENTED\n",
             backend: "      API_ONLY:\n      UNDOCUMENTED:\n",
@@ -318,7 +319,7 @@ test("tells a fixed value and a wrong host variable from a missing one", () => {
     const root = createFixture({
         ".env.example": "# RETENTION=90\n",
         "backend/src/config.ts": "process.env.RETENTION;",
-        "docs/ENVIRONMENT_VARIABLES.md": "`RETENTION`\n",
+        "docs/ENVIRONMENT_VARIABLES.md": "| `RETENTION`\n",
         ...composeFixture({
             aio: "      - RETENTION\n",
             backend: "      RETENTION: 90\n",
@@ -345,7 +346,7 @@ test("requires a browser setting as a build argument, not at run time", () => {
     const compose = (block) => `services:\n  frontend:\n${block}  soundspan:\n`;
     const files = {
         ".env.example": "",
-        "docs/ENVIRONMENT_VARIABLES.md": "`NEXT_PUBLIC_FLAG`\n",
+        "docs/ENVIRONMENT_VARIABLES.md": "| `NEXT_PUBLIC_FLAG`\n",
         "docker-compose.aio.yml":
             "services:\n  soundspan:\n    build:\n      args:\n        NEXT_PUBLIC_FLAG:\n",
         "frontend/lib/socket.ts": "process.env.NEXT_PUBLIC_FLAG;",
@@ -379,7 +380,7 @@ test("accepts a renamed host variable only for its own container", () => {
     const root = createFixture({
         ".env.example": "# AUDIO_ANALYSIS_WORKERS=2\n",
         "docs/ENVIRONMENT_VARIABLES.md":
-            "`audio-analyzer:NUM_WORKERS` `MODEL_IDLE_TIMEOUT`\n",
+            "| `audio-analyzer:NUM_WORKERS` `MODEL_IDLE_TIMEOUT`\n",
         "docker-compose.yml":
             "services:\n  audio-analyzer:\n    environment:\n      NUM_WORKERS: ${AUDIO_ANALYSIS_WORKERS:-2}\n      MODEL_IDLE_TIMEOUT: ${OTHER_IDLE_TIMEOUT:-300}\n",
         "docker-compose.aio.yml":
