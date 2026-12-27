@@ -263,9 +263,9 @@ copy first, and plan these points:
 
 - **Backup.** Wait until all Lidify backend and analyzer pods are gone before you run `pg_dump`. The file contains API keys, so keep it private.
 - **New release.** Install soundspan as a second release with `deploymentMode: individual` and `backend.replicas: 0`. The backend must not run before the restore. Do not use the All-in-One mode for this.
-- **Encryption key.** Set `secrets.settingsEncryptionKey` to the key of Lidify. See [Check the encryption key](#check-the-encryption-key).
+- **Encryption key.** Set `secrets.settingsEncryptionKey` to the key of Lidify if soundspan accepts it. Otherwise leave the value empty, and the chart creates a new key. See [Check the encryption key](#check-the-encryption-key).
 - **Music.** Set `music.persistence.existingClaim` to the claim that holds your music.
-- **First start.** The database update can take longer than the liveness probe of the backend allows. A restart in the middle can leave a failed update, and you must then restore again. Measure the time with your copy. PostgreSQL also needs free space for about twice the size of the database during the update.
+- **First start.** The database update can take longer than the liveness probe of the backend allows. A restart in the middle can leave a failed update. The simplest way out is to restore into an empty database again. Measure the time with your copy. PostgreSQL also needs free space for about twice the size of the database during the update.
 - **Analysis.** Enable `audioAnalyzer` and `vibeProviderDclap` if you want new songs to be analyzed.
 - **Lidarr.** Set `SOUNDSPAN_CALLBACK_URL` in `backend.env` to an address that Lidarr can reach.
 
