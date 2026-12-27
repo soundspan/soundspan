@@ -73,6 +73,25 @@ describe("metrics endpoint", () => {
             .expect(429);
     });
 
+    it("accepts the default proxy policy without a limiter error", async () => {
+        const consoleError = jest
+            .spyOn(console, "error")
+            .mockImplementation(() => undefined);
+        try {
+            const app = createApp({ token: "scrape-token" });
+            app.set("trust proxy", true);
+
+            await request(app)
+                .get("/metrics")
+                .set("Authorization", "Bearer scrape-token")
+                .expect(200);
+
+            expect(consoleError).not.toHaveBeenCalled();
+        } finally {
+            consoleError.mockRestore();
+        }
+    });
+
     it("fails closed when no token is configured", async () => {
         await request(createApp({})).get("/metrics").expect(401);
     });
