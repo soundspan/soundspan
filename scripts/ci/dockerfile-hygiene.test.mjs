@@ -869,6 +869,7 @@ test("8i. All-in-One compose resolves the DCLAP port and model idle limits", () 
         DCLAP_HTTP_PORT: "8192",
     });
     assert.equal(custom.VIBE_PROVIDER_URL, "http://localhost:8192");
+    assert.equal(custom.DCLAP_HTTP_PORT, "8192");
     assert.equal(custom.MODEL_IDLE_TIMEOUT, "60");
     assert.equal(
         render({ AUDIO_MODEL_IDLE_TIMEOUT: "60", MODEL_IDLE_TIMEOUT: "0" })

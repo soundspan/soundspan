@@ -1,7 +1,7 @@
 /**
  * Deliberate gaps that check-env-docs.mjs accepts, each with its reason.
  *
- * A surface is the text that the check prints after "missing in". Remove an
+ * A surface is the text that the check prints after "missing or fixed in". Remove an
  * entry when the check reports it as unused.
  */
 
@@ -11,8 +11,42 @@ const AIO = "docker-compose.aio.yml:soundspan";
 const BACKEND = "docker-compose.yml:backend";
 const WORKER = "docker-compose.yml:backend-worker";
 const FRONTEND = "docker-compose.yml:frontend";
+const TIDAL = "docker-compose.yml:tidal-streamer";
+const YTMUSIC = "docker-compose.yml:ytmusic-streamer";
+const ANALYZER = "docker-compose.yml:audio-analyzer";
+const DCLAP = "docker-compose.yml:vibe-provider-dclap";
 
 export const EXCEPTIONS = Object.freeze([
+    {
+        reason: "Compose fixes the path in the container and mounts the host folder there.",
+        surfaces: [BACKEND, WORKER, TIDAL, YTMUSIC, ANALYZER, DCLAP],
+        names: ["MUSIC_PATH"],
+    },
+    {
+        reason: "Compose fixes the address of its own database and Redis. DATABASE_URL selects an external database.",
+        surfaces: [BACKEND, WORKER, ANALYZER],
+        names: ["POSTGRES_HOST", "POSTGRES_PORT", "REDIS_URL"],
+    },
+    {
+        reason: "Compose fixes the port that it publishes and the folder that it mounts as a volume.",
+        surfaces: [BACKEND],
+        names: ["PORT", "TRANSCODE_CACHE_PATH"],
+    },
+    {
+        reason: "Compose fixes the folder that it mounts as a volume.",
+        surfaces: [TIDAL],
+        names: ["TIDDL_PATH"],
+    },
+    {
+        reason: "Compose fixes the folder that it mounts as a volume.",
+        surfaces: [YTMUSIC],
+        names: ["DATA_PATH"],
+    },
+    {
+        reason: "This service is always the worker.",
+        surfaces: [WORKER],
+        names: ["BACKEND_PROCESS_ROLE"],
+    },
     {
         reason: "Only the HTTP API uses it. The dedicated worker serves no API requests, sign-ins, streams or sockets.",
         surfaces: [WORKER],
@@ -151,12 +185,7 @@ export const EXCEPTIONS = Object.freeze([
     },
     {
         reason: "The name is too general to take from the host. LOG_LEVEL=debug has the same effect.",
-        surfaces: [
-            "docker-compose.yml:audio-analyzer",
-            "docker-compose.yml:tidal-streamer",
-            "docker-compose.yml:vibe-provider-dclap",
-            AIO,
-        ],
+        surfaces: [ANALYZER, TIDAL, DCLAP, AIO],
         names: ["DEBUG"],
     },
     {
@@ -175,8 +204,8 @@ export const EXCEPTIONS = Object.freeze([
         names: ["CUDA_VISIBLE_DEVICES"],
     },
     {
-        reason: "A local variable of the All-in-One start script, set from STREAMING_ENGINE_MODE.",
-        surfaces: [DOCS, AIO],
+        reason: "A local variable of the All-in-One and frontend start scripts, set from STREAMING_ENGINE_MODE.",
+        surfaces: [DOCS, AIO, FRONTEND],
         names: ["ENGINE_MODE"],
     },
 ]);

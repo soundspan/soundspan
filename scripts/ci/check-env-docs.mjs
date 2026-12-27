@@ -4,12 +4,14 @@
  * Requires every environment variable that shipped code reads to be documented
  * and to reach each container that runs the code, in both Compose stacks.
  *
- * Only an entry in the environment or build arguments of a service counts. A
- * comment or a line in .env.example does not. In addition, every setting that
+ * Only an entry in the environment or build arguments of a service counts, and
+ * only when the host can set its value. A comment or a line in .env.example does
+ * not. In addition, every setting that
  * .env.example offers must be one that a Compose file takes from the host.
  *
  * The scan sees static names only. It follows the shared Python helpers and
- * names held in a constant of the same file, but not names built at run time.
+ * names held in a constant of the same file, but not destructured names or names
+ * built at run time.
  *
  * Deliberate gaps belong in env-docs-exceptions.mjs, with a reason.
  */
@@ -206,7 +208,7 @@ function javascriptEnvReads(source) {
 /** Reads such as os.getenv(FLAG_NAME), where the file sets FLAG_NAME = "NAME". */
 function pythonIndirectReads(source) {
     const reads = source.matchAll(
-        /\bos\.(?:getenv|environ\.get)\s*\(\s*(?<constant>[A-Za-z_]\w*)\s*[,)]/g,
+        /\b(?:os\.getenv|os\.environ\.get|env_int|env_float)\s*\(\s*(?<constant>[A-Za-z_]\w*)\s*[,)]/g,
     );
     return [...reads].flatMap(({ groups }) =>
         matchNames(source, [
@@ -243,6 +245,11 @@ const SCANS = Object.freeze([
     { root: "services", extensions: [".py"], findReads: pythonEnvReads },
     { root: "backend/databaseUrl.js", findReads: javascriptEnvReads },
     { root: "backend/docker-entrypoint.sh", findReads: shellEnvReads },
+    { root: "frontend/docker-entrypoint.sh", findReads: shellEnvReads },
+    {
+        root: "services/ytmusic-streamer/docker-entrypoint.sh",
+        findReads: shellEnvReads,
+    },
     { root: "Dockerfile", findReads: shellEnvReads },
 ]);
 
@@ -316,7 +323,7 @@ function variablesByContainer(composeFiles) {
 function receives(blocks, name) {
     if (blocks === undefined) return false;
     const isBuildTime = name.startsWith("NEXT_PUBLIC_");
-    return (isBuildTime ? blocks.args : blocks.environment).has(name);
+    return (isBuildTime ? blocks.args : blocks.environment).get(name) === true;
 }
 
 /** Settings offered by .env.example that no Compose file takes from the host. */
@@ -396,7 +403,7 @@ export function analyzeEnvDocs(gaps, exceptions = EXCEPTIONS) {
 }
 
 function gapLine(gap) {
-    return `${gap.name}: read at ${gap.locations.join(", ")}; missing in ${gap.missingSurfaces.join(", ")}`;
+    return `${gap.name}: read at ${gap.locations.join(", ")}; missing or fixed in ${gap.missingSurfaces.join(", ")}`;
 }
 
 /** Turn a result into the lines for stdout and stderr. */

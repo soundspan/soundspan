@@ -40,9 +40,10 @@ Status labels:
 ## How Compose Passes These Settings
 
 - Set a value in the `.env` file next to the Compose file, or in the shell that runs `docker compose`. Then recreate the containers with `docker compose up -d`. A restart alone keeps the old values.
-- Both Compose files pass each setting to every container in its "Used In Container(s)" column. Exceptions are stated in the row.
-- Settings with a listed Compose default always have a value in the container. All other settings are absent until you set them, so the default of the application applies.
-- An empty value is not the same as no value. For example, `TRACK_REMOVAL_RETENTION_DAYS=` stops the backend, and `YTMUSIC_SPOOL_MAX_BYTES=` stops the YouTube Music sidecar. Delete the line or comment it out to use the default.
+- Both Compose files pass each setting to every container in its "Used In Container(s)" column, unless its row says otherwise.
+- The Compose files fix the paths and addresses inside the containers: `MUSIC_PATH` (your value selects the host folder), `TRANSCODE_CACHE_PATH`, `TIDDL_PATH`, `DATA_PATH`, `REDIS_URL`, `POSTGRES_HOST` and the internal ports. To change one, use a Compose override file.
+- When you do not set a value, the container gets the default of the Compose file, an empty value or no value. Each of these gives the default in the table.
+- Do not set an empty value yourself. Some settings reject it. For example, `TRACK_REMOVAL_RETENTION_DAYS=` stops the backend, and `YTMUSIC_SPOOL_MAX_BYTES=` stops the YouTube Music sidecar. Delete the line or comment it out to use the default.
 
 ## Container Map
 

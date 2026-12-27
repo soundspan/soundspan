@@ -42,10 +42,15 @@ function interpolatedNames(text) {
 /** One entry of an environment or args block, or null for any other line. */
 function parseEntry(text) {
     const list = text.match(LIST_ENTRY);
-    if (list) return { name: list[2], isNull: list[3] === undefined };
+    if (list)
+        return { name: list[2], isNull: list[3] === undefined, value: list[3] };
     const mapping = text.match(MAPPING_ENTRY);
     if (mapping)
-        return { name: mapping[1], isNull: YAML_NULLS.has(mapping[2]) };
+        return {
+            name: mapping[1],
+            isNull: YAML_NULLS.has(mapping[2]),
+            value: mapping[2],
+        };
     return null;
 }
 
@@ -78,8 +83,9 @@ function isDirectEntry(parent, indent) {
 /**
  * Parse a Compose file.
  *
- * `services` maps each service to the names in its `environment` and in its
- * build arguments, `args`. `hostNames` holds every name that the file takes from
+ * `services` maps each service to its `environment` and its build arguments,
+ * `args`. Both map a name to true when the host can set it, and to false when
+ * the file fixes its value. `hostNames` holds every name that the file takes from
  * the host, by interpolation or by a null-form entry. Comments count for neither.
  */
 export function parseComposeEnvironment(source) {
@@ -95,14 +101,16 @@ export function parseComposeEnvironment(source) {
             if (!isDirectEntry(parents.at(-1), line.indent)) continue;
             const entry = parseEntry(line.text);
             if (entry === null) continue;
-            services.get(parents[1].key)[block].add(entry.name);
+            const isFromHost =
+                entry.isNull || interpolatedNames(entry.value).length > 0;
+            services.get(parents[1].key)[block].set(entry.name, isFromHost);
             if (entry.isNull) hostNames.add(entry.name);
             continue;
         }
         const key = line.text.match(/^["']?([\w.-]+)["']?:/)?.[1];
         if (key === undefined) continue;
         if (parents.length === 1 && parents[0].key === "services")
-            services.set(key, { args: new Set(), environment: new Set() });
+            services.set(key, { args: new Map(), environment: new Map() });
         parents.push({ indent: line.indent, key });
     }
     return { hostNames, services };
