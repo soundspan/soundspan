@@ -1,4 +1,5 @@
 import type {
+    ClientRateLimitInfo,
     IncrementResponse,
     Logger as ExpressRateLimitLogger,
     Options as ExpressRateLimitOptions,
@@ -38,6 +39,13 @@ end
 local totalHits = redis.call("INCR", KEYS[1])
 return { totalHits, timeToExpire }
 `.trim();
+const READ_SCRIPT = `
+local timeToExpire = redis.call("PTTL", KEYS[1])
+if timeToExpire <= 0 then
+    return { 0, 0 }
+end
+return { tonumber(redis.call("GET", KEYS[1])), timeToExpire }
+`.trim();
 
 type RedisCommandOptions = Readonly<{
     timeout?: number;
@@ -65,6 +73,9 @@ export type RedisRateLimitOptions = Readonly<{
     now?: () => number;
     fallback?: RateLimitFallback;
 }>;
+
+/** A store whose counters can be read without counting a hit. */
+export type ReadableRateLimitStore = Store & Required<Pick<Store, "get">>;
 
 type FailureReporter = (error: unknown) => void;
 type ResolvedRateLimitOptions = Readonly<{
@@ -113,16 +124,32 @@ function normalizeReplyInteger(value: unknown, field: string): number {
     return parsed;
 }
 
-function parseIncrementReply(reply: unknown): IncrementResponse {
+function parseCounterReply(
+    reply: unknown,
+    minimumHits: number,
+): IncrementResponse {
     if (!Array.isArray(reply) || reply.length !== 2) {
         throw new TypeError("Redis returned an invalid rate-limit reply");
     }
     const totalHits = normalizeReplyInteger(reply[0], "hit count");
     const ttlMs = normalizeReplyInteger(reply[1], "expiry");
-    if (totalHits < 1 || ttlMs < 0) {
+    if (totalHits < minimumHits || ttlMs < 0) {
         throw new TypeError("Redis returned an invalid rate-limit counter");
     }
     return { totalHits, resetTime: new Date(Date.now() + ttlMs) };
+}
+
+function addCounters(
+    shared: IncrementResponse,
+    local: ClientRateLimitInfo | undefined,
+): ClientRateLimitInfo | undefined {
+    if (shared.totalHits === 0) return local;
+    if (!local) return shared;
+    const resetTimes = [shared.resetTime, local.resetTime].map(Number);
+    return {
+        totalHits: shared.totalHits + local.totalHits,
+        resetTime: new Date(Math.max(...resetTimes)),
+    };
 }
 
 function describeError(error: unknown): string {
@@ -225,6 +252,17 @@ class BoundedMemorySlidingWindowStore {
         };
     }
 
+    /** Reads a counter without counting a hit or refreshing the entry. */
+    read(key: string, windowMs: number): ClientRateLimitInfo | undefined {
+        const cutoff = this.now() - windowMs;
+        const hits = this.entries.get(key)?.hits.filter((hit) => hit > cutoff);
+        if (!hits?.length) return undefined;
+        return {
+            totalHits: hits.length,
+            resetTime: new Date(hits[0]! + windowMs),
+        };
+    }
+
     decrement(key: string, windowMs: number): void {
         const hits = this.activeHits(key, this.now() - windowMs);
         hits.pop();
@@ -253,7 +291,7 @@ class BoundedMemorySlidingWindowStore {
     }
 }
 
-class RedisRateLimitStore implements Store {
+class RedisRateLimitStore implements ReadableRateLimitStore {
     private windowMs: number | null = null;
     private memoryStore: BoundedMemorySlidingWindowStore | null = null;
 
@@ -293,11 +331,38 @@ class RedisRateLimitStore implements Store {
             ]);
             // Recovery immediately returns to Redis-only decisions. Fallback
             // state is neither merged nor synchronized and expires locally.
-            return parseIncrementReply(reply);
+            return parseCounterReply(reply, 1);
         } catch (error) {
             if (!this.memoryStore) throw error;
             this.reportFailure(error);
             return this.memoryStore.increment(prefixedKey, this.windowMs);
+        }
+    }
+
+    /**
+     * Reads a counter without counting a hit. Redis can answer reads while it
+     * rejects writes, so fallback hits are added. A write that times out can be
+     * in both, which counts that hit twice.
+     */
+    async get(key: string): Promise<ClientRateLimitInfo | undefined> {
+        if (this.windowMs === null) {
+            throw new Error("Redis rate-limit store was not initialized");
+        }
+        const prefixedKey = this.prefixKey(key);
+        const local = this.memoryStore?.read(prefixedKey, this.windowMs);
+        try {
+            const reply = await this.execute([
+                "EVAL",
+                READ_SCRIPT,
+                "1",
+                prefixedKey,
+            ]);
+            const shared = parseCounterReply(reply, 0);
+            return addCounters(shared, local);
+        } catch (error) {
+            if (!this.memoryStore) throw error;
+            this.reportFailure(error);
+            return local;
         }
     }
 
@@ -375,7 +440,9 @@ class RedisRateLimitStore implements Store {
 export function createRedisRateLimitOptions(
     limiterName: string,
     options: RedisRateLimitOptions = {},
-): Pick<ExpressRateLimitOptions, "logger" | "passOnStoreError" | "store"> {
+): Pick<ExpressRateLimitOptions, "logger" | "passOnStoreError"> & {
+    store: ReadableRateLimitStore;
+} {
     if (!LIMITER_NAME_PATTERN.test(limiterName)) {
         throw new TypeError("limiterName must be a lowercase key-safe name");
     }

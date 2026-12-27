@@ -603,7 +603,7 @@ Coarse feature flags (`AUDIO_ANALYSIS_ENABLED`, `DISCOVERY_ENABLED`,
 `FEDERATION_ENABLED`, default `false`) gate both sides. `FEATURE_REQUESTS`
 gates `/api/requests` and the request-fulfillment reconciler. With a flag off, the API process mounts a disabled
 handler for the subsystem's routes (requests get `404` with
-`code: FEATURE_DISABLED`) and the worker process does not run its jobs. With `DISCOVERY_ENABLED=false`, the scheduler still registers the listener-suggestion, trending-chart and release-lookup jobs. The first two return at once, and no worker consumes the third. Disabling federation also prevents identity initialization,
+`code: FEATURE_DISABLED`) and the worker process does not run its jobs. With `DISCOVERY_ENABLED=false`, the scheduler still registers the listener-suggestion, trending-chart and release-lookup jobs. The first two return at once, and no worker consumes the third. With `AUDIO_ANALYSIS_ENABLED=false`, the loudness backfill schedule stays but queues nothing. Disabling federation also prevents identity initialization,
 tombstone writes, peer sync/health work, and federated playback branches. The flags are exposed through Helm values (`config.features.*`, with
 `FEATURE_REQUESTS` as `config.features.requests`) and forwarded by the
 docker-compose files.

@@ -203,7 +203,7 @@ Enforcement jobs do not set `continue-on-error`. A failure in any of these jobs 
 - Frontend Typecheck
 - Python Quality
 - Enforcement Gates
-- Enforcement Gates Build runs `npm run verify:contract`, the [federation SQL check](docs/TESTING.md#federation-sql), the [changed-function check](docs/TESTING.md#changed-functions), OpenAPI route synchronization and repository-wide formatting checks
+- Enforcement Gates Build runs `npm run verify:contract`, the [raw SQL check](docs/TESTING.md#raw-sql), the [federation SQL check](docs/TESTING.md#federation-sql), the [changed-function check](docs/TESTING.md#changed-functions), OpenAPI route synchronization and repository-wide formatting checks
 
 Frontend Quality Visibility always blocks pull requests. It runs lint, a production build, unit tests, component tests and the required Chromium journeys. On pushes and manual runs, it follows the visibility setting.
 

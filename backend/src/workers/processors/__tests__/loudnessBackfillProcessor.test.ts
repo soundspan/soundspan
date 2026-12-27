@@ -15,6 +15,7 @@ describe("loudnessBackfillProcessor", () => {
         admissions: Array<"queued" | "duplicate" | "full"> = [],
         batchSize = 25,
         failureCounts: Array<string | null> = [],
+        audioAnalysis = true,
     ) {
         const storedTracks = tracks.map((track) => ({
             ...track,
@@ -54,6 +55,7 @@ describe("loudnessBackfillProcessor", () => {
         jest.doMock("../../../utils/db", () => ({ prisma }));
         jest.doMock("../../../config", () => ({
             config: {
+                features: { audioAnalysis },
                 analysisQueues: {
                     audioMaxDepth: 100,
                     loudnessBackfillBatchSize: batchSize,
@@ -369,6 +371,47 @@ describe("loudnessBackfillProcessor", () => {
                 delay: 7.5 * 60 * 1000,
                 jobId: "scheduler:loudness-backfill:periodic:repeat:loudness:1",
             }),
+        );
+    });
+
+    it("queues nothing while audio analysis is off", async () => {
+        const { module, prisma, schedulerQueue, enqueueReservedWork } =
+            loadProcessor(
+                [{ id: "track-1", filePath: "Song.flac", duration: 180 }],
+                [],
+                25,
+                [],
+                false,
+            );
+        const idle = {
+            processed: 0,
+            queued: 0,
+            duplicates: 0,
+            skipped: 0,
+            continued: false,
+            capacityLimited: false,
+        };
+
+        await expect(
+            module.processLoudnessBackfill(buildJob("track-0")),
+        ).resolves.toEqual(idle);
+        await expect(
+            module.processLoudnessBackfill({
+                id: "tick",
+                data: { mode: "repeat" },
+            } as any),
+        ).resolves.toEqual(idle);
+
+        expect(prisma.track.findMany).not.toHaveBeenCalled();
+        expect(enqueueReservedWork).not.toHaveBeenCalled();
+        expect(schedulerQueue.add).not.toHaveBeenCalled();
+        // The stopped sweep gives up its lock, so the next start can sweep.
+        expect(schedulerQueue.client.eval).toHaveBeenCalledTimes(1);
+        expect(schedulerQueue.client.eval).toHaveBeenCalledWith(
+            expect.stringContaining('"DEL"'),
+            1,
+            "scheduler:lock:loudness-backfill-sweep",
+            "2026-08-18T12:00:00.000Z",
         );
     });
 

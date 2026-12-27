@@ -28,6 +28,8 @@ const STREAMING_RATE_LIMIT_NAMESPACE = "streaming-surface";
 // General API rate limiter (5000 req/minute per IP)
 // This remains in-memory to avoid Redis latency on hot API paths. It provides
 // per-process bug and accidental-DOS containment, not distributed abuse control.
+// Podcast streams and Soulseek search polling count too: the ceiling is far
+// above their request rate, and an exception would leave them with no limit.
 export const apiLimiter = rateLimit({
     windowMs: RATE_LIMIT_WINDOW_MS,
     max: API_RATE_LIMIT_MAX, // High ceiling for bug and accidental-loop containment
@@ -39,19 +41,6 @@ export const apiLimiter = rateLimit({
             `API rate limit exceeded: ${req.ip} on ${req.method} ${req.path}`,
         );
         res.status(options.statusCode).send(options.message);
-    },
-    skip: (req) => {
-        // Never rate limit streaming, status polling, or health endpoints
-        // Use precise path matching to prevent bypass via path manipulation
-        const path = req.path;
-        return (
-            path === "/health" ||
-            path === "/api/health" ||
-            // Podcast streaming: /api/podcasts/:podcastId/episodes/:episodeId/stream
-            (path.startsWith("/api/podcasts/") && path.endsWith("/stream")) ||
-            // Soulseek search polling: /api/soulseek/search/:searchId (no /status suffix)
-            /^\/api\/soulseek\/search\/[a-f0-9-]+$/.test(path)
-        );
     },
     ...trustProxyValidation,
 });
