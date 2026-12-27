@@ -192,9 +192,7 @@ If one of them is missing there, check these points before you upgrade:
    remove one of the two. The chart setting wins, also when your existing Secret has
    the key `AUDIOBOOKSHELF_TOKEN` with an empty value. A key in `aio.env`,
    `backend.env` or `backendWorker.env` still wins over the chart setting.
-3. Check **Server URL** in the Audiobookshelf section of the admin settings.
-   soundspan sends the key to that address when it loads audiobook covers.
-4. If you set `AUDIOBOOKSHELF_URL` in `aio.env`, `backend.env` or
+3. If you set `AUDIOBOOKSHELF_URL` in `aio.env`, `backend.env` or
    `backendWorker.env`, make sure that the key belongs to that server.
 
 ---
