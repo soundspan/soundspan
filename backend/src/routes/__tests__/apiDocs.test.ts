@@ -213,7 +213,7 @@ describe("documentation page in the browser", () => {
 
         expect(page.requestInterceptor(load(page.url)).headers).toEqual({});
         expect(page.responseInterceptor(refused).statusText).toContain(
-            "sign in",
+            "Sign in",
         );
     });
 });

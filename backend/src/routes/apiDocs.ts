@@ -54,7 +54,7 @@ function explainSignIn(response: DescriptionResponse): DescriptionResponse {
         return response;
     }
     response.statusText =
-        "Open the web app at this address and sign in. Then reload this page.";
+        "Sign in to the web app. Then open this page at the address of the web app, or reload it.";
     return response;
 }
 
