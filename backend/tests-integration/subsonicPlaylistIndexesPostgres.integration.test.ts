@@ -36,6 +36,8 @@ const app = express();
 app.use("/rest", subsonicRoutes);
 
 const VISIBLE = ["song-a", "song-b", "song-c", "song-d"];
+/** Library songs that are not in the mixed playlist. */
+const UNLISTED = ["song-e", "song-f"];
 const TRACK_DURATION = 100;
 /** Hidden items surround every song that a client can see. */
 const MIXED_LAYOUT = [
@@ -66,7 +68,7 @@ async function seedCatalog(): Promise<void> {
         },
     });
     await prisma.track.createMany({
-        data: [...VISIBLE, "removed-1"].map((id, index) => ({
+        data: [...VISIBLE, ...UNLISTED, "removed-1"].map((id, index) => ({
             id,
             albumId: "album",
             title: id,
@@ -270,6 +272,108 @@ describeWithPostgres("Subsonic playlist song indexes", () => {
         });
 
         expect(await storedLayout(id)).toEqual(["tidal-1", "song-b", "song-c"]);
+    });
+
+    it.each([
+        {
+            change: "an unchanged list",
+            songs: VISIBLE,
+            expected: MIXED_LAYOUT,
+        },
+        {
+            change: "a reorder",
+            songs: ["song-d", "song-b", "song-a", "song-c"],
+            expected: [
+                "tidal-1",
+                "song-d",
+                "yt-2",
+                "song-b",
+                "removed-1",
+                "song-a",
+                "yt-1",
+                "song-c",
+                "tidal-2",
+                "peer-duplicate-1",
+            ],
+        },
+        {
+            change: "a removal",
+            songs: ["song-b", "song-d"],
+            expected: MIXED_LAYOUT.filter(
+                (name) => name !== "song-a" && name !== "song-c",
+            ),
+        },
+        {
+            change: "an added song",
+            songs: ["song-a", "song-e", "song-b", "song-c", "song-d"],
+            expected: MIXED_LAYOUT.flatMap((name) =>
+                name === "song-b" ? ["song-e", name] : [name],
+            ),
+        },
+        {
+            change: "a reorder with a removal and an added song",
+            songs: ["song-d", "song-a", "song-e"],
+            expected: [
+                "tidal-1",
+                "song-d",
+                "yt-2",
+                "song-a",
+                "yt-1",
+                "removed-1",
+                "tidal-2",
+                "peer-duplicate-1",
+                "song-e",
+            ],
+        },
+        {
+            change: "a fully new list",
+            songs: UNLISTED,
+            expected: [
+                ...UNLISTED,
+                ...MIXED_LAYOUT.filter((name) => !VISIBLE.includes(name)),
+            ],
+        },
+    ])(
+        "keeps the hidden items when a client saves $change",
+        async ({ songs, expected }) => {
+            const id = await createPlaylist(MIXED_LAYOUT);
+
+            await callRest("createPlaylist", {
+                playlistId: `pl-${id}`,
+                songId: songs.map((song) => `tr-${song}`),
+            });
+
+            expect(await storedLayout(id)).toEqual(expected);
+            expect(await clientSongs(id)).toEqual(songs);
+        },
+    );
+
+    it("puts the first visible song before the hidden items", async () => {
+        const id = await createPlaylist(["tidal-1", "yt-1"]);
+
+        await callRest("createPlaylist", {
+            playlistId: `pl-${id}`,
+            songId: "tr-song-a",
+        });
+
+        expect(await storedLayout(id)).toEqual(["song-a", "tidal-1", "yt-1"]);
+    });
+
+    it("keeps the ID of a hidden item when a client replaces the list", async () => {
+        const id = await createPlaylist(["song-a", "tidal-1", "song-b"]);
+        const hidden = { playlistId: id, trackTidalId: "tidal-1" };
+        const before = await prisma.playlistItem.findFirstOrThrow({
+            where: hidden,
+        });
+
+        await callRest("createPlaylist", {
+            playlistId: `pl-${id}`,
+            songId: ["tr-song-b", "tr-song-a"],
+        });
+
+        expect(
+            await prisma.playlistItem.findFirstOrThrow({ where: hidden }),
+        ).toEqual({ ...before, sort: 2 });
     });
 
     it("reports the same song count and duration in the list and the playlist", async () => {

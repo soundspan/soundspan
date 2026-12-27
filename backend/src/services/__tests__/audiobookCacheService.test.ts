@@ -88,13 +88,20 @@ jest.mock("../../utils/systemSettings", () => ({
     getSystemSettings: (...args: any[]) => mockGetSystemSettings(...args),
 }));
 
-const mockConfig = {
+const mockConfig: {
+    music: { musicPath: string };
+    features: { federation: boolean };
+    secretsDbOnly: boolean;
+    audiobookshelf: { url: string; apiKey: string } | undefined;
+} = {
     music: {
         musicPath: "/srv/music",
     },
     features: {
         federation: false,
     },
+    secretsDbOnly: false,
+    audiobookshelf: undefined,
 };
 jest.mock("../../config", () => ({ config: mockConfig }));
 
@@ -274,8 +281,10 @@ describe("audiobook cache service behavior", () => {
             ) => ({ acquired: true, value: await operation() }),
         );
         mockConfig.features.federation = false;
+        mockConfig.audiobookshelf = undefined;
 
         mockGetSystemSettings.mockResolvedValue({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "http://abs.local",
             audiobookshelfApiKey: "api-key",
         });
@@ -1844,14 +1853,108 @@ describe("audiobook cache service behavior", () => {
         expect(upsert.create.sections).toBe(Prisma.DbNull);
     });
 
+    it.each([
+        {
+            name: "the saved pair when both sources are complete",
+            saved: { url: "https://saved.example/", apiKey: "saved-key" },
+            expected: { origin: "https://saved.example", apiKey: "saved-key" },
+        },
+        {
+            name: "the environment pair with only the default saved URL",
+            saved: { url: "http://localhost:13378", apiKey: null },
+            expected: { origin: "https://env.example", apiKey: "env-key" },
+        },
+        {
+            name: "the environment pair with another saved URL and no saved key",
+            saved: { url: "https://saved.example", apiKey: null },
+            expected: { origin: "https://env.example", apiKey: "env-key" },
+        },
+        {
+            name: "the environment pair with a saved key and no saved URL",
+            saved: { url: null, apiKey: "saved-key" },
+            expected: { origin: "https://env.example", apiKey: "env-key" },
+        },
+    ])("downloads covers with $name", async ({ saved, expected }) => {
+        mockConfig.audiobookshelf = {
+            url: "https://env.example/",
+            apiKey: "env-key",
+        };
+        mockGetSystemSettings.mockResolvedValue({
+            audiobookshelfEnabled: true,
+            audiobookshelfUrl: saved.url,
+            audiobookshelfApiKey: saved.apiKey,
+        });
+        mockGetAllAudiobooks.mockResolvedValue([buildBook()]);
+
+        await new AudiobookCacheService().syncAll();
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock).toHaveBeenCalledWith(
+            `${expected.origin}/api/items/book-1/cover`,
+            expect.objectContaining({
+                headers: { Authorization: `Bearer ${expected.apiKey}` },
+            }),
+        );
+        expect(
+            prisma.audiobook.upsert.mock.calls[0][0].create.localCoverPath,
+        ).toBe("/srv/music/cover-cache/audiobooks/book-1.jpg");
+    });
+
+    it("keeps the URL and key of one pair when the settings change during a download", async () => {
+        mockGetSystemSettings
+            .mockResolvedValueOnce({
+                audiobookshelfEnabled: true,
+                audiobookshelfUrl: "https://first.example",
+                audiobookshelfApiKey: "first-key",
+            })
+            .mockResolvedValue({
+                audiobookshelfEnabled: true,
+                audiobookshelfUrl: "https://second.example",
+                audiobookshelfApiKey: "second-key",
+            });
+        mockGetAllAudiobooks.mockResolvedValue([buildBook()]);
+
+        await new AudiobookCacheService().syncAll();
+
+        expect(fetchMock).toHaveBeenCalledWith(
+            "https://first.example/api/items/book-1/cover",
+            expect.objectContaining({
+                headers: { Authorization: "Bearer first-key" },
+            }),
+        );
+    });
+
+    it("syncs without a cover request while Audiobookshelf is disabled", async () => {
+        mockConfig.audiobookshelf = {
+            url: "https://env.example",
+            apiKey: "env-key",
+        };
+        mockGetSystemSettings.mockResolvedValue({
+            audiobookshelfEnabled: false,
+            audiobookshelfUrl: "https://saved.example",
+            audiobookshelfApiKey: "saved-key",
+        });
+        mockGetAllAudiobooks.mockResolvedValue([buildBook()]);
+
+        const result = await new AudiobookCacheService().syncAll();
+
+        expect(result).toEqual(
+            expect.objectContaining({ synced: 1, failed: 0 }),
+        );
+        expect(fetchMock).not.toHaveBeenCalled();
+        const upsert = prisma.audiobook.upsert.mock.calls[0][0];
+        expect(upsert.create.localCoverPath).toBeNull();
+        expect(upsert.update.localCoverPath).toBeUndefined();
+    });
+
     it("passes a timeout AbortSignal when downloading a cover", async () => {
         const service = new AudiobookCacheService();
         (service as any).coverCacheAvailable = true;
 
-        await (service as any).downloadCover(
-            "book-timeout",
-            "http://abs.local/timeout.jpg",
-        );
+        await (service as any).downloadCover("book-timeout", {
+            url: "http://abs.local/timeout.jpg",
+            apiKey: "api-key",
+        });
 
         expect(fetchMock).toHaveBeenCalledWith(
             "http://abs.local/timeout.jpg",
@@ -1905,40 +2008,28 @@ describe("audiobook cache service behavior", () => {
         );
     });
 
-    it("resolves full cover URL with settings and handles missing/error settings", async () => {
-        const service = new AudiobookCacheService();
+    it.each([
+        ["are missing", async () => ({})],
+        [
+            "are unreadable",
+            async () => {
+                throw new Error("settings failed");
+            },
+        ],
+    ])(
+        "syncs without a cover request when the settings %s and no environment pair exists",
+        async (_name, readSettings) => {
+            mockGetSystemSettings.mockImplementation(readSettings);
+            mockGetAllAudiobooks.mockResolvedValue([buildBook()]);
 
-        await expect(
-            (service as any).getFullCoverUrl("items/book-9/cover"),
-        ).resolves.toBe("http://abs.local/api/items/book-9/cover");
+            const result = await new AudiobookCacheService().syncAll();
 
-        mockGetSystemSettings.mockResolvedValueOnce({});
-        await expect(
-            (service as any).getFullCoverUrl("items/book-9/cover"),
-        ).resolves.toBeNull();
-
-        mockGetSystemSettings.mockRejectedValueOnce(
-            new Error("settings failed"),
-        );
-        await expect(
-            (service as any).getFullCoverUrl("items/book-9/cover"),
-        ).resolves.toBeNull();
-        expect(logger.error).toHaveBeenCalledWith(
-            "Failed to get Audiobookshelf base URL:",
-            "settings failed",
-        );
-    });
-
-    it("rejects a traversal-bearing cover path and logs a warning", async () => {
-        const service = new AudiobookCacheService();
-
-        await expect(
-            (service as any).getFullCoverUrl("items/../../me/cover"),
-        ).resolves.toBeNull();
-        expect(logger.warn).toHaveBeenCalledWith(
-            expect.stringContaining("items/../../me/cover"),
-        );
-    });
+            expect(result).toEqual(
+                expect.objectContaining({ synced: 1, failed: 0 }),
+            );
+            expect(fetchMock).not.toHaveBeenCalled();
+        },
+    );
 
     it("skips cover download and caching for a traversal-bearing audiobook id", async () => {
         const service = new AudiobookCacheService();
@@ -1955,6 +2046,10 @@ describe("audiobook cache service behavior", () => {
         });
         expect(fetchMock).not.toHaveBeenCalled();
         expect(fsPromises.writeFile).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.objectContaining({ coverPath: "items/../../me/cover" }),
+        );
         expect(prisma.audiobook.upsert).toHaveBeenCalledWith(
             expect.objectContaining({
                 create: expect.objectContaining({
@@ -1972,10 +2067,10 @@ describe("audiobook cache service behavior", () => {
             (service as any).coverCacheAvailable = true;
 
             await expect(
-                (service as any).downloadCover(
-                    audiobookId,
-                    "http://abs.local/cover.jpg",
-                ),
+                (service as any).downloadCover(audiobookId, {
+                    url: "http://abs.local/cover.jpg",
+                    apiKey: "api-key",
+                }),
             ).resolves.toBeNull();
             expect(fetchMock).not.toHaveBeenCalled();
             expect(fsPromises.writeFile).not.toHaveBeenCalled();
@@ -2020,10 +2115,10 @@ describe("audiobook cache service behavior", () => {
         (service as any).coverCacheAvailable = true;
 
         await expect(
-            (service as any).downloadCover(
-                audiobookId,
-                "http://abs.local/cover.jpg",
-            ),
+            (service as any).downloadCover(audiobookId, {
+                url: "http://abs.local/cover.jpg",
+                apiKey: "api-key",
+            }),
         ).resolves.toBe(expectedPath);
         await (service as any).unlinkAudiobookCover({
             id: audiobookId,
@@ -2039,23 +2134,15 @@ describe("audiobook cache service behavior", () => {
 
     it("handles cover downloads for unavailable cache, HTTP failures, and success", async () => {
         const service = new AudiobookCacheService();
+        const source = { url: "http://abs.local/a.jpg", apiKey: "api-key" };
 
         await expect(
-            (service as any).downloadCover("book-a", "http://abs.local/a.jpg"),
+            (service as any).downloadCover("book-a", source),
         ).resolves.toBeNull();
+        expect(fetchMock).not.toHaveBeenCalled();
 
         (service as any).coverCacheAvailable = true;
 
-        mockGetSystemSettings.mockResolvedValueOnce({
-            audiobookshelfApiKey: null,
-        });
-        await expect(
-            (service as any).downloadCover("book-b", "http://abs.local/b.jpg"),
-        ).resolves.toBeNull();
-
-        mockGetSystemSettings.mockResolvedValueOnce({
-            audiobookshelfApiKey: "api-key",
-        });
         const cancel = jest.fn().mockResolvedValue(undefined);
         fetchMock.mockResolvedValueOnce({
             ok: false,
@@ -2064,20 +2151,17 @@ describe("audiobook cache service behavior", () => {
             body: { cancel },
         });
         await expect(
-            (service as any).downloadCover("book-c", "http://abs.local/c.jpg"),
+            (service as any).downloadCover("book-c", source),
         ).resolves.toBeNull();
         expect(cancel).toHaveBeenCalledTimes(1);
 
-        mockGetSystemSettings.mockResolvedValueOnce({
-            audiobookshelfApiKey: "api-key",
-        });
         fetchMock.mockResolvedValueOnce(
             new Response(new Uint8Array(16), { status: 200 }),
         );
 
         const savedPath = await (service as any).downloadCover(
             "book-d",
-            "http://abs.local/d.jpg",
+            source,
         );
 
         expect(savedPath).toBe(
@@ -2105,7 +2189,10 @@ describe("audiobook cache service behavior", () => {
 
         const savedPath = await (service as any).downloadCover(
             "book-oversized",
-            "http://abs.local/oversized.jpg",
+            {
+                url: "http://abs.local/oversized.jpg",
+                apiKey: "api-key",
+            },
         );
 
         expect(savedPath).toBeNull();
