@@ -6,7 +6,8 @@ restarting.
 
 **How to use this file:**
 
-1. Find the version you are running now (Settings → About, or your image tag).
+1. Find the version you are running now (your image tag, or the small number at the lower right edge of the desktop
+   player bar).
 2. Read every section below for versions **newer** than yours. Sections are
    ordered newest first.
 3. If none of those sections mention your setup, the upgrade is drop-in.
