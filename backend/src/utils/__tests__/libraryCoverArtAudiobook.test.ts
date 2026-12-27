@@ -160,6 +160,21 @@ describe("audiobook cover credentials", () => {
         expectCoverRequest(ENV_COVER, "env-key");
     });
 
+    it("sends a valid header for a saved key with a line break", async () => {
+        mockGetSystemSettings.mockResolvedValue({
+            audiobookshelfEnabled: true,
+            audiobookshelfUrl: SAVED_URL,
+            audiobookshelfApiKey: "saved\n-key",
+        });
+
+        const res = await requestCover();
+
+        expect(res.statusCode).toBe(200);
+        expectCoverRequest(SAVED_COVER, "saved-key");
+        const [, init] = fetchSpy.mock.calls[0];
+        expect(() => new Headers(init.headers)).not.toThrow();
+    });
+
     it("uses the environment pair when the settings are unreadable", async () => {
         mockConfig.audiobookshelf = ENV_CREDENTIALS;
         mockGetSystemSettings.mockRejectedValue(new Error("settings down"));
