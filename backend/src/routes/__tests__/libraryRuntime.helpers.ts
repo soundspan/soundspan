@@ -766,6 +766,23 @@ function expectBoundedRandomQuery(call: unknown[], limit: number) {
     expect(values).toContain(limit);
 }
 
+/** Queue one radio pool sample: the page after the pivot and the short wrap. */
+function mockRadioPoolSample(...ids: string[]) {
+    mockTrackFindMany
+        .mockResolvedValueOnce(ids.map((id) => ({ id })))
+        .mockResolvedValueOnce([]);
+}
+
+function expectRadioPoolSample(take: number) {
+    expect(mockTrackFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+            select: { id: true },
+            orderBy: { random: "asc" },
+            take,
+        }),
+    );
+}
+
 function expectNoUnboundedIdPoolFetch() {
     expect(
         mockTrackFindMany.mock.calls.some(
@@ -944,4 +961,6 @@ export {
     visibleAlbumRelationWhere,
     expectBoundedRandomQuery,
     expectNoUnboundedIdPoolFetch,
+    expectRadioPoolSample,
+    mockRadioPoolSample,
 };

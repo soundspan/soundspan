@@ -508,6 +508,36 @@ describeWithPostgres("radio playlist PostgreSQL concurrency", () => {
         ).toBe(true);
     });
 
+    it("gives up on a playlist that stays locked and keeps its songs", async () => {
+        await seedPlaylist(10);
+        await blocker.query("BEGIN");
+        try {
+            await blocker.query(
+                `SELECT id FROM "Playlist" WHERE id = $1 FOR UPDATE`,
+                [PLAYLIST_ID],
+            );
+            await expect(
+                regenerateRadioPlaylist(USER_ID, PLAYLIST_ID),
+            ).rejects.toMatchObject({
+                statusCode: 503,
+                cause: {
+                    message: expect.stringMatching(/lock timeout/i),
+                },
+            });
+        } finally {
+            await blocker.query("ROLLBACK");
+        }
+        expect(mockSelectLibraryRadioStationTracks).not.toHaveBeenCalled();
+        await expect(
+            prisma.playlistItem.count({ where: { playlistId: PLAYLIST_ID } }),
+        ).resolves.toBe(10);
+        // The limit ends with the transaction and does not stay on the pool.
+        const [{ lock_timeout: sessionTimeout }] = await prisma.$queryRaw<
+            Array<{ lock_timeout: string }>
+        >`SHOW lock_timeout`;
+        expect(sessionTimeout).toBe("0");
+    });
+
     it("serializes radio regeneration behind an ordinary edit without deadlock or 500", async () => {
         await seedPlaylist(10);
         const target = await prisma.playlistItem.findFirstOrThrow({

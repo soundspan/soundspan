@@ -109,6 +109,16 @@ describeWithPostgres("search relevance PostgreSQL behavior", () => {
         },
     );
 
+    it.each([
+        ["full text", "radiohead"],
+        ["the typo fallback", "radiohed"],
+    ])("finds an artist by %s", async (_by, query) => {
+        const [artist] = await searchService.searchArtists({ query });
+
+        expect(artist).toMatchObject({ id: ARTIST_ID, name: "Radiohead" });
+        expect(artist.rank).toBeGreaterThan(0);
+    });
+
     it("orders fallback matches by similarity before title", async () => {
         const results = await searchService.searchTracks({ query: "AC/DC" });
 

@@ -1,4 +1,8 @@
 import type { Prisma } from "@prisma/client";
+import {
+    TRACK_BROWSE_WHERE,
+    TRACK_VISIBLE_WHERE,
+} from "../utils/librarySorting";
 import type { RadioSelectionClient } from "./libraryRadioGenreCandidates";
 
 /**
@@ -23,4 +27,21 @@ export async function sampleTrackIds(
         rows.push(...(await page({ lt: pivot }, take - rows.length)));
     }
     return rows.map((row) => row.id);
+}
+
+/**
+ * Sample visible tracks for a radio pool. `extra` narrows the pool and cannot
+ * replace the visibility filters. The ids are in sample-key order, which is the
+ * same for every pool, so shuffle them where the order reaches a listener.
+ */
+export function sampleRadioPoolIds(
+    client: RadioSelectionClient,
+    take: number,
+    extra: Prisma.TrackWhereInput = {},
+): Promise<string[]> {
+    return sampleTrackIds(
+        client,
+        { AND: [TRACK_VISIBLE_WHERE, TRACK_BROWSE_WHERE, extra] },
+        take,
+    );
 }
