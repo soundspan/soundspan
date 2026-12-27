@@ -672,7 +672,7 @@ describe("subsonic metadata compatibility handlers", () => {
         expect(mockPlaylistFindFirst).toHaveBeenCalledWith({
             where: expect.objectContaining({
                 id: "loose-entity-id",
-                userId: "user-1",
+                OR: [{ userId: "user-1" }, { isPublic: true }],
             }),
             select: {
                 items: {

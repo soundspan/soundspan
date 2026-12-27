@@ -65,7 +65,7 @@ Images are published to GHCR.
 | Backend Worker (individual mode) | `ghcr.io/soundspan/soundspan-backend-worker:latest`      | —    |
 | Frontend                         | `ghcr.io/soundspan/soundspan-frontend:latest`            | 3030 |
 | Audio Analyzer                   | `ghcr.io/soundspan/soundspan-audio-analyzer:latest`      | —    |
-| Vibe Embedding Provider (DCLAP)  | `ghcr.io/soundspan/soundspan-vibe-provider-dclap:latest` | 8091 |
+| Vibe Embedding Provider (DCLAP)  | `ghcr.io/soundspan/soundspan-vibe-provider-dclap:latest` | 8092 |
 | TIDAL Sidecar                    | `ghcr.io/soundspan/soundspan-tidal-streamer:latest` (also published as `soundspan-tidal-downloader`) | 8585 |
 | YT Music Streamer                | `ghcr.io/soundspan/soundspan-ytmusic-streamer:latest`    | 8586 |
 
@@ -74,7 +74,9 @@ Notes:
 - The backend worker image is only used in `deploymentMode: individual`.
 - The DCLAP provider is the individual-mode vibe embedding engine. It remains
   default-off; set `vibeProviderDclap.enabled=true` to enable it and automatic
-  backend wiring.
+  backend wiring. The image listens on `8092`, or on the port in
+  `DCLAP_HTTP_PORT`. The chart sets that variable from `vibeProviderDclap.port`,
+  which defaults to `8091`.
 - AIO mode still uses the single `ghcr.io/soundspan/soundspan` image.
 
 ## Storage Class Guidance (RWX vs RWO)
@@ -84,7 +86,7 @@ Notes:
 | `music`         | RWX         | Shared across backend, sidecars, analyzers, and providers |
 | `downloads`     | RWO         | Compose-only Lidarr add-on; not provisioned by the chart |
 | `postgres_data` | RWO         | Single PostgreSQL pod                                    |
-| `backend_cache` | RWO         | Backend-local transcode cache                            |
+| `backend_cache` | RWO         | Backend-local cache; transcodes are on the music volume  |
 | `backend_logs`  | RWO         | Backend-local logs                                       |
 | `tidal_data`    | RWO         | TIDAL sidecar cache/config                               |
 | `ytmusic_data`  | RWO         | YouTube Music sidecar cache/token storage                |
@@ -176,8 +178,8 @@ The AIO image needs root and does not run under `restricted-v2`.
 | TIDAL Sidecar                    | Yes          | `GET /health`                                                                      |
 | YT Music Streamer                | Yes          | `GET /health`                                                                      |
 | Audio Analyzer                   | No           | Process check                                                                      |
-| Vibe Embedding Provider (DCLAP)  | No           | TCP socket on `:8091` (`/health` is exempt from internal auth; TCP probe kept)     |
-| AIO                              | Yes          | `GET /` on `:3030`                                                                 |
+| Vibe Embedding Provider (DCLAP)  | No           | TCP socket on `vibeProviderDclap.port`, `:8091` by default (`/health` is exempt from internal auth; TCP probe kept)     |
+| AIO                              | Yes          | `GET /` on `:3030` and `GET /health/ready` on `:3006`                              |
 
 ## Prometheus Scraping
 
@@ -232,10 +234,12 @@ chart sets no CPU requests or limits by default. Add them through
 `audioAnalyzer.resources`. The
 AIO container bundles the backend, frontend, Postgres, Redis, the MusicCNN
 analyzer, and the CPU-first DCLAP ONNX provider in one pod. The DCLAP provider
-vendors a few hundred MB of artifacts instead of the former 2.35 GB torch
-checkpoint. The AIO memory limit must cover both analysis runtimes; lower
-`aio.resources.limits.memory` only if you disable analysis
-(`config.features.audioAnalysis: false`).
+vendors a few hundred MB of artifacts. The AIO memory limit must cover both
+analysis runtimes. Lower `aio.resources.limits.memory` only if you turn analysis
+off with `config.features.audioAnalysis: false`. The AIO container then starts
+neither analysis runtime. Keep `aio.resources.requests.memory` at or below the
+limit. In individual mode, this flag does not stop the analysis pods: also set
+`audioAnalyzer.enabled` and `vibeProviderDclap.enabled` to `false`.
 
 ## Rollout Hardening (Individual Mode)
 
@@ -270,7 +274,10 @@ For `backend.replicas > 1`, use one of:
 - `type: emptyDir` for ephemeral per-pod cache/log storage
 - disable backend cache/log persistence
 
-The chart now fails render early if replicas are scaled with incompatible default PVC access mode.
+With `haMode.enabled=true`, the chart uses `emptyDir` for these volumes unless you
+choose another option. Without HA mode, it does not render until you choose one.
+The chart checks only the access mode of the volumes that it creates. Make sure
+that an `existingClaim` can be mounted on every node that runs a backend pod.
 
 ## Rollback Runbook (Scale-Out Incidents)
 
@@ -296,7 +303,7 @@ Use this order to reduce blast radius when moving from single-replica to HA topo
     - `backend.replicas=1`
     - `backendWorker.replicas=1`
 3. Confirm scheduler ownership logs are clean:
-    - no sustained `SchedulerClaim/SLO` warnings.
+    - no `skipped N consecutive time(s)` warnings from `WorkerScheduler.SchedulerClaim`.
 4. Scale backend API to `2` replicas and validate:
     - readiness stable,
     - Listen Together reconnect latency within target.
@@ -310,7 +317,7 @@ Use these SLOs as hard rollout gates for multi-replica backend changes.
 | SLO                               | Target                                                                                        | Enforcement                                                                                                                                 |
 | --------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | Listen Together reconnect latency | `<= LISTEN_TOGETHER_RECONNECT_SLO_MS` (default `5000ms`) for normal reconnects during rollout | Backend logs emit `[ListenTogether/SLO] Reconnect latency ...`; fail rollout if warning-level `exceeded target` events are sustained        |
-| Scheduler singleton behavior      | No sustained `SchedulerClaim/SLO` warnings                                                    | Backend-worker logs emit `[SchedulerClaim/SLO] ... skipped ... consecutive`; fail rollout if warnings continue after initial startup window |
+| Scheduler singleton behavior      | No sustained skip warnings from `WorkerScheduler.SchedulerClaim`                               | Backend and backend-worker logs emit `[WARN] [WorkerScheduler.SchedulerClaim] ... skipped N consecutive time(s)`; fail rollout if warnings continue after initial startup window |
 | Readiness continuity              | API/frontend rollout completes without readiness flapping                                     | `kubectl rollout status` must complete and `kubectl get pods` must show ready replicas without prolonged `0/1` readiness                    |
 
 Suggested checks during rollout:
@@ -321,9 +328,9 @@ kubectl -n soundspan rollout status deploy/soundspan-backend --timeout=10m
 kubectl -n soundspan rollout status deploy/soundspan-frontend --timeout=10m
 kubectl -n soundspan rollout status deploy/soundspan-backend-worker --timeout=10m
 
-# 2) Inspect SLO warning channels (last 15m)
-kubectl -n soundspan logs deploy/soundspan-backend --since=15m | grep -E "ListenTogether/SLO.*exceeded target|SchedulerClaim/SLO.*skipped"
-kubectl -n soundspan logs deploy/soundspan-backend-worker --since=15m | grep -E "SchedulerClaim/SLO.*skipped"
+# 2) Inspect SLO warning channels of every pod (last 15m)
+kubectl -n soundspan logs -l app.kubernetes.io/instance=soundspan,app.kubernetes.io/component=backend --tail=-1 --since=15m | grep -E "ListenTogether/SLO.*exceeded target|WorkerScheduler\.SchedulerClaim\] .* skipped [0-9]+ consecutive time"
+kubectl -n soundspan logs -l app.kubernetes.io/instance=soundspan,app.kubernetes.io/component=backend-worker --tail=-1 --since=15m | grep -E "WorkerScheduler\.SchedulerClaim\] .* skipped [0-9]+ consecutive time"
 
 # 3) Verify ready pods are stable
 kubectl -n soundspan get pods -l app.kubernetes.io/component=backend
@@ -336,6 +343,11 @@ Or run the packaged helper from repo root:
 ```bash
 ./scripts/k8s-rollout-slo-check.sh --namespace soundspan
 ```
+
+The helper fails on any of these warnings in the last 15 minutes. Change the
+period with `--window`, for example to leave out the startup of the new pods.
+Keep `LOG_LEVEL` at `warn`, the chart default, or lower. At `error` or `silent`
+the pods do not log these warnings, and the check passes without them.
 
 For full HA live validation (preflight + SLO gate + optional rollout restarts):
 

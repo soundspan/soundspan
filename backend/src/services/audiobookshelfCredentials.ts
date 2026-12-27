@@ -1,0 +1,85 @@
+import { config } from "../config";
+import { logger } from "../utils/logger";
+import { getSystemSettings } from "../utils/systemSettings";
+
+/** An Audiobookshelf server and the API key that belongs to it. */
+export interface AudiobookshelfCredentials {
+    /** Server URL without a trailing slash. */
+    baseUrl: string;
+    apiKey: string;
+    source: "database" | "environment";
+}
+
+/** Either a usable URL and key pair, or the reason why there is none. */
+export type AudiobookshelfCredentialsResult =
+    | { ok: true; credentials: AudiobookshelfCredentials }
+    | { ok: false; reason: string };
+
+type SystemSettings = Awaited<ReturnType<typeof getSystemSettings>>;
+
+function toCredentials(
+    source: AudiobookshelfCredentials["source"],
+    url: string,
+    apiKey: string,
+): AudiobookshelfCredentialsResult {
+    return {
+        ok: true,
+        credentials: { baseUrl: url.replace(/\/$/, ""), apiKey, source },
+    };
+}
+
+function resolveFromSettings(
+    settings: SystemSettings,
+): AudiobookshelfCredentialsResult | null {
+    if (settings?.audiobookshelfEnabled === false) {
+        return { ok: false, reason: "Audiobookshelf is disabled in settings" };
+    }
+    if (
+        settings?.audiobookshelfEnabled &&
+        settings.audiobookshelfUrl &&
+        settings.audiobookshelfApiKey
+    ) {
+        return toCredentials(
+            "database",
+            settings.audiobookshelfUrl,
+            settings.audiobookshelfApiKey,
+        );
+    }
+    return null;
+}
+
+/**
+ * Selects the Audiobookshelf server and key as one pair, so a key is never
+ * sent to a server from another source. A complete pair in the system settings
+ * wins. An incomplete pair falls back to the complete environment pair, except
+ * under SECRETS_DB_ONLY. The saved URL alone proves nothing: its column has a
+ * localhost default.
+ */
+export async function resolveAudiobookshelfCredentials(): Promise<AudiobookshelfCredentialsResult> {
+    try {
+        const saved = resolveFromSettings(await getSystemSettings());
+        if (saved) return saved;
+    } catch {
+        if (config.secretsDbOnly) {
+            return {
+                ok: false,
+                reason: "SECRETS_DB_ONLY: system settings unreadable; Audiobookshelf credentials unavailable (no .env fallback)",
+            };
+        }
+        logger.debug(
+            "  Could not load Audiobookshelf from database, checking .env",
+        );
+    }
+
+    if (config.secretsDbOnly) {
+        return {
+            ok: false,
+            reason: "SECRETS_DB_ONLY requires Audiobookshelf credentials in system settings",
+        };
+    }
+
+    const envConfig = config.audiobookshelf;
+    return envConfig
+        ? toCredentials("environment", envConfig.url, envConfig.apiKey)
+        : { ok: false, reason: "Audiobookshelf not configured" };
+}

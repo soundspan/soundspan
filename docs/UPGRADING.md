@@ -214,6 +214,30 @@ instead.
    `docker compose -f docker-compose.aio.yml run --rm --entrypoint rm soundspan -rf /data/redis`
 3. Set the earlier version and start the container.
 
+## Unreleased: the Audiobookshelf setting of the Helm chart
+
+**Who this affects:** Helm users who set `config.audiobookshelfUrl` together with
+`config.audiobookshelfToken`, or with an existing Secret and
+`secrets.apiKeysInExistingSecret: true`.
+
+The chart passes the token to soundspan as `AUDIOBOOKSHELF_API_KEY`. Before, it
+used only the name `AUDIOBOOKSHELF_TOKEN`, which soundspan does not read, so the
+setting had no effect. The key in your Secret stays `AUDIOBOOKSHELF_TOKEN`.
+
+A server URL and API key that are both saved in the admin settings still come first.
+If one of them is missing there, check these points before you upgrade:
+
+1. Make sure that the value is a valid
+   [Audiobookshelf API key](INTEGRATIONS.md#audiobookshelf).
+2. If you also supply `AUDIOBOOKSHELF_API_KEY` through `envFrom` or `global.env`,
+   remove one of the two. The chart setting wins, also when your existing Secret has
+   the key `AUDIOBOOKSHELF_TOKEN` with an empty value. A key in `aio.env`,
+   `backend.env` or `backendWorker.env` still wins over the chart setting.
+3. If you set `AUDIOBOOKSHELF_URL` in `aio.env`, `backend.env` or
+   `backendWorker.env`, make sure that the key belongs to that server.
+
+---
+
 ## 2.10.0: your music files, and discovery without Last.fm Pro
 
 **Update soon.** Earlier versions could delete or replace files in your music
