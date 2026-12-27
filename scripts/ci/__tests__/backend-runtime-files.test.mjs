@@ -29,13 +29,15 @@ function runChecker(t, { paths, vocabulary, routes = routeSource }) {
             `routes/${name}`,
             text,
         ]),
+        ["description.json", JSON.stringify({ paths })],
+        ["vocabulary.json", JSON.stringify(vocabulary)],
         [
             "dist/config/swagger.js",
-            `exports.swaggerSpec = ${JSON.stringify({ paths })};`,
+            'exports.swaggerSpec = require("../../description.json");',
         ],
         [
             "dist/services/vibeVocabulary.js",
-            `exports.loadVocabulary = () => (${JSON.stringify(vocabulary)});`,
+            'exports.loadVocabulary = () => require("../../vocabulary.json");',
         ],
     ]) {
         const target = path.join(directory, file);
