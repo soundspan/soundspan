@@ -361,6 +361,58 @@ describe("subsonic entity compatibility handlers", () => {
         );
     });
 
+    it("returns album and track ReplayGain on every getAlbum song", async () => {
+        const song = {
+            trackNo: 1,
+            discNo: 1,
+            duration: 180,
+            fileSize: 2048,
+            mime: "audio/mpeg",
+        };
+        mockAlbumFindFirst.mockResolvedValueOnce({
+            id: "album-1",
+            title: "Album One",
+            year: 2024,
+            lastSynced: new Date("2026-01-01T00:00:00.000Z"),
+            coverUrl: null,
+            location: "LIBRARY",
+            genres: [],
+            userGenres: null,
+            albumLoudnessLufs: -12,
+            albumTruePeakDb: -2,
+            artist: { id: "artist-1", name: "Artist One" },
+            tracks: [
+                {
+                    ...song,
+                    id: "track-1",
+                    title: "Measured",
+                    filePath: "Artist One/Album One/01.mp3",
+                    loudnessLufs: -9.5,
+                    truePeakDb: 1,
+                },
+                {
+                    ...song,
+                    id: "track-2",
+                    title: "Unmeasured",
+                    filePath: "Artist One/Album One/02.mp3",
+                    loudnessLufs: null,
+                    truePeakDb: null,
+                },
+            ],
+        });
+
+        await handleGetAlbum(buildReq({ id: "al-album-1" }), buildRes());
+
+        const { album } = mockSendSuccess.mock.calls[0][1] as {
+            album: { song: Array<Record<string, unknown>> };
+        };
+        const albumGain = { albumGain: -6, albumPeak: 0.794328 };
+        expect(album.song.map((entry) => entry.replayGain)).toEqual([
+            { ...albumGain, trackGain: -8.5, trackPeak: 1.122018 },
+            albumGain,
+        ]);
+    });
+
     it("returns generic error when album lookup fails", async () => {
         mockAlbumFindFirst.mockRejectedValueOnce(
             new Error("album query failed"),

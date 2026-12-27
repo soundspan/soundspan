@@ -234,10 +234,12 @@ chart sets no CPU requests or limits by default. Add them through
 `audioAnalyzer.resources`. The
 AIO container bundles the backend, frontend, Postgres, Redis, the MusicCNN
 analyzer, and the CPU-first DCLAP ONNX provider in one pod. The DCLAP provider
-vendors a few hundred MB of artifacts instead of the former 2.35 GB torch
-checkpoint. The AIO memory limit must cover both analysis runtimes; lower
-`aio.resources.limits.memory` only if you disable analysis
-(`config.features.audioAnalysis: false`).
+vendors a few hundred MB of artifacts. The AIO memory limit must cover both
+analysis runtimes. Lower `aio.resources.limits.memory` only if you turn analysis
+off with `config.features.audioAnalysis: false`. The AIO container then starts
+neither analysis runtime. Keep `aio.resources.requests.memory` at or below the
+limit. In individual mode, this flag does not stop the analysis pods: also set
+`audioAnalyzer.enabled` and `vibeProviderDclap.enabled` to `false`.
 
 ## Rollout Hardening (Individual Mode)
 

@@ -101,7 +101,8 @@ aio:
   # -- Resource limits for the AIO container. The AIO image bundles the backend,
   #    frontend, Postgres, Redis, and built-in analysis workloads in one
   #    container; the analyzer models alone peak well above 4Gi. Lower
-  #    limits.memory only if you disable analysis (config.features.audioAnalysis).
+  #    limits.memory only if you set config.features.audioAnalysis to false. The
+  #    container then starts neither the analyzer nor the vibe provider.
   resources:
     requests:
       memory: 2Gi
@@ -133,7 +134,8 @@ aio:
   #       name: soundspan-extra-env
   envFrom: []
 
-  # -- GPU acceleration for audio analysis (NVIDIA). Requires the NVIDIA device
+  # -- Reserve an NVIDIA GPU for the pod. The published image analyzes on the
+  #    CPU, so this does not make analysis faster. Requires the NVIDIA device
   #    plugin on the cluster. Adds an nvidia.com/gpu limit; set runtimeClassName
   #    if your cluster requires a non-default runtime for GPU pods.
   gpu:
@@ -802,9 +804,10 @@ config:
   #    backend, backend-worker, and AIO workloads.
   features:
     # -- Backend queueing/consumption of audio analysis work, mood-bucket
-    #    worker, /api/analysis and /api/vibe routes. The Essentia analyzer
-    #    Deployment remains controlled by audioAnalyzer.enabled. Vibe embedding
-    #    is provided by vibeProviderDclap when that component is enabled.
+    #    worker, /api/analysis and /api/vibe routes. In AIO mode, false also
+    #    keeps the built-in analyzer and vibe provider stopped. In individual
+    #    mode, audioAnalyzer.enabled controls the Essentia analyzer Deployment
+    #    and vibeProviderDclap.enabled controls the vibe provider.
     audioAnalysis: true
     # -- Discover Weekly cron/processor, the Explore suggestions with their
     #    worker jobs, /api/discover and /api/recommendations

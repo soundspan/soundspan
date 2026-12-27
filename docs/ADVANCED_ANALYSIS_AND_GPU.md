@@ -1,7 +1,6 @@
 # Advanced Analysis and GPU Guide
 
-This guide covers DCLAP vibe embeddings and optional GPU acceleration for the
-MusiCNN analyzer.
+This guide covers the MusiCNN analyzer, DCLAP vibe embeddings and GPU support.
 
 ## Essentia MusiCNN Platform Matrix
 
@@ -38,7 +37,7 @@ The AIO image embeds the CPU-first DCLAP ONNX provider on internal port `8092`.
 The backend defaults `VIBE_PROVIDER_URL` to `http://localhost:8092` and drives
 both text and audio embedding through that provider. The image vendors the three
 checked ONNX artifacts and offline tokenizer snapshot, totaling a few hundred
-MB, instead of installing torch or downloading the former 2.35 GB checkpoint.
+MB.
 Existing libraries move to the DCLAP embedding space through the backend's
 automatic blue/green migration.
 
@@ -51,7 +50,7 @@ not need PostgreSQL or Redis credentials.
 
 ### Requirements
 
-- CPU-only runtime; GPU passthrough is not supported or required
+- CPU only; see [GPU support](#gpu-support)
 - Read-only access to the same `/music` library mounted by the backend
 - The same `INTERNAL_API_SECRET` used by the backend
 
@@ -93,78 +92,20 @@ backend process that handles vibe work.
 | `/api/vibe/search` | POST | Text-to-vibe search |
 | `/api/vibe/status` | GET | Embedding progress/status |
 
-## GPU Acceleration (Optional)
+## GPU Support
 
-GPU acceleration applies only to the MusiCNN analyzer. The DCLAP vibe provider
-is CPU-only.
+The published images cannot use a GPU. Audio analysis and vibe embeddings run on
+the CPU. `docker run --gpus all`, a GPU reservation in Compose and the chart's
+`gpu` values do not make analysis faster.
 
-### Requirements
+| Program | Image | Why it stays on the CPU |
+| --- | --- | --- |
+| MusiCNN analyzer | `amd64` | The bundled TensorFlow library supports CUDA, but it needs the CUDA 11 and cuDNN 8 libraries. The images do not contain them, and the NVIDIA Container Toolkit adds only the driver. |
+| MusiCNN analyzer | `arm64` | The bundled TensorFlow library is a CPU build. |
+| DCLAP vibe provider | both | The provider uses only the CPU backend of ONNX Runtime. |
 
-- NVIDIA GPU with CUDA support
-- Host NVIDIA drivers (`nvidia-smi` should work)
-- NVIDIA Container Toolkit
-
-### Install NVIDIA Container Toolkit
-
-Fedora / Nobara / RHEL:
-
-```bash
-curl -s -L https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo | sudo tee /etc/yum.repos.d/nvidia-container-toolkit.repo && sudo dnf install -y nvidia-container-toolkit && sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
-```
-
-Ubuntu / Debian:
-
-```bash
-curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg && curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list && sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit && sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
-```
-
-### Verify host setup
-
-```bash
-# NVIDIA driver
-nvidia-smi
-
-# Container runtime
-nvidia-container-runtime --version
-```
-
-### Enable GPU
-
-AIO container (GPU access applies to compatible analyzer workloads; the embedded
-DCLAP provider remains CPU-only):
-
-```bash
-docker run -d --gpus all -p 3030:3030 -v /path/to/music:/music -v soundspan_data:/data ghcr.io/soundspan/soundspan:latest
-```
-
-Compose split stack:
-
-Uncomment the `devices` block under `audio-analyzer` in `docker-compose.yml`:
-
-```yaml
-reservations:
-  memory: 2G
-  devices:
-    - driver: nvidia
-      count: 1
-      capabilities: [gpu]
-```
-
-Then restart:
-
-```bash
-docker compose up -d
-```
-
-### Verify GPU detection
-
-```bash
-# MusiCNN analyzer
-docker logs soundspan_audio_analyzer 2>&1 | grep -i gpu
-```
-
-Expected example: `TensorFlow GPU detected`.
-If logs show CPU-only mode, GPU passthrough is not active.
+To analyze more songs at the same time, increase `Audio Analysis Workers` in the
+admin settings. Each worker loads its own models, so it needs more memory.
 
 ---
 

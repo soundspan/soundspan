@@ -68,12 +68,6 @@ jest.mock("../../config", () => ({
     config: {
         audiobookshelf: undefined,
         features: { federation: false },
-        get audiobookshelfEnv() {
-            return {
-                url: process.env.AUDIOBOOKSHELF_URL || "",
-                apiKey: process.env.AUDIOBOOKSHELF_API_KEY || "",
-            };
-        },
         music: {
             musicPath: "/music",
             transcodeCachePath: "/tmp/soundspan-cache",
@@ -1112,6 +1106,7 @@ describe("library cover-art proxy compatibility", () => {
         );
         (global as any).fetch = fetchMock;
         mockGetSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
@@ -1155,6 +1150,7 @@ describe("library cover-art proxy compatibility", () => {
         );
         (global as any).fetch = fetchMock;
         mockGetSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
@@ -1178,6 +1174,7 @@ describe("library cover-art proxy compatibility", () => {
         const fetchMock = jest.fn();
         (global as any).fetch = fetchMock;
         mockGetSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
@@ -1200,6 +1197,7 @@ describe("library cover-art proxy compatibility", () => {
         const fetchMock = jest.fn();
         (global as any).fetch = fetchMock;
         mockGetSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
@@ -1226,6 +1224,7 @@ describe("library cover-art proxy compatibility", () => {
         });
         (global as any).fetch = fetchMock;
         mockGetSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
@@ -1274,6 +1273,7 @@ describe("library cover-art proxy compatibility", () => {
             });
             (global as any).fetch = fetchMock;
             mockGetSystemSettings.mockResolvedValueOnce({
+                audiobookshelfEnabled: true,
                 audiobookshelfUrl: "https://audiobooks.example",
                 audiobookshelfApiKey: "abs-key",
             });
@@ -1535,6 +1535,7 @@ describe("library cover-art proxy compatibility", () => {
         });
         (global as any).fetch = fetchMock;
         mockGetSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
@@ -2010,6 +2011,7 @@ describe("library cover-art proxy compatibility", () => {
         });
         (global as any).fetch = fetchMock;
         mockGetSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
