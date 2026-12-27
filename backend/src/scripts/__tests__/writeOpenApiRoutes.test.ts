@@ -45,7 +45,7 @@ describe("writeOpenApiRoutes", () => {
     });
 
     test("compiled output is found in a directory with glob characters", () => {
-        const install = join(directory, "sound[span] (dev)");
+        const install = join(directory, "sound[span] (dev) {a,b}*?");
         mkdirSync(install);
         writeFileSync(
             join(install, COMPILED_ROUTE_DOCS_FILE),

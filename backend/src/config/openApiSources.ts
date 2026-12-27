@@ -20,5 +20,5 @@ export function resolveOpenApiSources(modulePath: string): string[] {
     // swagger-jsdoc reads this as a glob pattern, so the install directory needs
     // forward slashes and escaped special characters.
     const pattern = file.split(path.sep).join("/");
-    return [pattern.replace(/[?*()[\]{}]/g, "[$&]")];
+    return [pattern.replace(/[?*()[\]{}]/g, "\\$&")];
 }
