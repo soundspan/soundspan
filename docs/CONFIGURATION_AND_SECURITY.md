@@ -266,7 +266,7 @@ The server may reuse an episode file across authorized listeners. HTTP responses
 
 - Instance links use dedicated `Authorization: Bearer` credentials. They do not reuse user JWTs or API keys and never establish a user identity on the host.
 - Host-issued credentials are random 32-byte tokens. The raw value is returned only when issued or rotated; the database stores an HMAC hash for verification without storing the raw token.
-- Each credential grants an explicit subset of `library:read`, `stream:read`, and `embeddings:read`. Embedding access also requires library access.
+- Each credential grants an explicit subset of `library:read`, `stream:read`, `embeddings:read`, and `social:read`. Embedding access and social access also require library access. A new credential gets `library:read`, `stream:read`, and `social:read` unless the administrator selects other scopes.
 - `library:read` includes the instance's complete subscribed podcast-feed catalog. Treat linked peers as trusted recipients of feed URLs and podcast metadata.
 - Revocation clears credential material and changes the peer to `REVOKED`. Deleting a peer also cascades its consumer-side mirrored catalog rows.
 - Consumer outbound tokens are encrypted at rest through the authenticated AES-256-GCM settings cipher backed by `SETTINGS_ENCRYPTION_KEY`. The `v2:` prefix marks the current cipher envelope. On startup, an idempotent backfill treats any non-null outbound token without that marker as legacy plaintext and encrypts it before the process becomes ready. Compare-and-set updates make concurrent API and worker starts safe; plaintext reader compatibility exists only during that rolling-startup window. API and admin responses exclude both outbound tokens and credential hashes.
@@ -285,11 +285,10 @@ treat a linked peer as trusted and limit admin access accordingly.
 
 ## Optional VPN Notes
 
-If using Mullvad VPN for Soulseek:
-
-- Put WireGuard config in `backend/mullvad/` (gitignored)
-- Never commit private keys
-- `*.conf` and `key.txt` are already ignored
+soundspan has no VPN client. To send Soulseek traffic through a VPN, route the
+backend container through a VPN container or configure the VPN on the host. If you
+run `backend-worker`, route it too, because it downloads albums. Never commit VPN
+keys.
 
 ## Generating Secrets
 

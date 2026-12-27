@@ -1,7 +1,4 @@
-import {
-    parseArtistAlbumSubject,
-    stripAlbumYearSuffix,
-} from "../downloadSubject";
+import { parseArtistAlbumSubject } from "../downloadSubject";
 
 describe("download subject utilities", () => {
     it("preserves dashes within an album title", () => {
@@ -21,14 +18,5 @@ describe("download subject utilities", () => {
         expect(
             parseArtistAlbumSubject(" Artist - Album ", { trim: false }),
         ).toEqual({ artist: " Artist", album: "Album " });
-    });
-
-    it("strips only a trailing four-digit album year", () => {
-        expect(stripAlbumYearSuffix("Album - Deluxe (2024)")).toBe(
-            "Album - Deluxe",
-        );
-        expect(stripAlbumYearSuffix("Album (Remaster)")).toBe(
-            "Album (Remaster)",
-        );
     });
 });

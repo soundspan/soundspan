@@ -1,207 +1,335 @@
 # Migrating from Lidify to soundspan
 
-This runbook is the complete migration procedure for moving an existing Lidify deployment to soundspan.
+This guide moves an existing Lidify server to soundspan, with its accounts,
+playlists, likes, play history and analyzed library. Your music files stay where
+they are.
 
-It assumes both repositories are side-by-side on disk:
+## Before you start
 
-- soundspan repo: current directory
-- Lidify repo: `../lidify`
+> **Warning:** Do not point soundspan at your only copy of the Lidify data. Follow
+> the steps in order and keep the backup until you have used soundspan for a while.
 
-## Compatibility Status (Read First)
+> **Warning:** A new soundspan installation starts with an empty database. If you
+> skip the step that moves the database, soundspan runs but your library data is
+> missing.
 
-- soundspan's schema is a forward superset of Lidify's schema. After a Lidify database is restored, `prisma migrate deploy` applies soundspan-only migrations additively.
-- This migration path is not re-verified against every soundspan release. Test the complete procedure on a copy of the database before the production cutover.
-- Runtime compatibility is not automatic. You must migrate runtime identifiers and defaults:
-    - `LIDIFY_CALLBACK_URL` -> `SOUNDSPAN_CALLBACK_URL`
-    - Compose defaults changed for PostgreSQL (from user/database `lidifydb/lidify` to `soundspan/soundspan`)
-    - Compose defaults changed for network/container names (`lidify_*` -> `soundspan_*`)
-    - Frontend local storage keys changed (`lidify_*` -> `soundspan_*`)
-    - For browser-based use, install soundspan as a PWA; for third-party clients, use OpenSubsonic-compatible apps against soundspan `/rest`
+**Supported versions:** Lidify 1.0.0 to 1.4.3. You do not need to update Lidify first.
 
-Because of those required remaps, this is not a zero-touch migration.
+**Not supported:** Kima, which is the name of Lidify from version 1.5.0. Its
+database has changes that soundspan does not know.
 
-## 1. Set Migration Context
+**Which path to follow:**
 
-Run from the soundspan repo root:
+| How you run Lidify | Follow |
+| --- | --- |
+| One container (`chevron7locked/lidify`), started with `docker run` or Compose | [Path A](#path-a-all-in-one-container) |
+| The `docker-compose.yml` of the Lidify repository, with separate `backend` and `postgres` services | [Path B](#path-b-split-stack) |
+| Kubernetes | [Helm](#helm) |
 
-```bash
-export LIDIFY_ROOT=../lidify
-export SOUNDSPAN_ROOT="$(pwd)"
-test -d "$LIDIFY_ROOT"
-```
+Do not switch between one container and separate containers during the migration.
 
-## 2. Back Up Lidify Before Any Cutover
+### What does not move
 
-1. Back up Lidify `.env`:
+- **Browser settings.** The player layout and the volume start fresh. Everyone must sign in again.
+- **The job queue.** Downloads and analysis jobs that were waiting in Lidify are lost. soundspan finds unfinished analysis again by itself.
+- **The mobile app.** Use the web app or a [Subsonic client](SUBSONIC_CLIENTS.md) instead.
 
-```bash
-cp "$LIDIFY_ROOT/.env" "/tmp/lidify.env.$(date +%Y%m%d-%H%M%S).bak"
-```
+### Check the encryption key
 
-2. If you run Lidify split-stack compose (`../lidify/docker-compose.yml`), dump PostgreSQL:
+Lidify encrypts stored passwords, API keys and 2FA secrets with
+`SETTINGS_ENCRYPTION_KEY`. soundspan can read them only with the same key. It
+refuses a key that is empty, shorter than 32 characters, or the published default
+`default-encryption-key-change-me`.
 
-```bash
-cd "$LIDIFY_ROOT"
-docker compose -f docker-compose.yml exec -T postgres \
-  pg_dump -U "${POSTGRES_USER:-lidifydb}" "${POSTGRES_DB:-lidify}" \
-  > "/tmp/lidify-db.$(date +%Y%m%d-%H%M%S).sql"
-```
+- **Path A:** nothing to do. Lidify created a good key and kept it in its data volume. The key moves with the data.
+- **Path B and Helm:** look up the key in the Lidify `.env` file or Secret.
 
-3. If you run Lidify AIO (`../lidify/docker-compose.aio.yml`), back up the data volume:
+> **Warning:** If soundspan cannot use your key, turn off 2FA for every account in
+> Lidify before you make the backup. Otherwise those accounts cannot sign in to
+> soundspan. You must also enter the integration passwords and API keys again
+> after the migration.
 
-```bash
-docker run --rm \
-  -v lidify_data:/from \
-  -v /tmp:/to \
-  alpine sh -c 'cd /from && tar -czf /to/lidify-data.'"$(date +%Y%m%d-%H%M%S)"'.tgz .'
-```
+## Path A: All-in-One container
 
-## 3. Stop Lidify
+The commands assume that the Lidify container is named `lidify`. Run them from the
+root of the soundspan repository.
 
-```bash
-cd "$LIDIFY_ROOT"
-docker compose -f docker-compose.yml down || true
-docker compose -f docker-compose.aio.yml down || true
-```
+1. Create `.env` in the soundspan folder. Use your own music path. The path must be the one that Lidify uses:
 
-## 4. Prepare soundspan Environment From Lidify
+   ```bash
+   echo 'MUSIC_PATH=/path/to/your/music' >> .env
+   ```
 
-```bash
-cd "$SOUNDSPAN_ROOT"
-cp "$LIDIFY_ROOT/.env" ./.env
-```
+   Do not copy the Lidify `.env`. Do not set `SESSION_SECRET` or `SETTINGS_ENCRYPTION_KEY`. soundspan takes both from the Lidify data.
 
-Apply required remaps:
+2. Stop Lidify. The long timeout lets its database shut down cleanly:
 
-```bash
-# Callback var rename
-if grep -q '^LIDIFY_CALLBACK_URL=' .env; then
-  sed -i 's/^LIDIFY_CALLBACK_URL=/SOUNDSPAN_CALLBACK_URL=/' .env
-fi
+   ```bash
+   docker stop -t 60 lidify
+   ```
 
-# Ensure legacy DB names are preserved if they were implicit in Lidify.
-# Services receive these components separately and URL-encode credentials, so
-# keep POSTGRES_PASSWORD raw here even when it contains URL-reserved characters.
-grep -q '^POSTGRES_USER=' .env || echo 'POSTGRES_USER=lidifydb' >> .env
-grep -q '^POSTGRES_DB=' .env || echo 'POSTGRES_DB=lidify' >> .env
-grep -q '^POSTGRES_PASSWORD=' .env || echo "POSTGRES_PASSWORD=$(openssl rand -base64 32)" >> .env
-grep -q '^INTERNAL_API_SECRET=' .env || echo "INTERNAL_API_SECRET=$(openssl rand -base64 32)" >> .env
+3. Find the Lidify data. The result is a volume name or a folder:
 
-# AIO image repository changed to GHCR
-if grep -q '^SOUNDSPAN_AIO_IMAGE=' .env; then
-  sed -i 's#^SOUNDSPAN_AIO_IMAGE=.*#SOUNDSPAN_AIO_IMAGE=ghcr.io/soundspan/soundspan#' .env
-else
-  echo 'SOUNDSPAN_AIO_IMAGE=ghcr.io/soundspan/soundspan' >> .env
-fi
-```
+   ```bash
+   LIDIFY_DATA="$(docker inspect lidify --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{if .Name}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}')"
+   echo "$LIDIFY_DATA"
+   ```
 
-If anything external still points at old Lidify Docker identifiers, pin soundspan to legacy names:
+   Stop here if the result is empty.
 
-```bash
-cat >> .env <<'EOF'
-SOUNDSPAN_NETWORK_NAME=lidify_network
-SOUNDSPAN_DB_CONTAINER_NAME=lidify_db
-SOUNDSPAN_REDIS_CONTAINER_NAME=lidify_redis
-SOUNDSPAN_TIDAL_CONTAINER_NAME=lidify_tidal_downloader
-SOUNDSPAN_YTMUSIC_CONTAINER_NAME=lidify_ytmusic_streamer
-SOUNDSPAN_AUDIO_ANALYZER_CONTAINER_NAME=lidify_audio_analyzer
-SOUNDSPAN_DCLAP_CONTAINER_NAME=lidify_vibe_provider_dclap
-SOUNDSPAN_AIO_CONTAINER_NAME=lidify
-SOUNDSPAN_AIO_DATA_VOLUME=lidify_data
-EOF
-```
+4. Copy the data into the soundspan volume and rename the database. This command only reads the Lidify data. It stops if the soundspan volume already has a database:
 
-## 5. Start soundspan
+   ```bash
+   docker compose -f docker-compose.aio.yml run --rm --no-deps \
+     -v "$LIDIFY_DATA":/lidify:ro --entrypoint bash soundspan -ec '
+       if [ -e /data/postgres/PG_VERSION ]; then
+         echo "ERROR: the soundspan volume already has a database." >&2
+         exit 1
+       fi
+       for item in postgres secrets cache; do
+         if [ -e "/lidify/$item" ]; then cp -a "/lidify/$item" /data/; fi
+       done
+       chown -R postgres:postgres /data/postgres /run/postgresql
+       pg=/usr/lib/postgresql/16/bin
+       gosu postgres $pg/pg_ctl -D /data/postgres -o "-c listen_addresses=" -w start
+       gosu postgres psql -v ON_ERROR_STOP=1 -d postgres \
+         -c "ALTER DATABASE lidify RENAME TO soundspan" \
+         -c "ALTER ROLE lidify RENAME TO soundspan"
+       gosu postgres $pg/pg_ctl -D /data/postgres -w stop'
+   ```
 
-Use exactly one migration path.
+   The output must show `ALTER DATABASE`, `ALTER ROLE` and `server stopped`. If it does not, do not start soundspan. The Lidify data is unchanged, so you can start Lidify again. To repeat this step, use a fresh volume as in [If the library is empty](#if-the-library-is-empty).
 
-### Path A: Split Stack Compose
+5. Start soundspan. The first start updates the database:
 
-```bash
-cd "$SOUNDSPAN_ROOT"
-docker compose -f docker-compose.yml up -d --build
-```
+   ```bash
+   docker compose -f docker-compose.aio.yml up -d
+   ```
 
-If you also used the optional Lidarr service:
+6. Continue with [After the migration](#after-the-migration).
 
-```bash
-docker compose -f docker-compose.yml -f docker-compose.services.yml up -d --build
-```
+The stopped `lidify` container and its data are your backup of the database. Keep
+both until you are sure that you do not need them. They do not contain your music.
 
-### Path B: AIO Compose
+## Path B: Split stack
 
-```bash
-cd "$SOUNDSPAN_ROOT"
-docker compose -f docker-compose.aio.yml up -d
-```
+The commands assume that both repositories are next to each other. Run them from
+the root of the soundspan repository, in one terminal.
 
-### Path C: Helm (Existing `lidify` Release)
+### 1. Back up Lidify
 
-If you must upgrade an existing Helm release named `lidify` in-place, keep object naming stable with `nameOverride=lidify`:
+1. Set the folders:
 
-```bash
-helm upgrade lidify ./charts/soundspan \
-  --namespace <namespace> \
-  --reuse-values \
-  --set nameOverride=lidify \
-  --set secrets.postgresUser=lidifydb \
-  --set secrets.postgresDatabase=lidify
-```
+   ```bash
+   LIDIFY_ROOT=../lidify
+   BACKUP_DIR="$HOME/lidify-backup"
+   mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
+   ```
 
-If you intentionally want new resource names, do blue/green instead of in-place.
+2. Copy the settings file:
 
-## 6. Required Post-Migration Actions
+   ```bash
+   cp "$LIDIFY_ROOT/.env" "$BACKUP_DIR/lidify.env"
+   ```
 
-1. Open soundspan and verify login.
-2. Re-save Lidarr integration settings in soundspan admin to refresh webhook configuration.
-3. Repoint mobile listening setups to soundspan's OpenSubsonic `/rest` endpoint for third-party clients, or use the soundspan PWA install flow.
-4. Expect browser playback UI state reset unless you manually migrate local storage.
-5. Federation and OIDC/SSO remain disabled by default. Enable and configure them only after the migrated local deployment is verified.
+3. Stop the Lidify services that write to the database. Add `audio-analyzer-clap` to the end of the command if your Compose file has it:
 
-Optional browser local storage key migration (run once in browser devtools on soundspan origin):
+   ```bash
+   docker compose -f "$LIDIFY_ROOT/docker-compose.yml" stop frontend backend audio-analyzer
+   ```
 
-```js
-for (const k of Object.keys(localStorage)) {
-    if (k.startsWith("lidify_") || k.startsWith("lidify.")) {
-        const v = localStorage.getItem(k);
-        const nk = k.replace(/^lidify(?=[_.])/, "soundspan");
-        if (v !== null) localStorage.setItem(nk, v);
-    }
-}
-```
+4. Save the database. PostgreSQL must still run:
 
-## 7. Verification Checklist
+   ```bash
+   docker compose -f "$LIDIFY_ROOT/docker-compose.yml" exec -T postgres \
+     sh -c 'pg_dump --no-owner --no-acl -U "$POSTGRES_USER" "$POSTGRES_DB"' \
+     > "$BACKUP_DIR/lidify.sql"
+   ```
 
-Run from soundspan repo:
+5. Check that the backup is complete. The command must print `PostgreSQL database dump complete`:
 
-```bash
-docker compose -f docker-compose.yml ps || true
-docker compose -f docker-compose.aio.yml ps || true
-curl -fsS http://127.0.0.1:3006/health/live || true
-curl -fsS http://127.0.0.1:3006/api/webhooks/lidarr/verify || true
-```
+   ```bash
+   grep -o 'PostgreSQL database dump complete' "$BACKUP_DIR/lidify.sql"
+   ```
 
-Expected webhook verify payload includes `service: "soundspan"`.
+   > **Warning:** Do not continue without this line.
 
-If split-stack is used, verify DB data is present:
+6. Save the cover images:
 
-```bash
-docker compose -f docker-compose.yml exec -T postgres \
-  psql -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -c 'select count(*) from "User";'
-```
+   ```bash
+   docker compose -f "$LIDIFY_ROOT/docker-compose.yml" cp backend:/app/cache/covers "$BACKUP_DIR/covers"
+   ```
 
-## 8. Rollback
+   If the command says that the folder does not exist, Lidify stored no images. Skip the image step in part 3 too.
 
-If anything fails:
+7. Stop the Lidify database and Redis:
 
-```bash
-cd "$SOUNDSPAN_ROOT"
-docker compose -f docker-compose.yml down || true
-docker compose -f docker-compose.aio.yml down || true
+   ```bash
+   docker compose -f "$LIDIFY_ROOT/docker-compose.yml" stop postgres redis
+   ```
 
-cd "$LIDIFY_ROOT"
-docker compose -f docker-compose.yml up -d || true
-docker compose -f docker-compose.aio.yml up -d || true
-```
+   > **Warning:** Do not use `down -v`. It deletes the Lidify database.
 
-If schema/data issues occurred, restore the SQL dump created in Step 2 before re-cutover.
+   Lidarr, Prowlarr, qBittorrent and SABnzbd in the same Compose file keep running. soundspan does not share their Docker network, so part 2 below sets an address that works from outside.
+
+### 2. Create the soundspan settings
+
+> **Warning:** These steps are for a new soundspan folder. If the folder already has
+> a file `.env`, stop. The commands below would remove the passwords of that
+> installation.
+
+1. Copy the Lidify settings:
+
+   ```bash
+   if [ -e .env ]; then echo "STOP: .env already exists"; else cp "$BACKUP_DIR/lidify.env" .env && echo "Copied"; fi
+   ```
+
+   Continue only if the command prints `Copied`.
+
+2. Remove the values that do not fit soundspan. `DATABASE_URL` from the Lidify example file points at the wrong address, and soundspan would use it:
+
+   ```bash
+   sed -i -E '/^[[:space:]]*(export[[:space:]]+)?(DATABASE_URL|REDIS_URL|VERSION|DOCKERHUB_USERNAME|INTERNAL_API_SECRET|POSTGRES_USER|POSTGRES_PASSWORD|POSTGRES_DB)[[:space:]]*=/d' .env
+   ```
+
+3. Rename the callback address for Lidarr:
+
+   ```bash
+   sed -i 's/^LIDIFY_CALLBACK_URL=/SOUNDSPAN_CALLBACK_URL=/' .env
+   ```
+
+   If you use Lidarr, open `.env` and set this value to an address that Lidarr can reach, for example `SOUNDSPAN_CALLBACK_URL=http://192.168.1.20:3006`. The old value `http://backend:3006` does not work from the Lidify network.
+
+4. Create the new passwords. The soundspan database is new, so it does not need the old password:
+
+   ```bash
+   printf '\nPOSTGRES_PASSWORD=%s\nINTERNAL_API_SECRET=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" >> .env
+   ```
+
+5. Open `.env` and check `MUSIC_PATH`. It must be a full path that starts with `/`. If it is missing or starts with `./`, Lidify used a folder inside its own repository. Replace the value with the full path of that folder. This command shows it:
+
+   ```bash
+   docker inspect lidify_backend --format '{{range .Mounts}}{{if eq .Destination "/music"}}{{.Source}}{{end}}{{end}}'
+   ```
+
+6. In the same file, check `SESSION_SECRET` and `SETTINGS_ENCRYPTION_KEY`. Both need at least 32 characters. Keep a good encryption key as it is. Create a missing or short value with `openssl rand -base64 32`.
+
+### 3. Restore the database
+
+> **Warning:** Do this before you start the soundspan backend. The backend creates
+> its own empty tables, and the restore then fails.
+
+1. Start only the database:
+
+   ```bash
+   docker compose up -d --wait postgres
+   ```
+
+2. Restore the backup. It is restored completely or not at all:
+
+   ```bash
+   docker compose exec -T postgres \
+     sh -c 'psql -q -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+     < "$BACKUP_DIR/lidify.sql" > /dev/null && echo "Restore complete"
+   ```
+
+   The command must print `Restore complete`. An error such as `type "AlbumLocation" already exists` means that the soundspan database is not empty.
+
+3. Copy the cover images. The first run builds the backend image and takes a few minutes:
+
+   ```bash
+   docker compose run --rm --no-deps -v "$(realpath "$BACKUP_DIR")/covers":/covers:ro \
+     --entrypoint sh backend -ec 'mkdir -p /app/cache/covers; cp -R /covers/. /app/cache/covers/'
+   ```
+
+4. Start soundspan. The first start updates the database:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+5. Continue with [After the migration](#after-the-migration).
+
+## Helm
+
+> **Warning:** Do not run `helm upgrade` with the soundspan chart on a Lidify
+> release. The chart can start PostgreSQL in a different folder of the same volume,
+> or create a new encryption key.
+
+Lidify has no official chart, and there is no tested procedure for Kubernetes. The
+data moves in the same way as in [Path B](#path-b-split-stack): save the database,
+restore it into an empty soundspan database, then start soundspan. Try it with a
+copy first, and plan these points:
+
+- **Backup.** Wait until all Lidify backend and analyzer pods are gone before you run `pg_dump`. The file contains API keys, so keep it private.
+- **New release.** Install soundspan as a second release with `deploymentMode: individual` and `backend.replicas: 0`. The backend must not run before the restore. Do not use the All-in-One mode for this.
+- **Encryption key.** Set `secrets.settingsEncryptionKey` to the key of Lidify if soundspan accepts it. Otherwise leave the value empty, and the chart creates a new key. See [Check the encryption key](#check-the-encryption-key).
+- **Music.** Set `music.persistence.existingClaim` to the claim that holds your music.
+- **First start.** The database update can take longer than the liveness probe of the backend allows. A restart in the middle can leave a failed update. The simplest way out is to restore into an empty database again. Measure the time with your copy. PostgreSQL also needs free space for about twice the size of the database during the update.
+- **Analysis.** Enable `audioAnalyzer` and `vibeProviderDclap` if you want new songs to be analyzed.
+- **Lidarr.** Set `SOUNDSPAN_CALLBACK_URL` in `backend.env` to an address that Lidarr can reach.
+
+## After the migration
+
+1. Check that soundspan runs:
+
+   ```bash
+   curl -fsS http://127.0.0.1:3030/api/webhooks/lidarr/verify
+   ```
+
+   The reply contains `"service":"soundspan"`. Use your own address and port if you changed them.
+
+2. Sign in with your Lidify account. Check that your playlists and the number of songs are right.
+3. If the encryption key changed, enter all integration passwords and API keys again.
+4. If you use Lidarr, open the Lidarr settings on the Admin page. Replace an address such as `http://lidarr:8686` with one that soundspan can reach, for example `http://192.168.1.20:8686`. Save the settings, even if nothing changed. This updates the address of [the webhook](INTEGRATIONS.md#the-webhook) in Lidarr and sends its secret, which needs Lidarr 2.9.4 or later. soundspan keeps the secret from Lidify, or creates a new one if there is none or the encryption key changed.
+5. Point mobile apps at the soundspan address. See [Subsonic clients](SUBSONIC_CLIENTS.md).
+
+### If the library is empty
+
+soundspan did not get the Lidify database. Do not create accounts. The Lidify data
+is still complete.
+
+- **Path A:** stop soundspan with `docker compose -f docker-compose.aio.yml down`. Add `SOUNDSPAN_AIO_DATA_VOLUME=soundspan_data_migrated` to `.env` to use a fresh volume. Then repeat steps 3 to 5.
+- **Path B:** stop soundspan with `docker compose stop` and start only the database, as in [step 3](#3-restore-the-database). Replace the empty database with the command below. Then restore the backup.
+
+  > **Warning:** This command deletes the soundspan database. Use it only when that database holds nothing that you need.
+
+  ```bash
+  docker compose exec -T postgres \
+    sh -c 'dropdb --force -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+  ```
+
+## Going back to Lidify
+
+The migration does not change the Lidify database. Everything you did in soundspan
+since then is missing in Lidify.
+
+> **Warning:** Both servers use the same music files. A song that you deleted in
+> soundspan is gone in Lidify too. Going back does not restore it.
+
+1. Stop soundspan. Use the Compose file of your path:
+
+   ```bash
+   docker compose -f docker-compose.aio.yml down
+   ```
+
+   ```bash
+   docker compose down
+   ```
+
+2. Start Lidify again. For Path A:
+
+   ```bash
+   docker start lidify
+   ```
+
+   For Path B:
+
+   ```bash
+   docker compose -f ../lidify/docker-compose.yml start
+   ```
+
+3. If you use Lidarr, save the Lidarr settings in Lidify again.
+
+On Kubernetes, scale the backend of soundspan to 0 and the Lidify deployments back
+to 1.

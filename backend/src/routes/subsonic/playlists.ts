@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { PlaylistItem, Prisma } from "@prisma/client";
 import { type Request, type Response } from "express";
 import { prisma } from "../../utils/db";
 import {
@@ -290,6 +290,69 @@ export async function handleGetPlaylist(
     }
 }
 
+type PlacedPlaylistItem = Omit<Prisma.PlaylistItemCreateManyInput, "sort">;
+
+/**
+ * Orders the list that a client saved together with the items it cannot see.
+ * A hidden item follows the nearest earlier song that the client kept, and
+ * stays at the start without one. If the client kept no song, all hidden items
+ * go to the end.
+ */
+function placeHiddenItems(
+    playlistId: string,
+    storedItems: PlaylistItem[],
+    clientItemIds: ReadonlySet<string>,
+    trackIds: string[],
+): PlacedPlaylistItem[] {
+    const savedTrackIds = new Set(trackIds);
+    const withoutKeptSong: PlaylistItem[] = [];
+    const afterKeptSong = new Map<string, PlaylistItem[]>();
+    let followers = withoutKeptSong;
+    for (const item of storedItems) {
+        if (item.trackId !== null && savedTrackIds.has(item.trackId)) {
+            followers = [];
+            afterKeptSong.set(item.trackId, followers);
+        } else if (!clientItemIds.has(item.id)) {
+            followers.push(item);
+        }
+    }
+    const savedList = trackIds.flatMap((trackId) => [
+        { playlistId, trackId },
+        ...(afterKeptSong.get(trackId) ?? []),
+    ]);
+    return afterKeptSong.size > 0
+        ? [...withoutKeptSong, ...savedList]
+        : [...savedList, ...withoutKeptSong];
+}
+
+/** Replaces the songs that a client can see and keeps the hidden items. */
+async function replaceClientPlaylistItems(
+    tx: Prisma.TransactionClient,
+    playlistId: string,
+    trackIds: string[],
+): Promise<void> {
+    const storedItems = await tx.playlistItem.findMany({
+        where: { playlistId },
+        orderBy: CLIENT_PLAYLIST_ITEMS.orderBy,
+    });
+    const clientItems = await tx.playlistItem.findMany({
+        where: { ...CLIENT_PLAYLIST_ITEMS.where, playlistId },
+        select: { id: true },
+    });
+    const placedItems = placeHiddenItems(
+        playlistId,
+        storedItems,
+        new Set(clientItems.map((item) => item.id)),
+        trackIds,
+    );
+    // Hidden items are written back with their own IDs, in one statement
+    // instead of one position update per item.
+    await tx.playlistItem.deleteMany({ where: { playlistId } });
+    await tx.playlistItem.createMany({
+        data: placedItems.map((item, sort) => ({ ...item, sort })),
+    });
+}
+
 async function replaceLockedPlaylistItems(
     tx: Prisma.TransactionClient,
     playlistId: string,
@@ -305,15 +368,7 @@ async function replaceLockedPlaylistItems(
         });
     }
     if (trackIds.length > 0) {
-        await tx.playlistItem.deleteMany({ where: { playlistId } });
-        await tx.playlistItem.createMany({
-            data: trackIds.map((trackId, sort) => ({
-                playlistId,
-                trackId,
-                sort,
-            })),
-            skipDuplicates: true,
-        });
+        await replaceClientPlaylistItems(tx, playlistId, trackIds);
     }
 }
 

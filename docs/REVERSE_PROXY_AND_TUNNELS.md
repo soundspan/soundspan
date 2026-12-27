@@ -12,7 +12,7 @@ Important for pre-published frontend images:
 ## Why this matters
 
 When frontend and backend are separate services, Socket.IO traffic still has to reach backend somehow.
-soundspan now handles this by default through the frontend runtime proxy.
+The frontend runtime proxy handles this by default.
 
 Listen Together uses:
 
@@ -80,13 +80,31 @@ examples below set `client_max_body_size 8m;`.
 
 ## NGINX example (Docker/Kubernetes edge)
 
+Keep the separate `/socket.io/listen-together` location. NGINX does not pass the
+`Upgrade` and `Connection` headers to the upstream
+[unless you set them](https://nginx.org/en/docs/http/websocket.html). Without
+them, Listen Together cannot connect.
+
 ```nginx
 server {
     listen 443 ssl http2;
     server_name soundspan.example.com;
     client_max_body_size 8m;
 
-    # Everything -> frontend (frontend proxies Listen Together socket path)
+    # Listen Together websocket -> frontend, which proxies it to the backend
+    location /socket.io/listen-together {
+        proxy_pass http://soundspan-frontend:3030;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    # Everything else -> frontend
     location / {
         proxy_pass http://soundspan-frontend:3030;
         proxy_http_version 1.1;
@@ -176,7 +194,10 @@ Optional direct path-split variant (regex path matcher):
 ```yaml
 ingress:
   - hostname: soundspan.example.com
-    path: /socket.io/listen-together.*
+    path: ^/api/.*
+    service: http://soundspan-backend.soundspan.svc.cluster.local:3006
+  - hostname: soundspan.example.com
+    path: ^/socket\.io/listen-together.*
     service: http://soundspan-backend.soundspan.svc.cluster.local:3006
   - hostname: soundspan.example.com
     service: http://soundspan-frontend.soundspan.svc.cluster.local:3030
@@ -200,7 +221,7 @@ Notes:
 
 ## Common failure signs
 
-- Repeating frontend logs with `TypeError: fetch failed` when backend path is unreachable.
+- Repeating frontend log lines with `Upstream unavailable` when the frontend cannot reach the backend. The field `code` names the failed proxy, for example `LISTEN_TOGETHER_PROXY_UNAVAILABLE`.
 - Listen Together permanently showing `Connecting...`.
 - Listen Together page shows a routing error banner and create/join buttons stay disabled.
 - Socket.IO polling requests returning 404/502 from the wrong upstream.

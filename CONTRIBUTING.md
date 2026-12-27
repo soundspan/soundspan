@@ -84,7 +84,7 @@ Find the rows that match your change. Run the quick checks while you work and th
 
 | You changed | Quick checks while you work | Full checks before you push |
 | --- | --- | --- |
-| Documentation only | Open every link that you added | None. CI still runs the code checks |
+| Documentation only | `npm run check:docs` | None. CI still runs the code checks |
 | Frontend | `npm --prefix frontend run lint`<br>`npm --prefix frontend run typecheck`<br>[one test file](#run-one-test-file) | `npm run verify:frontend` |
 | Backend | `npm --prefix backend exec -- tsc --noEmit -p backend`<br>[one test file](#run-one-test-file) | `npm run verify:backend` |
 | An API route | The backend checks<br>`npm --prefix backend test -- src/config/__tests__/openapiRouteSync.test.ts`<br>`node scripts/ci/check-routes-readme.mjs`<br>`node scripts/ci/check-route-error-canon.mjs` | The backend checks and the [full-stack validation](#full-stack-validation-requirements) |
@@ -122,6 +122,7 @@ npm --prefix backend test -- <file>.test.ts
 | Environment variables | A variable is missing from the docs or from a deployment file | Add it to [every place that AGENTS.md lists](AGENTS.md#repository-specific-rules) |
 | Route error canonicalization | A route builds its own 500 response or exposes an error message | Use `sendInternalRouteError` or `AppError`. See [`backend/src/routes/README.md`](backend/src/routes/README.md) |
 | Routes README | A route module is not in the index | Update [`backend/src/routes/README.md`](backend/src/routes/README.md) |
+| Documentation | A link, a heading anchor, a file name or a design status in the documentation is wrong | Correct the name. See [Documentation](docs/TESTING.md#documentation) |
 | Source scraping | A test reads source code instead of checking behavior | Test the behavior. See [What to test](docs/TESTING.md#what-to-test) |
 | Coverage | Total backend coverage is below the floor | Test the behavior that you added, including the error paths. `npm run verify:backend` prints the totals but does not compare them with the [floors](docs/TESTING.md#coverage-floors) |
 | Gitleaks | A commit contains something that looks like a secret | If the secret is real, revoke it first. Then remove it from the commit itself, because a later commit does not remove it from the history |
@@ -219,7 +220,7 @@ Branch protection, not this workflow, decides which checks must pass before a me
 
 When the gate is on, the Backend Tests + Coverage job fails if any coverage total is below its floor. These repository variables control the gate:
 
-- `CI_ENFORCE_TEST_GATE`: the gate is on when the variable is unset or `true`. Any other value turns the gate off, and the job only reports coverage.
+- `CI_ENFORCE_TEST_GATE`: the gate is on when the variable is unset or `true` (upper or lower case). Any other value turns the gate off, and the job only reports coverage.
 - `COVERAGE_LINE_MIN`, `COVERAGE_BRANCH_MIN`, `COVERAGE_FUNCTION_MIN`, `COVERAGE_STATEMENT_MIN`: these override the floors that the workflow sets.
 
 ### Backend coverage artifacts
@@ -257,9 +258,9 @@ awm verify --project soundspan --phase review --file-changed <path>
 awm health --project soundspan --include-details
 ```
 
-For backend or `packages/media-metadata-contract/` changes, `awm verify` remains receipt-scoped and targeted. The full backend `build` + `test:coverage` gate is promoted through the runnable review step below before `done`.
+For backend or `packages/media-metadata-contract/` changes, `awm verify` remains receipt-scoped and targeted. It does not run the full backend build or coverage. Run `npm --prefix backend run build` and `npm run verify:backend` yourself before you open a pull request.
 
-When the active receipt matches a repo-defined review gate, also run:
+When the active receipt matches a repo-defined review gate, also start the cross-model review. It reads the changes and runs no build or tests:
 
 ```bash
 awm review --run --project soundspan --receipt-id <receipt-id>

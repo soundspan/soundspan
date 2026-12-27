@@ -1,7 +1,7 @@
 {
     "metadata": {
         "id": "soundspan-feature-index",
-        "version": "2026-08-21.01",
+        "version": "2026-12-27.01",
         "description": "Machine-readable feature-to-code mapping for rapid codebase navigation and targeted verification.",
         "update_expectation": "When a feature is introduced, changed significantly, or removed, update impacted entries."
     },
@@ -30,6 +30,7 @@
             "library-health",
             "listening-preferences",
             "podcast",
+            "releases",
             "requests",
             "search",
             "settings",
@@ -44,7 +45,7 @@
             "description": "Local authentication, OIDC login and account linking, and revocable OpenSubsonic app passwords",
             "frontend": {
                 "feature_dirs": ["auth"],
-                "routes": ["/login"]
+                "routes": ["/login", "/register"]
             },
             "backend": {
                 "routes": [
@@ -75,7 +76,7 @@
             "description": "Local file-backed music library with scanning, browsing, and playback",
             "frontend": {
                 "feature_dirs": ["library"],
-                "routes": ["/library"]
+                "routes": ["/library", "/playlist/my-liked"]
             },
             "backend": {
                 "routes": [
@@ -91,7 +92,8 @@
                     "library/tracks.ts",
                     "streaming.ts",
                     "lyrics.ts",
-                    "offline.ts"
+                    "offline.ts",
+                    "library/artistPage.ts"
                 ],
                 "services": [
                     "musicScanner.ts",
@@ -99,18 +101,30 @@
                     "audioStreaming.ts",
                     "coverArt.ts",
                     "coverArtExtractor.ts",
-                    "fileValidator.ts"
+                    "fileValidator.ts",
+                    "remoteLibrary/"
                 ]
             },
             "tests": {
                 "backend_route": [
-                    "libraryRuntime.test.ts",
+                    "libraryRuntime.catalog.test.ts",
+                    "libraryRuntime.preferencesMedia.test.ts",
+                    "libraryRuntime.radioErrors.test.ts",
+                    "libraryRuntime.scanPolicyStream.test.ts",
                     "libraryArtistLookupCompat.test.ts",
                     "libraryCoverArtCompat.test.ts",
                     "libraryRemotePreference.test.ts",
                     "streamingRuntime.test.ts"
                 ],
-                "backend_contract": []
+                "backend_contract": [
+                    "librarySongsPage.test.ts",
+                    "remoteAlbumSearch.test.ts",
+                    "remoteLibrarySearch.test.ts",
+                    "setLoader.test.ts",
+                    "librarySongsRemotePostgres.integration.test.ts",
+                    "libraryRemoteAlbumPostgres.integration.test.ts",
+                    "libraryArtistRemoteAlbumsPostgres.integration.test.ts"
+                ]
             }
         },
         {
@@ -170,7 +184,11 @@
             "description": "Universal artist/album entities with MusicBrainz enrichment and cross-provider resolution",
             "frontend": {
                 "feature_dirs": ["artist", "album"],
-                "routes": ["/artist/[id]", "/album/[id]"]
+                "routes": [
+                    "/artist/[id]",
+                    "/album/[id]",
+                    "/artist/[id]/popular"
+                ]
             },
             "backend": {
                 "routes": ["artists.ts", "enrichment.ts"],
@@ -224,10 +242,17 @@
             "description": "YT Music shelves/charts/moods/genres, TIDAL spotlight, homepage sections, and Explore and /radio station tiles that open generated station playlists",
             "frontend": {
                 "feature_dirs": ["explore", "home"],
-                "routes": ["/explore", "/", "/browse/playlists", "/radio"]
+                "routes": [
+                    "/explore",
+                    "/",
+                    "/explore/tidal-mix/[id]",
+                    "/explore/tidal-playlist/[id]",
+                    "/explore/yt-playlist/[id]",
+                    "/radio"
+                ]
             },
             "backend": {
-                "routes": ["browse.ts", "homepage.ts"],
+                "routes": ["browse.ts", "browseTidal.ts", "homepage.ts"],
                 "services": [
                     "browseImageCache.ts",
                     "youtubeMusic.ts",
@@ -342,15 +367,29 @@
                 "routes": ["/search"]
             },
             "backend": {
-                "routes": ["search.ts"],
-                "services": ["search.ts"]
+                "routes": ["search.ts", "searchCatalog.ts", "metadata.ts"],
+                "services": [
+                    "search.ts",
+                    "catalogSearch/",
+                    "externalAlbumMatch.ts",
+                    "albumMatchPolicy.ts"
+                ]
             },
             "tests": {
                 "backend_route": [
                     "searchRuntime.test.ts",
-                    "searchDiscoverCompat.test.ts"
+                    "searchDiscoverCompat.test.ts",
+                    "searchCatalog.test.ts",
+                    "metadataAlbumMatch.test.ts"
                 ],
-                "backend_contract": []
+                "backend_contract": [
+                    "catalogSearch.test.ts",
+                    "albumMatchPolicy.test.ts"
+                ],
+                "frontend": [
+                    "catalogSongs.component.test.ts",
+                    "catalogMerge.test.ts"
+                ]
             }
         },
         {
@@ -359,10 +398,10 @@
             "description": "Automated weekly album discovery with download and seeding pipeline",
             "frontend": {
                 "feature_dirs": ["discover"],
-                "routes": ["/discover", "/mix"]
+                "routes": ["/discover", "/mix/[id]"]
             },
             "backend": {
-                "routes": ["discover.ts", "mixes.ts", "recommendations.ts"],
+                "routes": ["discover/", "mixes.ts", "recommendations.ts"],
                 "services": [
                     "discoverWeekly.ts",
                     "discoverWeekly/batchLifecycle.ts",
@@ -400,7 +439,6 @@
             "tests": {
                 "backend_route": [
                     "discoverRuntime.test.ts",
-                    "discoverLegacyRuntime.test.ts",
                     "discoverRecommendationCompat.test.ts",
                     "mixesRuntime.test.ts",
                     "recommendationsRuntime.test.ts"
@@ -408,7 +446,6 @@
                 "backend_contract": [
                     "discoverWeeklyPrefilterParity.test.ts",
                     "discoverWeeklyPrismaRetryRuntime.test.ts",
-                    "discoverWeeklyRuntime.test.ts",
                     "discoverProcessor.test.ts",
                     "discoverQueueHandlerContract.test.ts",
                     "programmaticPlaylistsBehavior.test.ts",
@@ -427,7 +464,7 @@
             "description": "Real-time synchronized playback sessions via Socket.IO and Redis with fenced mutation leases, a durable membership fence, cross-replica cluster sync, and fenced user-deletion cleanup",
             "frontend": {
                 "feature_dirs": [],
-                "routes": []
+                "routes": ["/listen-together"]
             },
             "backend": {
                 "routes": ["listenTogether.ts", "social.ts"],
@@ -476,9 +513,6 @@
                     "listenTogetherExternalSnapshotFreshness.test.ts",
                     "listenTogetherMultiPodContinuity.test.ts",
                     "listenTogetherMutationLockContract.test.ts",
-                    "listenTogetherObservabilityContract.test.ts",
-                    "listenTogetherReconnectSloContract.test.ts",
-                    "listenTogetherSocketRedisAdapterContract.test.ts",
                     "listenTogetherStateStoreContract.test.ts",
                     "listenTogetherStateSyncContract.test.ts"
                 ]
@@ -490,7 +524,13 @@
             "description": "User playlists with mixed local/remote track support and playlist import",
             "frontend": {
                 "feature_dirs": [],
-                "routes": []
+                "routes": [
+                    "/playlists",
+                    "/playlist/[id]",
+                    "/import",
+                    "/import/spotify",
+                    "/share/[token]"
+                ]
             },
             "backend": {
                 "routes": [
@@ -517,13 +557,22 @@
             "tests": {
                 "backend_route": [
                     "playlistsRuntime.test.ts",
-                    "importRoutes.integration.test.ts"
+                    "importRoutes.integration.test.ts",
+                    "playlistImportCore.test.ts",
+                    "shareLinksCore.test.ts",
+                    "shareLinksRuntime.test.ts"
                 ],
                 "backend_contract": [
                     "programmaticPlaylistArtistCap.test.ts",
                     "spotifyImportMatchConcurrency.test.ts",
                     "spotifyImportResilienceContract.test.ts",
-                    "spotifyImportRuntime.test.ts"
+                    "shareLinkMaxPlaysPostgres.integration.test.ts"
+                ],
+                "frontend": [
+                    "shareLinkModal.component.test.ts",
+                    "shareLinkExpiry.component.test.ts",
+                    "shareLinks.test.ts",
+                    "unifiedPlaylists.test.ts"
                 ]
             }
         },
@@ -608,8 +657,7 @@
                 "backend_route": [
                     "backupRuntime.test.ts",
                     "restoreRuntime.test.ts",
-                    "onboardingRuntime.test.ts",
-                    "backupRestorePostgres.integration.test.ts"
+                    "onboardingRuntime.test.ts"
                 ],
                 "backend_contract": [
                     "backupFormat.test.ts",
@@ -623,7 +671,8 @@
                     "restoreReencrypt.test.ts",
                     "restoreStatus.test.ts",
                     "restoreUploads.test.ts",
-                    "restartRequired.test.ts"
+                    "restartRequired.test.ts",
+                    "backupRestorePostgres.integration.test.ts"
                 ],
                 "frontend": [
                     "backupRestoreModel.test.ts",
@@ -747,7 +796,11 @@
             "description": "RSS-based podcast catalog with streaming, downloads, discovery, and federation peer listings",
             "frontend": {
                 "feature_dirs": ["podcast"],
-                "routes": ["/podcasts"]
+                "routes": [
+                    "/podcasts",
+                    "/podcasts/[id]",
+                    "/podcasts/genre/[genreId]"
+                ]
             },
             "backend": {
                 "routes": [
@@ -809,7 +862,11 @@
             "description": "Audiobookshelf-synced and federated audiobook library with validated cached section navigation, progress tracking, and proxied playback",
             "frontend": {
                 "feature_dirs": ["audiobook"],
-                "routes": ["/audiobooks/[id]", "/audiobooks/series/[name]"]
+                "routes": [
+                    "/audiobooks",
+                    "/audiobooks/[id]",
+                    "/audiobooks/series/[name]"
+                ]
             },
             "backend": {
                 "routes": ["audiobooks.ts", "listeningState.ts"],
@@ -1035,7 +1092,57 @@
                     "soulseekRuntime.test.ts",
                     "webhooksRuntime.test.ts"
                 ],
-                "backend_contract": []
+                "backend_contract": [
+                    "lidarrWebhookFailClosed.test.ts",
+                    "lidarrWebhookSetup.test.ts"
+                ]
+            }
+        },
+        {
+            "id": "song-downloads",
+            "name": "Song Downloads, Saving & Upgrades",
+            "description": "Single-song downloads from TIDAL and YouTube Music, saving songs that listeners finish, and replacing a YouTube Music copy with a TIDAL copy",
+            "frontend": {
+                "feature_dirs": ["library", "settings"],
+                "routes": ["/library", "/admin"]
+            },
+            "backend": {
+                "routes": [
+                    "downloads.ts",
+                    "systemSettingsSavePlays.ts",
+                    "plays.ts"
+                ],
+                "services": [
+                    "songDownload/",
+                    "songSave/",
+                    "songUpgrade/",
+                    "musicRequestSongs.ts"
+                ],
+                "workers": [
+                    "songDownloadWorker.ts",
+                    "processors/songDownloadProcessor.ts",
+                    "processors/songSaveProcessor.ts"
+                ]
+            },
+            "tests": {
+                "backend_route": ["downloadsRuntime.test.ts"],
+                "backend_contract": [
+                    "adminSongDownload.test.ts",
+                    "songDownloadQueueService.test.ts",
+                    "songProviderDownload.test.ts",
+                    "saveDecision.test.ts",
+                    "savePolicy.test.ts",
+                    "songSaveTrigger.test.ts",
+                    "upgradeEligibility.test.ts",
+                    "replacedFiles.test.ts",
+                    "songDownloadPostgres.integration.test.ts",
+                    "songSavePostgres.integration.test.ts",
+                    "songUpgradePostgres.integration.test.ts"
+                ],
+                "frontend": [
+                    "remoteTrackAcquisition.test.ts",
+                    "remoteTrackAcquisitionHook.component.test.ts"
+                ]
             }
         },
         {
@@ -1269,21 +1376,25 @@
             "description": "Private recent plays, listening statistics and a year in review computed from live rows with verified copies grouped (backend/src/services/listeningStatistics/). Heard plays recorded once per client play id with metadata snapshots, a pure play-session policy in the web player (frontend/lib/audio/playSession.ts), and single-winner completion that forwards one scrobble to Last.fm and ListenBrainz",
             "frontend": {
                 "feature_dirs": ["history", "settings"],
-                "routes": ["/my-history"]
+                "routes": ["/my-history", "/settings"]
             },
             "backend": {
                 "routes": [
                     "plays.ts",
                     "playRequest.ts",
                     "playStatisticsRequest.ts",
-                    "playTarget.ts"
+                    "playTarget.ts",
+                    "scrobbling.ts"
                 ],
                 "services": [
                     "listeningStatistics/index.ts",
                     "playHistoryTrack.ts",
                     "playbackAvailability.ts",
                     "playRecorder.ts",
-                    "scrobbleForwarder.ts"
+                    "scrobbleForwarder.ts",
+                    "scrobbleConnections.ts",
+                    "scrobbleSubmission.ts",
+                    "scrobbleSigning.ts"
                 ],
                 "workers": ["processors/scrobbleProcessor.ts"]
             },
@@ -1293,7 +1404,8 @@
                     "playsHistoryCompat.test.ts",
                     "playsIdentified.test.ts",
                     "playRequest.test.ts",
-                    "playStatistics.test.ts"
+                    "playStatistics.test.ts",
+                    "scrobblingRoutes.test.ts"
                 ],
                 "backend_contract": [
                     "scrobbleForwarder.test.ts",
@@ -1308,7 +1420,11 @@
                     "statisticsResponse.test.ts",
                     "listeningInsights.test.ts",
                     "listeningStatisticsPostgres.integration.test.ts",
-                    "listeningStatistics.scale.integration.test.ts"
+                    "listeningStatistics.scale.integration.test.ts",
+                    "scrobbleConnections.test.ts",
+                    "scrobbleSubmission.test.ts",
+                    "scrobbleSigning.test.ts",
+                    "scrobbleProcessor.test.ts"
                 ],
                 "frontend": [
                     "historyViewModels.test.ts",
@@ -1317,7 +1433,8 @@
                     "playbackHistorySection.component.test.ts",
                     "playSession.test.ts",
                     "playRecorder.test.ts",
-                    "audioPlaybackOrchestrator.component.test.ts"
+                    "audioPlaybackOrchestrator.component.test.ts",
+                    "lastFmScrobblingCopy.test.ts"
                 ]
             }
         },

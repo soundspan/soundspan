@@ -320,6 +320,8 @@ describe("systemSettings runtime routes", () => {
         authFailureState.mode = "ok";
         mockSystemSettingsFindUnique.mockResolvedValue({
             id: "default",
+            lidarrEnabled: true,
+            lidarrUrl: "http://lidarr:8686",
             lidarrApiKey: "lidarr-api",
             lidarrWebhookSecret: "lidarr-webhook",
             openaiApiKey: "openai-api",
@@ -721,13 +723,18 @@ function settingsPersistenceTests() {
     });
 
     it("env sync and webhook config use stored secrets when the form round-trips empty strings", async () => {
-        mockSystemSettingsUpsert.mockResolvedValueOnce({
+        const stored = {
             id: "default",
+            lidarrEnabled: true,
+            lidarrUrl: "http://lidarr:8686",
             lidarrApiKey: "stored-lidarr-key",
+            lidarrWebhookSecret: "stored-webhook-secret",
             fanartApiKey: "stored-fanart-key",
             openaiApiKey: "stored-openai-key",
             audiobookshelfApiKey: "stored-abs-key",
-        } as any);
+        } as any;
+        mockSystemSettingsUpsert.mockResolvedValueOnce(stored);
+        mockSystemSettingsFindUnique.mockResolvedValue(stored);
         mockAxiosGet.mockResolvedValueOnce({ data: [] });
 
         const req = {

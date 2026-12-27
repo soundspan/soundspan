@@ -1481,9 +1481,7 @@ export interface LidarrRelease {
 export const lidarrService = new LidarrService();
 
 export {
-    cleanStuckDownloads,
     getQueue,
     getQueueCount,
-    getRecentCompletedDownloads,
     isDownloadActive,
 } from "./lidarr/lidarrQueue";

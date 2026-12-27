@@ -4,10 +4,10 @@ Start-here guide for `frontend/features/library`.
 
 ## Start Here
 
-1. Route entrypoints: `frontend/app/explore/page.tsx`, `frontend/app/library/page.tsx`, `frontend/app/page.tsx`, `frontend/app/radio/page.tsx`
+1. Route entrypoints: `frontend/app/library/page.tsx`; `frontend/app/search/page.tsx` and `frontend/app/vibe/page.tsx` reuse parts of it
 2. Primary tests and route entrypoints for this domain are listed below.
 3. Targeted verification commands:
-- `npm --prefix backend test -- --runInBand src/routes/__tests__/libraryRuntime.test.ts src/routes/__tests__/homepageRuntime.test.ts`
+- `npm --prefix backend test -- --runInBand src/routes/__tests__/libraryRuntime src/routes/__tests__/homepageRuntime.test.ts`
 - `npm --prefix frontend run test:component`
 - `npm --prefix frontend run test:unit`
 

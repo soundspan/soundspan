@@ -104,10 +104,17 @@ Deployment defaults in compose files use canonical ports:
 For local host-run development, use +1 ports to avoid collisions:
 
 ```bash
+# PostgreSQL and Redis must run first. The setup script stops without them.
+docker compose -f docker-compose.local.yml up -d postgres-local redis-local
 ./scripts/dev-setup.sh
 
-# Manual startup after setup
-docker compose -f docker-compose.local.yml up -d postgres-local redis-local
+# The script creates backend/.env with empty secrets. Fill in SESSION_SECRET,
+# SETTINGS_ENCRYPTION_KEY and INTERNAL_API_SECRET (openssl rand -base64 32), and
+# set MUSIC_PATH. Then install all packages and create the database tables:
+npm run setup
+(cd backend && npx prisma generate && DATABASE_URL=postgresql://soundspan:soundspan@localhost:5433/soundspan npm run db:migrate)
+
+# Start each server in its own terminal, from the repository root
 cd backend && PORT=3007 npm run dev
 cd frontend && PORT=3031 BACKEND_URL=http://127.0.0.1:3007 NEXT_PUBLIC_API_URL=http://127.0.0.1:3007 NEXT_PUBLIC_API_PATH_MODE=direct npm run dev
 ```
@@ -159,7 +166,7 @@ BACKEND_PORT=0 docker compose -f docker-compose.yml -f docker-compose.override.h
 Notes:
 
 - `BACKEND_PORT=0` avoids fixed host-port collisions when scaling backend replicas on one Docker host.
-- Worker-required env var reference is documented in [`CONFIGURATION_AND_SECURITY.md`](ENVIRONMENT_VARIABLES.md).
+- Worker-required env var reference is documented in [`ENVIRONMENT_VARIABLES.md`](ENVIRONMENT_VARIABLES.md).
 - Keep `LISTEN_TOGETHER_REDIS_ADAPTER_ENABLED=true`, `LISTEN_TOGETHER_STATE_SYNC_ENABLED=true`, and `LISTEN_TOGETHER_STATE_STORE_ENABLED=true` for cross-replica Listen Together behavior.
 - Keep `LISTEN_TOGETHER_MUTATION_LOCK_ENABLED=true` for per-group playback/queue/ready write serialization across replicas.
 - Keep `LISTEN_TOGETHER_ALLOW_POLLING=false` (default) unless your load balancer guarantees sticky sessions.
@@ -415,6 +422,15 @@ images, rebuild locally, and restart the stack:
 ```bash
 docker compose build --pull && docker compose up -d
 ```
+
+**Warning:** This command does not touch `backend-worker`. If you run the worker,
+it keeps the old image. Add the profile to both parts:
+
+```bash
+docker compose --profile worker build --pull && docker compose --profile worker up -d
+```
+
+If you use override files, add the same `-f` options to every command.
 
 ## Maintainer Release Flow (Images + Helm Chart)
 

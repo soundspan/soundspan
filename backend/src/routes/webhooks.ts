@@ -34,6 +34,26 @@ async function enqueueQueueCleanerJob(): Promise<void> {
     );
 }
 
+type SecretCheck = "valid" | "open" | "invalid" | "not-configured";
+
+/** Fail closed: without a stored secret, only the explicit opt-out accepts a call. */
+function checkSecret(
+    secret: string | null | undefined,
+    provided: string | string[] | undefined,
+): SecretCheck {
+    if (!secret)
+        return config.webhooks.lidarrAllowUnauthenticated
+            ? "open"
+            : "not-configured";
+    return typeof provided === "string" && timingSafeCompare(provided, secret)
+        ? "valid"
+        : "invalid";
+}
+
+function isRejected(check: SecretCheck): boolean {
+    return check === "invalid" || check === "not-configured";
+}
+
 /**
  * @openapi
  * /api/webhooks/lidarr/verify:
@@ -107,33 +127,34 @@ router.post("/lidarr", webhookLimiter, async (req, res) => {
             });
         }
 
-        // Verify webhook secret if configured (fail-closed when present).
-        // Note: settings.lidarrWebhookSecret is already decrypted by getSystemSettings()
-        if (settings.lidarrWebhookSecret) {
-            const providedSecret = req.headers["x-webhook-secret"] as string;
-
-            if (
-                !providedSecret ||
-                !timingSafeCompare(providedSecret, settings.lidarrWebhookSecret)
-            ) {
-                logger.debug(
-                    `[WEBHOOK] Lidarr webhook received with invalid or missing secret`,
-                );
-                return res.status(401).json({
-                    error: "Unauthorized - Invalid webhook secret",
-                });
-            }
-        } else if (config.webhooks.lidarrAllowUnauthenticated) {
-            logger.warn(
-                "[WEBHOOK] Lidarr webhook accepted WITHOUT authentication — set a webhook secret in System Settings and Lidarr's connection (x-webhook-secret) to secure this endpoint.",
+        const provided = req.headers["x-webhook-secret"];
+        let secretCheck = checkSecret(settings.lidarrWebhookSecret, provided);
+        // Another replica can have stored a secret that this one has not
+        // cached yet. Only a call that sends a secret is worth a second read.
+        if (provided && isRejected(secretCheck)) {
+            const latest = await getSystemSettings(true);
+            secretCheck = checkSecret(latest?.lidarrWebhookSecret, provided);
+        }
+        if (secretCheck === "invalid") {
+            logger.debug(
+                `[WEBHOOK] Lidarr webhook received with invalid or missing secret`,
             );
-        } else {
+            return res.status(401).json({
+                error: "Unauthorized - Invalid webhook secret",
+            });
+        }
+        if (secretCheck === "not-configured") {
             logger.warn(
-                "[WEBHOOK] Lidarr webhook rejected because no secret is configured. Set a webhook secret in System Settings and Lidarr, or set LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true to restore legacy behavior.",
+                "[WEBHOOK] Lidarr webhook rejected because no secret is configured. Save the Lidarr settings in soundspan to create one.",
             );
             return res.status(401).json({
                 error: "Unauthorized - webhook secret not configured",
             });
+        }
+        if (secretCheck === "open") {
+            logger.warn(
+                "[WEBHOOK] Lidarr webhook accepted WITHOUT authentication — remove LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED and save the Lidarr settings to create a webhook secret.",
+            );
         }
 
         const eventType = req.body.eventType;

@@ -15,6 +15,7 @@ import { lidarrErrorLogFields } from "../lidarr/lidarrHttpClient";
 import type { AlbumRetryResult } from "./albumRetryStrategy";
 import type { DownloadJobEvents } from "./downloadJobEvents";
 import { namedDownload } from "./albumIdentity";
+import { isJobAvailable } from "./lidarrQueueReconciler";
 import {
     hasProviderProcessor,
     inlineRetryWhere,
@@ -328,9 +329,10 @@ export async function markStaleJobsAsFailed(
         ),
     );
     await extendActiveJobs(classified.jobsToExtend);
-    const processed = await finishStaleJobs(
-        classified.staleProcessingJobs,
-        dependencies,
+    // reconcileWithLidarr completes the jobs whose album Lidarr just imported.
+    const missing = classified.staleProcessingJobs.filter(
+        (job) => !existingSnapshot || !isJobAvailable(job, existingSnapshot),
     );
+    const processed = await finishStaleJobs(missing, dependencies);
     return failed.length + processed + timedOut;
 }

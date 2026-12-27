@@ -2,9 +2,11 @@
 
 Entity relationships, classification, and resolution chains for soundspan's Prisma schema.
 
-Schema source: `backend/prisma/schema.prisma` (79 models, 1781 lines)
+Schema source: `backend/prisma/schema.prisma` (79 models, 1785 lines)
 
 ## Entity Relationship Overview
+
+`|o` on the parent side means that the link can be empty. `||` means that it is required.
 
 ```mermaid
 erDiagram
@@ -32,43 +34,43 @@ erDiagram
     User ||--o{ ListenerGenrePreference : prefers
 
     Artist ||--o{ Album : has
-    Artist ||--o{ TrackTidal : "resolved from"
-    Artist ||--o{ TrackYtMusic : "resolved from"
+    Artist |o--o{ TrackTidal : "resolved from"
+    Artist |o--o{ TrackYtMusic : "resolved from"
     Artist ||--o{ SimilarArtist : "similar to"
     Artist ||--o{ ArtistCatalogReleaseGroup : "catalog lists"
     Artist |o--o{ ListenerArtistPreference : "preferred in"
 
     Album ||--o{ Track : contains
-    Album ||--o{ TrackTidal : "resolved from"
-    Album ||--o{ TrackYtMusic : "resolved from"
+    Album |o--o{ TrackTidal : "resolved from"
+    Album |o--o{ TrackYtMusic : "resolved from"
 
-    Track ||--o{ Play : "played in"
-    Track ||--o{ PlaylistItem : "appears in"
-    Track ||--o{ TrackMapping : "mapped by"
+    Track |o--o{ Play : "played in"
+    Track |o--o{ PlaylistItem : "appears in"
+    Track |o--o{ TrackMapping : "mapped by"
     Track ||--o{ LikedTrack : "liked by"
     Track ||--o{ MoodBucket : categorized
     Track ||--o{ TrackGenre : tagged
     Track ||--o{ TrackEmbedding : "has embeddings by space"
     Track ||--o| TrackFingerprint : "has fingerprint"
     Track ||--o| TrackLyrics : "has lyrics"
-    Track ||--o{ Track : "deduplicates federated copies"
+    Track |o--o{ Track : "deduplicates federated copies"
     EmbeddingSpace ||--o{ TrackEmbedding : contains
 
-    FederationPeer ||--o{ Artist : mirrors
-    FederationPeer ||--o{ Album : mirrors
-    FederationPeer ||--o{ Track : mirrors
+    FederationPeer |o--o{ Artist : mirrors
+    FederationPeer |o--o{ Album : mirrors
+    FederationPeer |o--o{ Track : mirrors
 
-    TrackTidal ||--o{ TrackMapping : "mapped by"
-    TrackTidal ||--o{ Play : "played in"
-    TrackTidal ||--o{ PlaylistItem : "appears in"
-    TrackTidal ||--o{ LikedRemoteTrack : "liked by"
-    TrackTidal ||--o{ DislikedRemoteTrack : "disliked by"
+    TrackTidal |o--o{ TrackMapping : "mapped by"
+    TrackTidal |o--o{ Play : "played in"
+    TrackTidal |o--o{ PlaylistItem : "appears in"
+    TrackTidal |o--o{ LikedRemoteTrack : "liked by"
+    TrackTidal |o--o{ DislikedRemoteTrack : "disliked by"
 
-    TrackYtMusic ||--o{ TrackMapping : "mapped by"
-    TrackYtMusic ||--o{ Play : "played in"
-    TrackYtMusic ||--o{ PlaylistItem : "appears in"
-    TrackYtMusic ||--o{ LikedRemoteTrack : "liked by"
-    TrackYtMusic ||--o{ DislikedRemoteTrack : "disliked by"
+    TrackYtMusic |o--o{ TrackMapping : "mapped by"
+    TrackYtMusic |o--o{ Play : "played in"
+    TrackYtMusic |o--o{ PlaylistItem : "appears in"
+    TrackYtMusic |o--o{ LikedRemoteTrack : "liked by"
+    TrackYtMusic |o--o{ DislikedRemoteTrack : "disliked by"
 
     Playlist ||--o{ PlaylistItem : contains
 
@@ -94,7 +96,7 @@ erDiagram
 | `EmbeddingSpace`      | Registry identity and lifecycle for one compatible vector space           | `family`, `checkpointHash`, `dim`, `preprocessing`, `status`, `hadVectors`                                                                          |
 | `TrackEmbedding`      | Space-scoped 512-dim vector; peer embeddings can be imported when compatible | composite `(trackId, spaceId)` primary key, `embedding` (pgvector), `analyzedAt`                                                                  |
 | `TrackFingerprint`    | Local Chromaprint plus optional AcoustID lookup state                      | primary/foreign key `trackId`, `fingerprint`, `duration`, lookup status/retry/result fields, timestamps                                              |
-| `TrackLyrics`         | Synced/plain lyrics for local tracks                                      | `trackId`, `source` (lrclib, embedded, none)                                                                                                        |
+| `TrackLyrics`         | Synced/plain lyrics for a library track, local or from a peer             | `trackId`, `source` (lrclib, embedded, none)                                                                                                        |
 | `LibraryHealthRecord` | Current missing-file or unreadable-metadata condition for one local track | unique `trackId`, `status`, `filePath`, `detail`, detection/update timestamps                                                                       |
 
 `embedding_spaces` is the compatibility registry for every stored vector. Its
@@ -425,18 +427,22 @@ invalidate both cache rows and files.
 PlaylistItem/Queue Item
   → trackId? → active Track.filePath where Track.removedAt is null (local file, best quality)
   → trackId? → active FEDERATED Track → consumer proxy → owning peer /api/federation/v1/stream/:remoteId
-  → trackTidalId? → TrackTidal.tidalId → tidal-streamer:8585/stream (if the user has TIDAL OAuth or an admin shares the TIDAL account)
-  → trackYtMusicId? → TrackYtMusic.videoId → ytmusic-streamer:8586/proxy (free tier or OAuth)
+  → trackTidalId? → TrackTidal.tidalId → tidal-streamer:8585/user/stream/:tidalId (if the user has TIDAL OAuth or an admin shares the TIDAL account)
+  → trackYtMusicId? → TrackYtMusic.videoId → ytmusic-streamer:8586/proxy/:videoId (public client or linked account)
   → Removed local playlist item → retained as unplayable with reason track_removed
   → Other unplayable item (skipped)
 ```
+
+When a song is available from several sources, `SystemSettings.playbackSourceOrder`
+decides the order. The default is `library,peers,tidal,ytmusic`. When a peer cannot
+play its song, a local copy always comes first, and the setting orders the rest.
 
 ### Artist/Album Resolution (remote tracks)
 
 ```
 TrackTidal/TrackYtMusic
-  → artistResolutionService.resolveArtist(name) → Artist (find-or-create by normalized name + MusicBrainz)
-  → albumResolutionService.resolveAlbum(artist, title) → Album (find-or-create, location=REMOTE)
+  → artistResolutionService.resolveArtistForRemoteTrack → Artist (exact or similar name, or a new row, usually with a temporary MBID)
+  → albumResolutionService.resolveAlbumForRemoteTrack → Album (existing album, or a new row with location=REMOTE)
 ```
 
 ### Gap-Fill (album page)

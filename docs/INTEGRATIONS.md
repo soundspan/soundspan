@@ -33,6 +33,21 @@ Connect soundspan to Lidarr to request/download new music and trigger imports.
 4. Set Lidarr API key (Lidarr → Settings → General)
 5. Test and save
 
+Use Lidarr 2.9.4 or later. The first stable version that works is 2.9.6.
+
+### The webhook
+
+When you save the settings with Lidarr enabled, soundspan creates or updates a webhook with its own name in Lidarr. The setup wizard does the same if its connection test succeeds. Lidarr uses the webhook to report downloads that started, finished or failed. You do not need to add anything in Lidarr.
+
+- soundspan creates a random secret and stores it encrypted. Lidarr sends it with each call in the `x-webhook-secret` header. soundspan rejects calls without the correct secret.
+- soundspan never shows or logs the secret. Lidarr shows it to its own admins in the settings of the webhook.
+- Each save sends the stored secret to Lidarr again. Other headers that you add to the webhook in Lidarr stay.
+- Lidarr versions before 2.9.4 cannot send the header, so soundspan rejects their calls. Update Lidarr, then save the settings again.
+
+If the setup fails, soundspan still saves your settings and logs `Webhook setup failed`. Make sure that Lidarr can reach the [callback URL](#networking-note), then save again.
+
+To set your own secret, send `lidarrWebhookSecret` to `POST /api/system-settings`. Use up to 1024 ASCII characters. Send `null` to replace it with a random one. WARNING: while `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` is set, `null` only removes the secret, and soundspan then accepts calls from anyone.
+
 ### Your files and downloads in Lidarr
 
 - soundspan never asks Lidarr to delete an artist's files. When you delete an artist in soundspan, Lidarr stops managing it, and only the files of its scanned tracks are deleted.
@@ -40,7 +55,7 @@ Connect soundspan to Lidarr to request/download new music and trigger imports.
 
 ### Networking note
 
-Lidarr must reach the soundspan callback URL.
+Lidarr must reach the soundspan callback URL. Lidarr calls it before it accepts a new webhook.
 
 - AIO: default callback uses `host.docker.internal:3030`
 - Split stack: usually `http://backend:3006` on compose network
@@ -119,23 +134,25 @@ soundspan can connect directly to Soulseek for discovery/download flows.
 
 ## YouTube Music
 
-Stream unowned tracks via per-user YouTube Music OAuth.
+Stream unowned tracks from YouTube Music. Search and playback work without a Google account. A linked account is needed only for your own YouTube Music library, mixes and private playlists.
 
-> Disclaimer: Uses unofficial libraries (`ytmusicapi`, `yt-dlp`) and requires YouTube Music Premium.
+> Disclaimer: Uses unofficial libraries (`ytmusicapi`, `yt-dlp`).
 
 ### Requirements
 
 - Running `ytmusic-streamer` sidecar
-- Google OAuth client configured as "TVs and Limited Input devices"
+- To let users link their accounts: a Google OAuth client configured as "TVs and Limited Input devices"
 
 ### Admin setup
 
-1. Create OAuth client in Google Cloud Console
-2. Open **Admin** → **YouTube Music**
-3. Enable and set client ID/secret
+1. Open **Admin** → **YouTube Music**
+2. Enable it
+3. Optional: create an OAuth client in Google Cloud Console, and enter its client ID and secret
 4. Save
 
-### Per-user setup
+### Link an account (optional)
+
+Each user can link their own account when the admin has set an OAuth client.
 
 1. Open **Settings** → **Integrations** → **YouTube Music**
 2. Select **Open Google Sign-In Page**
@@ -176,13 +193,15 @@ To turn the fallback on, set `YTMUSIC_JS_CLIENT_FALLBACK=true` on the `ytmusic-s
 ### API access modes
 
 All routes below still require soundspan authentication and
-`ytMusicEnabled=true`. Browse, search, and public stream routes normally work
-without a linked account, subject to sidecar availability and provider behavior.
+`ytMusicEnabled=true`. Only the routes that read a user's own library and mixes
+need a linked account. The catalog and stream routes use the linked account when
+the user has one, and the public client otherwise.
 
 | Mode                                                        | Endpoints                                                                                                                                                                                                                                                                                         |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Normally works without a linked account (sidecar-dependent) | `GET /api/browse/ytmusic/charts`, `GET /api/browse/ytmusic/categories`, `GET /api/browse/ytmusic/playlist/:id`, `POST /api/ytmusic/search`, `POST /api/ytmusic/match`, `POST /api/ytmusic/match-batch`, `GET /api/ytmusic/stream-info-public/:videoId`, `GET /api/ytmusic/stream-public/:videoId` |
-| Per-user OAuth required                                     | `GET /api/ytmusic/album/:browseId`, `GET /api/ytmusic/artist/:channelId`, `GET /api/ytmusic/song/:videoId`, `GET /api/ytmusic/stream-info/:videoId`, `GET /api/ytmusic/stream/:videoId`, `GET /api/ytmusic/library/songs`, `GET /api/ytmusic/library/albums`                                      |
+| Linked account when present, public client otherwise         | `GET /api/ytmusic/album/:browseId`, `GET /api/ytmusic/artist/:channelId`, `GET /api/ytmusic/song/:videoId`, `GET /api/ytmusic/stream-info/:videoId`, `GET /api/ytmusic/stream/:videoId` |
+| Linked account required                                     | `GET /api/ytmusic/library/songs`, `GET /api/ytmusic/library/albums`, `GET /api/browse/ytmusic/mixes` |
 
 ## Music data sources
 
@@ -499,6 +518,8 @@ LASTFM_SHARED_SECRET=your_shared_secret
 ```
 
 `LASTFM_API_KEY` may already be set for metadata enrichment; scrobbling additionally requires the shared secret. Helm users storing keys in an existing Secret must add `LASTFM_SHARED_SECRET` to it.
+
+An API key that an admin saves in soundspan wins over `LASTFM_API_KEY`. The shared secret comes only from the environment. Both must belong to the same Last.fm API account, or Last.fm rejects the connection. If you save a key in soundspan, use the key that belongs to `LASTFM_SHARED_SECRET`.
 
 These two values identify your soundspan server as an application to Last.fm — like an OAuth app credential. They are not a listener account and never receive scrobbles. Each user still connects their own Last.fm account, and each user's plays go to their own Last.fm profile.
 
