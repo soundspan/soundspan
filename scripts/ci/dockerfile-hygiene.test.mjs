@@ -795,19 +795,27 @@ function composeServices(file, overrides = {}) {
 }
 
 test("8g. compose gives the worker the sidecar addresses of the backend", () => {
-    const names = ["TIDAL_SIDECAR_URL", "YTMUSIC_STREAMER_URL"];
-    const unset = Object.fromEntries(names.map((name) => [name, undefined]));
-    const defaults = composeServices("docker-compose.yml", unset);
-    const custom = composeServices("docker-compose.yml", {
+    const defaults = {
+        TIDAL_SIDECAR_URL: "http://tidal-streamer:8585",
+        YTMUSIC_STREAMER_URL: "http://ytmusic-streamer:8586",
+    };
+    const custom = {
         TIDAL_SIDECAR_URL: "http://tidal.test:1",
         YTMUSIC_STREAMER_URL: "http://ytmusic.test:2",
-    });
+    };
+    const unset = {
+        TIDAL_SIDECAR_URL: undefined,
+        YTMUSIC_STREAMER_URL: undefined,
+    };
 
-    for (const services of [defaults, custom]) {
-        for (const name of names) {
-            const address = services["backend-worker"].environment[name];
-            assert.match(address, /^http:/);
-            assert.equal(address, services.backend.environment[name]);
+    for (const [overrides, expected] of [
+        [unset, defaults],
+        [custom, custom],
+    ]) {
+        const services = composeServices("docker-compose.yml", overrides);
+        for (const service of ["backend", "backend-worker"]) {
+            for (const [name, address] of Object.entries(expected))
+                assert.equal(services[service].environment[name], address);
         }
     }
 });

@@ -10,25 +10,16 @@ const MAPPING_ENTRY = new RegExp(`^["']?(${NAME})["']?\\s*:(?:\\s+(.*))?$`);
 const LIST_ENTRY = new RegExp(`^-\\s+(["']?)(${NAME})(?:(=.*)|\\1)$`);
 const INTERPOLATION = new RegExp(`\\$(?:\\$|\\{(${NAME})|(${NAME}))`, "g");
 const YAML_NULLS = new Set([undefined, "", "~", "null", "Null", "NULL"]);
-const VARIABLE_BLOCKS = new Set(["environment", "args"]);
 
-/** Drop a YAML comment: a "#" at the line start or after a space, unquoted. */
+// A quoted scalar or a comment. Both start only at the line start or after a
+// character that can precede a scalar, so the quote in "don't" opens nothing.
+const QUOTED_OR_COMMENT =
+    /(?<=^|[\s[{,:-])(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*')|(?<=^|\s)#.*$/g;
+
 function stripComment(line) {
-    let quote = null;
-    for (let index = 0; index < line.length; index += 1) {
-        const character = line[index];
-        if (quote !== null) {
-            if (character === quote) quote = null;
-        } else if (character === '"' || character === "'") {
-            quote = character;
-        } else if (
-            character === "#" &&
-            (index === 0 || /\s/.test(line[index - 1]))
-        ) {
-            return line.slice(0, index);
-        }
-    }
-    return line;
+    return line.replace(QUOTED_OR_COMMENT, (match) =>
+        match.startsWith("#") ? "" : match,
+    );
 }
 
 function contentLines(source) {
@@ -69,6 +60,21 @@ function leaveBlocks(parents, { indent, text }) {
     }
 }
 
+/** Name the block of a service that these parents open, or null for others. */
+function serviceBlock(parents) {
+    const [root, , ...inner] = parents.map(({ key }) => key);
+    if (root !== "services") return null;
+    const block = inner.join(".");
+    if (block === "environment") return "environment";
+    return block === "build.args" ? "args" : null;
+}
+
+/** Entries share one indentation. Deeper lines are part of a longer value. */
+function isDirectEntry(parent, indent) {
+    parent.entryIndent ??= indent;
+    return parent.entryIndent === indent;
+}
+
 /**
  * Parse a Compose file.
  *
@@ -84,18 +90,18 @@ export function parseComposeEnvironment(source) {
         leaveBlocks(parents, line);
         for (const name of interpolatedNames(line.text)) hostNames.add(name);
 
-        const inServices = parents[0]?.key === "services";
-        const entry = VARIABLE_BLOCKS.has(parents.at(-1)?.key)
-            ? parseEntry(line.text)
-            : null;
-        if (inServices && entry) {
-            services.get(parents[1].key)[parents.at(-1).key].add(entry.name);
+        const block = serviceBlock(parents);
+        if (block !== null) {
+            if (!isDirectEntry(parents.at(-1), line.indent)) continue;
+            const entry = parseEntry(line.text);
+            if (entry === null) continue;
+            services.get(parents[1].key)[block].add(entry.name);
             if (entry.isNull) hostNames.add(entry.name);
             continue;
         }
         const key = line.text.match(/^["']?([\w.-]+)["']?:/)?.[1];
         if (key === undefined) continue;
-        if (inServices && parents.length === 1)
+        if (parents.length === 1 && parents[0].key === "services")
             services.set(key, { args: new Set(), environment: new Set() });
         parents.push({ indent: line.indent, key });
     }

@@ -77,7 +77,9 @@ test("collects reads through helpers, constants, injected environments and scrip
         Dockerfile: 'export WORKERS="${AIO_WORKERS:-2}"\n',
         "backend/docker-entrypoint.sh":
             'attempts="${STARTUP_ATTEMPTS:-12}"\nkey="${STARTUP_KEY:?required}"\necho "$attempts"\n',
-        "frontend/proxyTimeout.js": "const ms = env.PROXY_LIMIT_MS;",
+        "backend/databaseUrl.js": "return environment.DATABASE_PART;",
+        "frontend/proxyTimeout.js":
+            'const ms = env.PROXY_LIMIT_MS;\nconst x = env?.["INJECTED"];',
         "frontend/playwright.config.ts": "process.env.BROWSER_TEST_ONLY;",
         "frontend/scripts/smoke.mjs": "process.env.SCRIPT_ONLY;",
         "services/common/logging.py": [
@@ -95,9 +97,11 @@ test("collects reads through helpers, constants, injected environments and scrip
     try {
         assert.deepEqual(collectEnvReads(root), {
             AIO_WORKERS: ["Dockerfile:1"],
+            DATABASE_PART: ["backend/databaseUrl.js:1"],
             CONSTANT_FLAG: ["services/ytmusic-streamer/stream.py:4"],
             HELPER_FLOAT: ["services/ytmusic-streamer/stream.py:2"],
             HELPER_INT: ["services/ytmusic-streamer/stream.py:1"],
+            INJECTED: ["frontend/proxyTimeout.js:2"],
             PROXY_LIMIT_MS: ["frontend/proxyTimeout.js:1"],
             SHARED_LEVEL: ["services/common/logging.py:1"],
             STARTUP_ATTEMPTS: ["backend/docker-entrypoint.sh:1"],
@@ -182,6 +186,31 @@ test("parses the variables of each service and ignores comments", () => {
         "NESTED",
         "NULL_FORM",
     ]);
+});
+
+test("ignores nested values and extension blocks, and reads quotes as YAML does", () => {
+    const { hostNames, services } = parseComposeEnvironment(
+        [
+            "services:",
+            "    api:",
+            "        x-meta:",
+            "            environment:",
+            "                EXTENSION: 1",
+            "        environment:",
+            "            TEXT: |",
+            "                NESTED: 7",
+            "                - LISTED",
+            "            LABEL: don't # ${COMMENTED}",
+            '            ESCAPED: "word\\" # ${USED}"',
+            "            LAST: 1",
+        ].join("\n"),
+    );
+
+    assert.deepEqual(
+        [...services.get("api").environment],
+        ["TEXT", "LABEL", "ESCAPED", "LAST"],
+    );
+    assert.deepEqual([...hostNames], ["USED"]);
 });
 
 const ALL_BACKEND_CONTAINERS = [

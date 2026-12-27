@@ -43,6 +43,10 @@ const READERS = Object.freeze([
         containers: [split("backend"), split("backend-worker"), AIO_CONTAINER],
     },
     {
+        prefix: "backend/databaseUrl.js",
+        containers: [split("backend"), split("backend-worker"), AIO_CONTAINER],
+    },
+    {
         prefix: "backend/docker-entrypoint.sh",
         containers: [split("backend")],
     },
@@ -192,10 +196,10 @@ function matchNames(source, patterns) {
 }
 
 function javascriptEnvReads(source) {
-    // Also matches env.NAME, the convention for an injected process.env.
+    // Also matches env.NAME and environment.NAME, an injected process.env.
     return matchNames(source, [
-        /(?<![\w$.])(?:process\.)?env\??\.(?<name>[A-Z][A-Z0-9_]*)\b(?!\s*=(?!=))/g,
-        /\bprocess\.env\s*\[\s*["'](?<name>[A-Z][A-Z0-9_]*)["']\s*\](?!\s*=(?!=))/g,
+        /(?<![\w$.])(?:process\.)?env(?:ironment)?\??\.(?<name>[A-Z][A-Z0-9_]*)\b(?!\s*=(?!=))/g,
+        /(?<![\w$.])(?:process\.)?env(?:ironment)?\s*(?:\?\.)?\[\s*["'](?<name>[A-Z][A-Z0-9_]*)["']\s*\](?!\s*=(?!=))/g,
     ]);
 }
 
@@ -237,6 +241,7 @@ const SCANS = Object.freeze([
         findReads: javascriptEnvReads,
     },
     { root: "services", extensions: [".py"], findReads: pythonEnvReads },
+    { root: "backend/databaseUrl.js", findReads: javascriptEnvReads },
     { root: "backend/docker-entrypoint.sh", findReads: shellEnvReads },
     { root: "Dockerfile", findReads: shellEnvReads },
 ]);
