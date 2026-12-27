@@ -305,9 +305,12 @@ export function collectEnvReads(repoRoot) {
 }
 
 function isDocumented(docs, name) {
-    // A table row with `NAME`, or `service:NAME` for a name that Compose sets
-    // from another one. A mention in running text explains nothing.
-    return new RegExp(`^\\|.*\`(?:[a-z-]+:)?${name}\``, "m").test(docs);
+    // Its own table row, or `service:NAME` in the container column of the host
+    // variable that Compose sets it from. A mention elsewhere explains nothing.
+    return new RegExp(
+        `^\\|\\s*(?:\`${name}\`|[^|]*\\|[^|]*\`[a-z-]+:${name}\`)`,
+        "m",
+    ).test(docs);
 }
 
 function containersReading(locations) {

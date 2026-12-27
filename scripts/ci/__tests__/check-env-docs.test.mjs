@@ -289,7 +289,7 @@ test("reports the one container and the documentation that a variable misses", (
         "backend/src/config.ts":
             "process.env.API_ONLY;\nprocess.env.UNDOCUMENTED;",
         "docs/ENVIRONMENT_VARIABLES.md":
-            "| `API_ONLY` |\n\nSee `UNDOCUMENTED`.\n",
+            "| `API_ONLY` | `backend` | See `UNDOCUMENTED` |\n",
         ...composeFixture({
             aio: "      - API_ONLY\n      - UNDOCUMENTED\n",
             backend: "      API_ONLY:\n      UNDOCUMENTED:\n",
@@ -380,7 +380,7 @@ test("accepts a renamed host variable only for its own container", () => {
     const root = createFixture({
         ".env.example": "# AUDIO_ANALYSIS_WORKERS=2\n",
         "docs/ENVIRONMENT_VARIABLES.md":
-            "| `audio-analyzer:NUM_WORKERS` `MODEL_IDLE_TIMEOUT`\n",
+            "| `AUDIO_ANALYSIS_WORKERS` | sets `audio-analyzer:NUM_WORKERS` |\n| `MODEL_IDLE_TIMEOUT` |\n",
         "docker-compose.yml":
             "services:\n  audio-analyzer:\n    environment:\n      NUM_WORKERS: ${AUDIO_ANALYSIS_WORKERS:-2}\n      MODEL_IDLE_TIMEOUT: ${OTHER_IDLE_TIMEOUT:-300}\n",
         "docker-compose.aio.yml":

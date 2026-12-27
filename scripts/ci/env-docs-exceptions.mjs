@@ -123,10 +123,9 @@ export const EXCEPTIONS = Object.freeze([
         ],
     },
     {
-        reason: "The All-in-One start script fixes it for the bundled services. A host value would point them at the wrong place or stop the workers.",
+        reason: "The All-in-One start script fixes it for the bundled services. A host value would point them at the wrong place.",
         surfaces: [AIO],
         names: [
-            "BACKEND_PROCESS_ROLE",
             "BACKEND_URL",
             "DATABASE_URL",
             "MUSIC_PATH",
@@ -138,6 +137,11 @@ export const EXCEPTIONS = Object.freeze([
             "REDIS_URL",
             "TRANSCODE_CACHE_PATH",
         ],
+    },
+    {
+        reason: "The All-in-One image runs one backend process, which must keep the default role. Another role would stop the workers or the API.",
+        surfaces: [AIO],
+        names: ["BACKEND_PROCESS_ROLE"],
     },
     {
         reason: "Works only with NODE_ENV=development, and the All-in-One image always runs in production mode.",

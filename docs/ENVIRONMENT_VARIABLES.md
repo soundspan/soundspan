@@ -41,7 +41,7 @@ Status labels:
 
 - Set a value in the `.env` file next to the Compose file, or in the shell that runs `docker compose`. Then recreate the containers with the same `-f` and `--profile` options that you use to start them, for example `docker compose --profile worker up -d` or `docker compose -f docker-compose.aio.yml up -d`. A restart alone keeps the old values.
 - Both Compose files pass each setting to every container in its "Used In Container(s)" column, unless its row says otherwise.
-- The Compose files fix the paths and addresses inside the containers: `MUSIC_PATH` (your value selects the host folder), `TRANSCODE_CACHE_PATH`, `TIDDL_PATH`, `DATA_PATH`, `REDIS_URL`, `POSTGRES_HOST`, the database port, and the ports of the frontend and the backend. To change one, use a Compose override file.
+- The Compose files fix the paths and addresses inside the containers: `MUSIC_PATH` (your value selects the host folder), `TRANSCODE_CACHE_PATH`, `TIDDL_PATH`, `DATA_PATH`, `REDIS_URL`, `POSTGRES_HOST`, the database port, and the ports of the frontend and the backend. To change one in the split stack, use a Compose override file. The All-in-One image fixes its internal ports, database and Redis addresses itself.
 - When you do not set a value, the container gets the default of the Compose file, an empty value or no value. Each of these gives the default in the table.
 - Do not set an empty value yourself. Some settings reject it. For example, `TRACK_REMOVAL_RETENTION_DAYS=` stops the backend, and `YTMUSIC_SPOOL_MAX_BYTES=` stops the YouTube Music sidecar. Delete the line or comment it out to use the default.
 
