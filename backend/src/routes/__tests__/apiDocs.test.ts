@@ -79,7 +79,7 @@ interface PageOptions {
 }
 
 /** Run the page script as a browser would, and return what it configures. */
-async function openPage(storedToken: string | null): Promise<PageOptions> {
+async function openPage(readToken: () => string | null): Promise<PageOptions> {
     const script = await request(createApp(true)).get(
         "/api/docs/swagger-ui-init.js",
     );
@@ -91,7 +91,7 @@ async function openPage(storedToken: string | null): Promise<PageOptions> {
         },
         localStorage: {
             getItem: (key: string) =>
-                key === "auth_token" ? storedToken : null,
+                key === "auth_token" ? readToken() : null,
         },
         onload: () => undefined,
     };
@@ -125,6 +125,7 @@ describe("API documentation when a sign-in is required", () => {
             .set("Authorization", `Bearer ${accessToken()}`);
 
         expect(response.status).toBe(200);
+        expect(response.headers["cache-control"]).toBe("no-store");
         expect(response.body.paths).toHaveProperty([DESCRIPTION_MARKER]);
     });
 
@@ -175,7 +176,7 @@ describe("documentation page in the browser", () => {
     });
 
     test("loads the description with the token of the web app", async () => {
-        const page = await openPage("stored-token");
+        const page = await openPage(() => "stored-token");
 
         expect(page.spec).toBeUndefined();
         expect(page.url).toBe("/api/docs.json");
@@ -189,13 +190,21 @@ describe("documentation page in the browser", () => {
         ["another path", load("/api/marker")],
         ["a Try it out call", load("/api/docs.json", false)],
     ])("does not send the token to %s", async (_name, pageRequest) => {
-        const page = await openPage("stored-token");
+        const page = await openPage(() => "stored-token");
 
         expect(page.requestInterceptor(pageRequest).headers).toEqual({});
     });
 
+    test("loads a public description when the browser blocks storage", async () => {
+        const page = await openPage(() => {
+            throw new Error("SecurityError");
+        });
+
+        expect(page.requestInterceptor(load(page.url)).headers).toEqual({});
+    });
+
     test("tells a signed-out visitor to sign in", async () => {
-        const page = await openPage(null);
+        const page = await openPage(() => null);
         const refused = {
             status: 401,
             statusText: "Unauthorized",

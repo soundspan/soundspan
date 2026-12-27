@@ -19,7 +19,8 @@ interface DescriptionResponse {
 }
 
 // swagger-ui-express sends the source of the two functions below to the browser.
-// They can use only their parameters and browser globals.
+// They can use only their parameters and browser globals, so coverage counters
+// must stay out of them.
 declare const window: {
     location: { origin: string; href: string };
     localStorage: { getItem(key: string): string | null };
@@ -29,18 +30,24 @@ declare const window: {
  * Add the access token of the web app, which shares this origin, to the request
  * for the description. No other request or address gets the token.
  */
+/* istanbul ignore next */
 function addWebAppToken(request: DescriptionRequest): DescriptionRequest {
     const url = new URL(request.url, window.location.href);
     if (!request.loadSpec || url.origin !== window.location.origin) {
         return request;
     }
     if (url.pathname !== "/api/docs.json") return request;
-    const token = window.localStorage.getItem("auth_token");
-    if (token) request.headers.Authorization = "Bearer " + token;
+    try {
+        const token = window.localStorage.getItem("auth_token");
+        if (token) request.headers.Authorization = "Bearer " + token;
+    } catch {
+        // The browser blocks storage. A public description still loads.
+    }
     return request;
 }
 
 /** Tell a signed-out visitor how to open the description. */
+/* istanbul ignore next */
 function explainSignIn(response: DescriptionResponse): DescriptionResponse {
     const { pathname } = new URL(response.url, window.location.href);
     if (response.status !== 401 || pathname !== "/api/docs.json") {
@@ -81,7 +88,8 @@ export function mountApiDocs(
         apiLimiter,
         ...(requireSignIn ? [requireAuth] : []),
         (_req, res) => {
-            res.json(swaggerSpec);
+            // A shared cache must not keep an answer to an API key.
+            res.set("Cache-Control", "no-store").json(swaggerSpec);
         },
     );
 }
