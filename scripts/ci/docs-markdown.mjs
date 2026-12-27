@@ -77,7 +77,7 @@ export function markdownLinks(source) {
 }
 
 function withoutTags(text) {
-    return text.replace(/<\/?[a-z][^<>]*>/gi, "");
+    return text.split(/<\/?[a-z][^<>]*>/i).join("");
 }
 
 /** Make the anchor that GitHub makes for one heading text. */
