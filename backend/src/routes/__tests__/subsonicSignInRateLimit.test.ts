@@ -4,7 +4,6 @@ process.env.SETTINGS_ENCRYPTION_KEY =
 
 import http, { type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createHash } from "node:crypto";
 import express, { type Request, type Response } from "express";
 import request from "supertest";
 import { encrypt } from "../../utils/encryption";
@@ -372,9 +371,8 @@ describe("Subsonic sign-in rate limit", () => {
     it("does not answer a right token before earlier guesses have failed", async () => {
         const secret = "subsonic-secret";
         const salt = "salt";
-        const token = createHash("md5")
-            .update(secret + salt)
-            .digest("hex");
+        // MD5 of secret + salt, as the Subsonic protocol defines it.
+        const token = "6364402da1aa6bb7500cb5b392a031c6"; // gitleaks:allow — md5 test vector
         findUser.mockResolvedValue({
             id: "user-1",
             username: "alice",
