@@ -259,9 +259,14 @@
                     "tidal.ts",
                     "radioPlaylistService.ts",
                     "radioPlaylistIdentity.ts",
+                    "libraryRadioArtistQueue.ts",
                     "libraryRadioBuilder.ts",
                     "libraryRadioCache.ts",
-                    "libraryRadioStationSelection.ts"
+                    "libraryRadioPoolQueues.ts",
+                    "libraryRadioQueue.ts",
+                    "libraryRadioSeededQueues.ts",
+                    "libraryRadioStationSelection.ts",
+                    "libraryRadioVibeQueue.ts"
                 ]
             },
             "tests": {
