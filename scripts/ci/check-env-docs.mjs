@@ -194,7 +194,8 @@ function matchNames(source, patterns) {
 function javascriptEnvReads(source) {
     // Also matches env.NAME, the convention for an injected process.env.
     return matchNames(source, [
-        /(?<![\w$.])(?:process\.)?env\??\.(?<name>[A-Z][A-Z0-9_]*)\b/g,
+        /(?<![\w$.])(?:process\.)?env\??\.(?<name>[A-Z][A-Z0-9_]*)\b(?!\s*=(?!=))/g,
+        /\bprocess\.env\s*\[\s*["'](?<name>[A-Z][A-Z0-9_]*)["']\s*\](?!\s*=(?!=))/g,
     ]);
 }
 
@@ -215,7 +216,7 @@ function pythonIndirectReads(source) {
 
 function pythonEnvReads(source) {
     const direct = matchNames(source, [
-        /\bos\.environ\s*\[\s*["'](?<name>[A-Z][A-Z0-9_]*)["']\s*\](?!\s*=)/g,
+        /\bos\.environ\s*\[\s*["'](?<name>[A-Z][A-Z0-9_]*)["']\s*\](?!\s*=(?!=))/g,
         /\b(?:os\.environ|environment)\.get\s*\(\s*["'](?<name>[A-Z][A-Z0-9_]*)["']/g,
         /\bos\.getenv\s*\(\s*["'](?<name>[A-Z][A-Z0-9_]*)["']/g,
         /\b(?:env_int|env_float|get_blocking_socket_timeout)\s*\(\s*["'](?<name>[A-Z][A-Z0-9_]*)["']/g,
@@ -224,8 +225,8 @@ function pythonEnvReads(source) {
 }
 
 function shellEnvReads(source) {
-    // ${NAME:-default} is how the startup scripts read an optional variable.
-    return matchNames(source, [/\$\{(?<name>[A-Z][A-Z0-9_]*):?-/g]);
+    // ${NAME:-default} and ${NAME:?message} read a variable from outside.
+    return matchNames(source, [/\$\{(?<name>[A-Z][A-Z0-9_]*):?[-?]/g]);
 }
 
 const SCANS = Object.freeze([
@@ -298,12 +299,19 @@ function readComposeFiles(repoRoot) {
 function variablesByContainer(composeFiles) {
     return new Map(
         composeFiles.flatMap(({ file, services }) =>
-            [...services].map(([service, names]) => [
+            [...services].map(([service, blocks]) => [
                 `${file}:${service}`,
-                names,
+                blocks,
             ]),
         ),
     );
+}
+
+/** The frontend build inlines NEXT_PUBLIC_ names, so these are build arguments. */
+function receives(blocks, name) {
+    if (blocks === undefined) return false;
+    const isBuildTime = name.startsWith("NEXT_PUBLIC_");
+    return (isBuildTime ? blocks.args : blocks.environment).has(name);
 }
 
 /** Settings offered by .env.example that no Compose file takes from the host. */
@@ -334,7 +342,7 @@ export function findEnvDocGaps(repoRoot, reads = collectEnvReads(repoRoot)) {
         missingSurfaces: [
             ...(isDocumented(docs, name) ? [] : [DOCS_SURFACE]),
             ...containersReading(locations).filter(
-                (container) => !provided.get(container)?.has(name),
+                (container) => !receives(provided.get(container), name),
             ),
         ],
         name,

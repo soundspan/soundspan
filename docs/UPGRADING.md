@@ -158,7 +158,8 @@ work after this upgrade.** Check your `.env` file before you recreate the
 containers:
 
 1. Print the names of your active settings, without their values:
-   `grep -oE '^[A-Z][A-Z0-9_]*=' .env`
+   `grep -oE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=' .env`
+   Also check the variables that your shell or your deployment tool sets.
 2. Delete or comment out every line without a value that you do not need. Some
    settings reject an empty value and stop the service. Examples are
    `TRACK_REMOVAL_RETENTION_DAYS=` and `YTMUSIC_SPOOL_MAX_BYTES=`.
@@ -172,7 +173,9 @@ containers:
 | `JWT_SECRET` (AIO) | Signs all users out once. It needs at least 32 characters, or the backend does not start. |
 | `SECURE_COOKIES=true` | Browsers then refuse the cookies for single sign-on, the queue dashboard and backup downloads on plain HTTP. |
 | `TRACK_REMOVAL_RETENTION_DAYS` | Removed songs are deleted for good after this number of days. With `0`, the next cleanup deletes them. |
-| `CORS_ALLOW_ALL`, `DOCS_PUBLIC`, `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED` | Each one opens a surface that was closed until now. Remove the ones that you do not need. |
+| `DOCS_PUBLIC=true` | Serves the raw API description without sign-in. |
+| `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` | Accepts Lidarr webhooks from anyone while no webhook secret is set. |
+| `CORS_ALLOW_ALL=true` (AIO) | Lets every website call the API while `ALLOWED_ORIGINS` is not set. It has no effect in the split stack. |
 | `RUN_DB_MIGRATIONS_ON_STARTUP=false` | The split-stack backend no longer updates the database at startup. |
 
 [Environment variables](ENVIRONMENT_VARIABLES.md) lists every setting with its

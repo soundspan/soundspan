@@ -4,6 +4,7 @@ import childProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseComposeEnvironment } from "./compose-environment.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const modelMirrorDirectory = "services/audio-analyzer/models";
@@ -866,6 +867,14 @@ test("8i. All-in-One compose resolves the DCLAP port and model idle limits", () 
             .MODEL_IDLE_TIMEOUT,
         "0",
     );
+
+    const explicit = render({
+        DCLAP_HTTP_PORT: "8192",
+        DCLAP_ONNX_INTRA_OP_THREADS: "4",
+        VIBE_PROVIDER_URL: "http://provider.test:9",
+    });
+    assert.equal(explicit.VIBE_PROVIDER_URL, "http://provider.test:9");
+    assert.equal(explicit.DCLAP_ONNX_INTRA_OP_THREADS, "4");
 });
 
 const EXAMPLE_SECRETS = [
@@ -940,6 +949,60 @@ test("8k. a copy of .env.example keeps the All-in-One callback address", (t) => 
         "http://host.docker.internal:3030",
     );
     assert.equal(environment.LOG_LEVEL, null);
+});
+
+test("8l. the frontend Dockerfile accepts every build argument of compose", () => {
+    const { services } = parseComposeEnvironment(
+        readRepoFile("docker-compose.yml"),
+    );
+    const accepted = new Set(
+        [...readRepoFile("frontend/Dockerfile").matchAll(/^ARG (\w+)/gm)].map(
+            (match) => match[1],
+        ),
+    );
+    const { args } = services.get("frontend");
+    assert.ok(args.has("NEXT_PUBLIC_LISTEN_TOGETHER_ALLOW_POLLING"));
+    assert.deepEqual(
+        [...args].filter((name) => !accepted.has(name)),
+        [],
+    );
+});
+
+test("8m. dev setup turns the local addresses on in backend/.env", (t) => {
+    const directory = fs.mkdtempSync(
+        path.join(os.tmpdir(), "soundspan-dev-setup-"),
+    );
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    for (const folder of ["backend", "bin", "scripts"])
+        fs.mkdirSync(path.join(directory, folder));
+    for (const file of [".env.example", "scripts/dev-setup.sh"])
+        fs.writeFileSync(path.join(directory, file), readRepoFile(file));
+    // A failing port check stops the script before it installs packages.
+    fs.writeFileSync(path.join(directory, "bin/nc"), "#!/bin/sh\nexit 1\n", {
+        mode: 0o700,
+    });
+
+    const result = childProcess.spawnSync(
+        "bash",
+        [path.join(directory, "scripts/dev-setup.sh")],
+        {
+            encoding: "utf8",
+            env: {
+                PATH: `${path.join(directory, "bin")}${path.delimiter}${process.env.PATH}`,
+            },
+            timeout: 15_000,
+        },
+    );
+
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stdout, /PostgreSQL not running/);
+    const written = fs.readFileSync(
+        path.join(directory, "backend/.env"),
+        "utf8",
+    );
+    assert.match(written, /^DATABASE_URL="postgresql:.*localhost:5433/m);
+    assert.match(written, /^REDIS_URL="redis:\/\/localhost:6380"$/m);
+    assert.match(written, /^PORT=3007$/m);
 });
 
 test("9. compose files never interpolate PostgreSQL components into DATABASE_URL", () => {

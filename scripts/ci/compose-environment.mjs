@@ -7,8 +7,9 @@
 
 const NAME = "[A-Za-z_][A-Za-z0-9_]*";
 const MAPPING_ENTRY = new RegExp(`^["']?(${NAME})["']?\\s*:(?:\\s+(.*))?$`);
-const LIST_ENTRY = new RegExp(`^-\\s+["']?(${NAME})(=.*)?$`);
+const LIST_ENTRY = new RegExp(`^-\\s+(["']?)(${NAME})(?:(=.*)|\\1)$`);
 const INTERPOLATION = new RegExp(`\\$(?:\\$|\\{(${NAME})|(${NAME}))`, "g");
+const YAML_NULLS = new Set([undefined, "", "~", "null", "Null", "NULL"]);
 const VARIABLE_BLOCKS = new Set(["environment", "args"]);
 
 /** Drop a YAML comment: a "#" at the line start or after a space, unquoted. */
@@ -50,9 +51,10 @@ function interpolatedNames(text) {
 /** One entry of an environment or args block, or null for any other line. */
 function parseEntry(text) {
     const list = text.match(LIST_ENTRY);
-    if (list) return { name: list[1], isNull: list[2] === undefined };
+    if (list) return { name: list[2], isNull: list[3] === undefined };
     const mapping = text.match(MAPPING_ENTRY);
-    if (mapping) return { name: mapping[1], isNull: mapping[2] === undefined };
+    if (mapping)
+        return { name: mapping[1], isNull: YAML_NULLS.has(mapping[2]) };
     return null;
 }
 
@@ -70,8 +72,8 @@ function leaveBlocks(parents, { indent, text }) {
 /**
  * Parse a Compose file.
  *
- * `services` maps each service to the variable names that its environment and
- * build arguments define. `hostNames` holds every name that the file takes from
+ * `services` maps each service to the names in its `environment` and in its
+ * build arguments, `args`. `hostNames` holds every name that the file takes from
  * the host, by interpolation or by a null-form entry. Comments count for neither.
  */
 export function parseComposeEnvironment(source) {
@@ -87,13 +89,14 @@ export function parseComposeEnvironment(source) {
             ? parseEntry(line.text)
             : null;
         if (inServices && entry) {
-            services.get(parents[1].key).add(entry.name);
+            services.get(parents[1].key)[parents.at(-1).key].add(entry.name);
             if (entry.isNull) hostNames.add(entry.name);
             continue;
         }
         const key = line.text.match(/^["']?([\w.-]+)["']?:/)?.[1];
         if (key === undefined) continue;
-        if (inServices && parents.length === 1) services.set(key, new Set());
+        if (inServices && parents.length === 1)
+            services.set(key, { args: new Set(), environment: new Set() });
         parents.push({ indent: line.indent, key });
     }
     return { hostNames, services };

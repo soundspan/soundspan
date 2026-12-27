@@ -36,6 +36,8 @@ test("collects static production env reads and excludes tests, writes, and runti
             "const lower = process.env.npm_package_version;",
             "const runtime = process.env.NODE_ENV;",
             "const injected = process.env.KUBERNETES_SERVICE_HOST;",
+            "process.env.WRITTEN = alpha;",
+            'const same = process.env["BRACKET"] === "x";',
         ].join("\n"),
         "backend/src/config.test.ts": "process.env.TEST_ONLY;",
         "backend/src/__tests__/fixture.ts": "process.env.TEST_ONLY;",
@@ -48,6 +50,7 @@ test("collects static production env reads and excludes tests, writes, and runti
             'duplicate = os.getenv("ALPHA_TOKEN")',
             'os.environ["WRITE_ONLY"] = "value"',
             "dynamic = os.getenv(name)",
+            'compared = os.environ["COMPARED"] == "true"',
         ].join("\n"),
         "services/example/tests/test_app.py": "os.getenv('TEST_ONLY')",
     });
@@ -58,6 +61,8 @@ test("collects static production env reads and excludes tests, writes, and runti
                 "backend/src/config.ts:1",
                 "services/example/app.py:4",
             ],
+            BRACKET: ["backend/src/config.ts:6"],
+            COMPARED: ["services/example/app.py:7"],
             PYTHON_FALLBACK: ["services/example/app.py:3"],
             PYTHON_OPTION: ["services/example/app.py:2"],
             PYTHON_TOKEN: ["services/example/app.py:1"],
@@ -71,7 +76,7 @@ test("collects reads through helpers, constants, injected environments and scrip
     const root = createFixture({
         Dockerfile: 'export WORKERS="${AIO_WORKERS:-2}"\n',
         "backend/docker-entrypoint.sh":
-            'attempts="${STARTUP_ATTEMPTS:-12}"\necho "$attempts"\n',
+            'attempts="${STARTUP_ATTEMPTS:-12}"\nkey="${STARTUP_KEY:?required}"\necho "$attempts"\n',
         "frontend/proxyTimeout.js": "const ms = env.PROXY_LIMIT_MS;",
         "frontend/playwright.config.ts": "process.env.BROWSER_TEST_ONLY;",
         "frontend/scripts/smoke.mjs": "process.env.SCRIPT_ONLY;",
@@ -96,6 +101,7 @@ test("collects reads through helpers, constants, injected environments and scrip
             PROXY_LIMIT_MS: ["frontend/proxyTimeout.js:1"],
             SHARED_LEVEL: ["services/common/logging.py:1"],
             STARTUP_ATTEMPTS: ["backend/docker-entrypoint.sh:1"],
+            STARTUP_KEY: ["backend/docker-entrypoint.sh:2"],
         });
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
@@ -115,6 +121,7 @@ test("parses the variables of each service and ignores comments", () => {
             "            # COMMENTED: ${COMMENTED}",
             "            FIXED: 3006 # TRAILING: ${TRAILING}",
             "            NULL_FORM:",
+            "            EXPLICIT_NULL: null",
             '            "QUOTED": "a # b ${INSIDE:-${NESTED:-c}}"',
             "            RENAMED: ${HOST_NAME:-5}",
             "            ESCAPED: $${NOT_HOST}",
@@ -123,6 +130,7 @@ test("parses the variables of each service and ignores comments", () => {
             "    sidecar:",
             "        environment:",
             "        - LIST_NULL",
+            '        - "LIST_QUOTED_NULL"',
             "        - LIST_VALUE=${LIST_HOST:-1}",
             '        - "LIST_QUOTED=${LIST_SECRET:?required}"',
             "        restart: unless-stopped",
@@ -133,27 +141,43 @@ test("parses the variables of each service and ignores comments", () => {
 
     assert.deepEqual(
         Object.fromEntries(
-            [...services].map(([service, names]) => [service, [...names]]),
+            [...services].map(([service, { args, environment }]) => [
+                service,
+                { args: [...args], environment: [...environment] },
+            ]),
         ),
         {
-            api: [
-                "BUILD_ARG",
-                "FIXED",
-                "NULL_FORM",
-                "QUOTED",
-                "RENAMED",
-                "ESCAPED",
-            ],
-            sidecar: ["LIST_NULL", "LIST_VALUE", "LIST_QUOTED"],
+            api: {
+                args: ["BUILD_ARG"],
+                environment: [
+                    "FIXED",
+                    "NULL_FORM",
+                    "EXPLICIT_NULL",
+                    "QUOTED",
+                    "RENAMED",
+                    "ESCAPED",
+                ],
+            },
+            sidecar: {
+                args: [],
+                environment: [
+                    "LIST_NULL",
+                    "LIST_QUOTED_NULL",
+                    "LIST_VALUE",
+                    "LIST_QUOTED",
+                ],
+            },
         },
     );
     assert.deepEqual([...hostNames].sort(), [
         "API_PORT",
         "BUILD_ARG",
+        "EXPLICIT_NULL",
         "HOST_NAME",
         "INSIDE",
         "LIST_HOST",
         "LIST_NULL",
+        "LIST_QUOTED_NULL",
         "LIST_SECRET",
         "NESTED",
         "NULL_FORM",
@@ -250,6 +274,40 @@ test("reports the one container and the documentation that a variable misses", (
         ]);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("requires a browser setting as a build argument, not at run time", () => {
+    const compose = (block) => `services:\n  frontend:\n${block}  soundspan:\n`;
+    const files = {
+        ".env.example": "",
+        "docs/ENVIRONMENT_VARIABLES.md": "`NEXT_PUBLIC_FLAG`\n",
+        "docker-compose.aio.yml":
+            "services:\n  soundspan:\n    build:\n      args:\n        NEXT_PUBLIC_FLAG:\n",
+        "frontend/lib/socket.ts": "process.env.NEXT_PUBLIC_FLAG;",
+    };
+    const runtime = createFixture({
+        ...files,
+        "docker-compose.yml": compose(
+            "    environment:\n      NEXT_PUBLIC_FLAG:\n",
+        ),
+    });
+    const build = createFixture({
+        ...files,
+        "docker-compose.yml": compose(
+            "    build:\n      args:\n        NEXT_PUBLIC_FLAG:\n",
+        ),
+    });
+
+    try {
+        assert.deepEqual(
+            findEnvDocGaps(runtime).map((gap) => gap.missingSurfaces),
+            [["docker-compose.yml:frontend"]],
+        );
+        assert.deepEqual(findEnvDocGaps(build), []);
+    } finally {
+        fs.rmSync(runtime, { recursive: true, force: true });
+        fs.rmSync(build, { recursive: true, force: true });
     }
 });
 

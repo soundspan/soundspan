@@ -64,7 +64,6 @@ export const EXCEPTIONS = Object.freeze([
             "SOUNDSPAN_CALLBACK_URL",
             "STREAMING_TRACE_LOGS",
             "SUBSONIC_TRACE_LOGS",
-            "TRANSCODE_CACHE_MAX_GB",
             "TRANSCODE_CONCURRENCY",
             "TRANSCODE_TIMEOUT_MS",
             "TRUST_PROXY_HOPS",
@@ -73,9 +72,9 @@ export const EXCEPTIONS = Object.freeze([
         ],
     },
     {
-        reason: "The worker only cleans this folder. Its default resolves to the path that Compose sets for the backend.",
+        reason: "The worker checks it at startup but transcodes nothing. The default path equals the one that Compose sets for the backend.",
         surfaces: [WORKER],
-        names: ["TRANSCODE_CACHE_PATH"],
+        names: ["TRANSCODE_CACHE_MAX_GB", "TRANSCODE_CACHE_PATH"],
     },
     {
         reason: "Only the dedicated worker process uses it.",
