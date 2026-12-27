@@ -23,6 +23,10 @@ WINDOW="${WINDOW:-15m}"
 TIMEOUT="${TIMEOUT:-10m}"
 RELEASE_PREFIX="${RELEASE_PREFIX:-soundspan}"
 
+# Matches the warning of recordSkippedClaim in backend/src/utils/schedulerClaim.ts.
+# schedulerClaimRolloutGate.test.ts runs this script on the real log output.
+readonly SCHEDULER_SKIP_PATTERN='\[WorkerScheduler\.SchedulerClaim\] .* skipped [0-9]+ consecutive time'
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -n|--namespace)
@@ -212,8 +216,8 @@ if [[ -n "${WORKER_WORKLOAD}" ]]; then
 fi
 
 backend_reconnect_breaches="$(printf '%s\n' "${backend_logs}" | find_matches "ListenTogether/SLO.*exceeded target")"
-backend_scheduler_warnings="$(printf '%s\n' "${backend_logs}" | find_matches "SchedulerClaim/SLO.*skipped")"
-worker_scheduler_warnings="$(printf '%s\n' "${worker_logs}" | find_matches "SchedulerClaim/SLO.*skipped")"
+backend_scheduler_warnings="$(printf '%s\n' "${backend_logs}" | find_matches "${SCHEDULER_SKIP_PATTERN}")"
+worker_scheduler_warnings="$(printf '%s\n' "${worker_logs}" | find_matches "${SCHEDULER_SKIP_PATTERN}")"
 
 if [[ -n "${backend_reconnect_breaches}" ]]; then
   echo "[rollout-slo-check] backend reconnect SLO breaches detected:"

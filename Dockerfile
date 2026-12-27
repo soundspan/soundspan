@@ -358,7 +358,7 @@ priority=40
 [program:audio-analyzer]
 command=/bin/bash -c "/app/wait-for-db.sh 120 && cd /app/audio-analyzer && python3 analyzer.py"
 user=soundspan
-autostart=true
+autostart=%(ENV_AUDIO_ANALYSIS_AUTOSTART)s
 autorestart=unexpected
 startretries=3
 startsecs=10
@@ -372,7 +372,7 @@ priority=50
 [program:vibe-provider-dclap]
 command=python3 __main__.py
 user=soundspan
-autostart=true
+autostart=%(ENV_AUDIO_ANALYSIS_AUTOSTART)s
 autorestart=unexpected
 startretries=3
 startsecs=10
@@ -677,6 +677,18 @@ export NODE_ENV=production
 export PORT=3006
 export HOME=/data/cache/home
 export XDG_CACHE_HOME=/data/cache/home/.cache
+
+# Start the analysis programs only while the feature is on. With it off, the
+# backend never calls them, but the analyzer would still claim songs from the
+# database. The backend's own parser reads the switch, so both always agree.
+AUDIO_ANALYSIS_AUTOSTART=$(node -e '
+    const { parseEnvBool } = require("/app/backend/dist/utils/envParsers.js");
+    process.stdout.write(String(parseEnvBool(process.env.AUDIO_ANALYSIS_ENABLED, true)));
+')
+export AUDIO_ANALYSIS_AUTOSTART
+if [ "$AUDIO_ANALYSIS_AUTOSTART" = false ]; then
+    echo "Audio analysis is off (AUDIO_ANALYSIS_ENABLED=false). Not starting audio-analyzer and vibe-provider-dclap."
+fi
 
 # Write environment file for backend
 cat > /app/backend/.env << ENVEOF

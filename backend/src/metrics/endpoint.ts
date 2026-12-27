@@ -75,6 +75,8 @@ function createMetricsAccessLimiter() {
         ...createRedisRateLimitOptions("metrics-auth", {
             fallback: "memory",
         }),
+        // TRUST_PROXY_HOPS configures the proxy policy for every limiter.
+        validate: { trustProxy: false },
     });
 }
 
