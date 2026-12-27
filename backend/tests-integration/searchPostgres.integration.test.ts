@@ -112,7 +112,7 @@ describeWithPostgres("search relevance PostgreSQL behavior", () => {
     it.each([
         // Only the full-text query labels a local artist with its source.
         ["full text", "radiohead", "local"],
-        ["the typo fallback", "radiohed", undefined],
+        ["the typo fallback", "radoihead", undefined],
     ])("finds an artist by %s", async (_by, query, source) => {
         const [artist] = await searchService.searchArtists({ query });
 
