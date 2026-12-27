@@ -1136,13 +1136,13 @@ async function loadEnrichmentProgress() {
     const [
         artistCounts,
         trackTotal,
-        clapEligibleTrackCount,
+        clapTotal,
         trackTagsEnriched,
         audioCompleted,
         audioPending,
         audioProcessing,
         audioFailed,
-        clapEmbeddingCount,
+        clapCompleted,
         clapProcessing,
         clapFailedByStatus,
     ] = await withPrismaRetry(
@@ -1157,13 +1157,12 @@ async function loadEnrichmentProgress() {
                     _count: true,
                 }),
                 prisma.track.count({ where: ENRICHABLE_TRACK_WHERE }),
-                prisma.$queryRaw<{ count: bigint }[]>`
-                SELECT COUNT(*) as count
-                FROM "Track"
-                WHERE "filePath" IS NOT NULL
-                  AND origin = ${"LOCAL"}::"TrackOrigin"
-                  AND "removedAt" IS NULL
-            `,
+                prisma.track.count({
+                    where: {
+                        ...ENRICHABLE_TRACK_WHERE,
+                        filePath: { not: null },
+                    },
+                }),
                 prisma.track.count({
                     where: {
                         ...ENRICHABLE_TRACK_WHERE,
@@ -1197,14 +1196,12 @@ async function loadEnrichmentProgress() {
                         ...ENRICHABLE_TRACK_WHERE,
                     },
                 }),
-                prisma.$queryRaw<{ count: bigint }[]>`
-                SELECT COUNT(*) as count
-                FROM track_embeddings te
-                JOIN "Track" t ON te.track_id = t.id
-                WHERE te.space_id = ${activeSpace.id}
-                  AND t.origin = ${"LOCAL"}::"TrackOrigin"
-                  AND t."removedAt" IS NULL
-            `,
+                prisma.trackEmbedding.count({
+                    where: {
+                        spaceId: activeSpace.id,
+                        track: ENRICHABLE_TRACK_WHERE,
+                    },
+                }),
                 prisma.track.count({
                     where: {
                         vibeAnalysisStatus: "processing",
@@ -1230,9 +1227,7 @@ async function loadEnrichmentProgress() {
         artistCounts.find((s) => s.enrichmentStatus === "pending")?._count || 0;
 
     const features = await featureDetection.getFeatures();
-    const clapCompleted = Number(clapEmbeddingCount[0]?.count || 0);
     const clapFailed = clapFailedByStatus;
-    const clapTotal = Number(clapEligibleTrackCount[0]?.count || 0);
     const clapPending = Math.max(0, clapTotal - clapCompleted - clapFailed);
     // When AUDIO_ANALYSIS_ENABLED=false the audio/vibe phases never queue
     // work, so outstanding audio/CLAP counts can never drain and must not

@@ -119,23 +119,25 @@ soundspan can connect directly to Soulseek for discovery/download flows.
 
 ## YouTube Music
 
-Stream unowned tracks via per-user YouTube Music OAuth.
+Stream unowned tracks from YouTube Music. Search and playback work without a Google account. A linked account is needed only for your own YouTube Music library, mixes and private playlists.
 
-> Disclaimer: Uses unofficial libraries (`ytmusicapi`, `yt-dlp`) and requires YouTube Music Premium.
+> Disclaimer: Uses unofficial libraries (`ytmusicapi`, `yt-dlp`).
 
 ### Requirements
 
 - Running `ytmusic-streamer` sidecar
-- Google OAuth client configured as "TVs and Limited Input devices"
+- To let users link their accounts: a Google OAuth client configured as "TVs and Limited Input devices"
 
 ### Admin setup
 
-1. Create OAuth client in Google Cloud Console
-2. Open **Admin** → **YouTube Music**
-3. Enable and set client ID/secret
+1. Open **Admin** → **YouTube Music**
+2. Enable it
+3. Optional: create an OAuth client in Google Cloud Console, and enter its client ID and secret
 4. Save
 
-### Per-user setup
+### Link an account (optional)
+
+Each user can link their own account when the admin has set an OAuth client.
 
 1. Open **Settings** → **Integrations** → **YouTube Music**
 2. Select **Open Google Sign-In Page**
@@ -176,13 +178,15 @@ To turn the fallback on, set `YTMUSIC_JS_CLIENT_FALLBACK=true` on the `ytmusic-s
 ### API access modes
 
 All routes below still require soundspan authentication and
-`ytMusicEnabled=true`. Browse, search, and public stream routes normally work
-without a linked account, subject to sidecar availability and provider behavior.
+`ytMusicEnabled=true`. Only the routes that read a user's own library and mixes
+need a linked account. The catalog and stream routes use the linked account when
+the user has one, and the public client otherwise.
 
 | Mode                                                        | Endpoints                                                                                                                                                                                                                                                                                         |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Normally works without a linked account (sidecar-dependent) | `GET /api/browse/ytmusic/charts`, `GET /api/browse/ytmusic/categories`, `GET /api/browse/ytmusic/playlist/:id`, `POST /api/ytmusic/search`, `POST /api/ytmusic/match`, `POST /api/ytmusic/match-batch`, `GET /api/ytmusic/stream-info-public/:videoId`, `GET /api/ytmusic/stream-public/:videoId` |
-| Per-user OAuth required                                     | `GET /api/ytmusic/album/:browseId`, `GET /api/ytmusic/artist/:channelId`, `GET /api/ytmusic/song/:videoId`, `GET /api/ytmusic/stream-info/:videoId`, `GET /api/ytmusic/stream/:videoId`, `GET /api/ytmusic/library/songs`, `GET /api/ytmusic/library/albums`                                      |
+| Linked account when present, public client otherwise         | `GET /api/ytmusic/album/:browseId`, `GET /api/ytmusic/artist/:channelId`, `GET /api/ytmusic/song/:videoId`, `GET /api/ytmusic/stream-info/:videoId`, `GET /api/ytmusic/stream/:videoId` |
+| Linked account required                                     | `GET /api/ytmusic/library/songs`, `GET /api/ytmusic/library/albums`, `GET /api/browse/ytmusic/mixes` |
 
 ## Music data sources
 
@@ -499,6 +503,8 @@ LASTFM_SHARED_SECRET=your_shared_secret
 ```
 
 `LASTFM_API_KEY` may already be set for metadata enrichment; scrobbling additionally requires the shared secret. Helm users storing keys in an existing Secret must add `LASTFM_SHARED_SECRET` to it.
+
+An API key that an admin saves in soundspan wins over `LASTFM_API_KEY`. The shared secret comes only from the environment. Both must belong to the same Last.fm API account, or Last.fm rejects the connection. If you save a key in soundspan, use the key that belongs to `LASTFM_SHARED_SECRET`.
 
 These two values identify your soundspan server as an application to Last.fm — like an OAuth app credential. They are not a listener account and never receive scrobbles. Each user still connects their own Last.fm account, and each user's plays go to their own Last.fm profile.
 

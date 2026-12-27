@@ -508,6 +508,54 @@ describeWithPostgres("radio playlist PostgreSQL concurrency", () => {
         ).toBe(true);
     });
 
+    it("gives up on a playlist that stays locked and keeps its songs", async () => {
+        await seedPlaylist(10);
+        await blocker.query("BEGIN");
+        try {
+            await blocker.query(
+                `SELECT id FROM "Playlist" WHERE id = $1 FOR UPDATE`,
+                [PLAYLIST_ID],
+            );
+            await expect(
+                regenerateRadioPlaylist(USER_ID, PLAYLIST_ID),
+            ).rejects.toMatchObject({
+                statusCode: 503,
+                cause: {
+                    message: expect.stringMatching(/lock timeout/i),
+                },
+            });
+        } finally {
+            await blocker.query("ROLLBACK");
+        }
+        expect(mockSelectLibraryRadioStationTracks).not.toHaveBeenCalled();
+        await expect(
+            prisma.playlistItem.count({ where: { playlistId: PLAYLIST_ID } }),
+        ).resolves.toBe(10);
+    });
+
+    it("does not leave its lock timeout on a pooled connection", async () => {
+        await seedPlaylist(10);
+        mockSelectLibraryRadioStationTracks.mockResolvedValue({
+            tracks: tracks("replacement-1", 10),
+        });
+        await regenerateRadioPlaylist(USER_ID, PLAYLIST_ID);
+        // Overlapping reads visit every open connection of the pool.
+        const settings = await Promise.all(
+            Array.from(
+                { length: 20 },
+                () =>
+                    prisma.$queryRaw<Array<{ isDefault: boolean }>>`
+                        SELECT setting = reset_val AS "isDefault",
+                               pg_sleep(0.05)::text AS wait
+                        FROM pg_settings
+                        WHERE name = 'lock_timeout'
+                    `,
+            ),
+        );
+        expect(settings).toHaveLength(20);
+        expect(settings.every(([row]) => row.isDefault)).toBe(true);
+    });
+
     it("serializes radio regeneration behind an ordinary edit without deadlock or 500", async () => {
         await seedPlaylist(10);
         const target = await prisma.playlistItem.findFirstOrThrow({

@@ -1,6 +1,6 @@
 # Blends and Federated Discovery
 
-Spec drafted 2026-08-16 for [issue #529](https://github.com/soundspan/soundspan/issues/529) (Blends) and [issue #530](https://github.com/soundspan/soundspan/issues/530) (federated discovery). Status: design phase. Shared foundation: per-user **taste vectors** and the embedding-space identity contract from `vibe-embedding-provider.md`. Peer observability ([issue #531](https://github.com/soundspan/soundspan/issues/531)) instruments everything here.
+Spec drafted 2026-08-16 for [issue #529](https://github.com/soundspan/soundspan/issues/529) (Blends) and [issue #530](https://github.com/soundspan/soundspan/issues/530) (federated discovery). Status: shipped (partial: rollout phase 0, with public playlists and presence across peers, is live; taste vectors, Blends and peer candidates in discovery remain design phase). Shared foundation: per-user **taste vectors** and the embedding-space identity contract from `vibe-embedding-provider.md`. Peer observability ([issue #531](https://github.com/soundspan/soundspan/issues/531)) instruments everything here.
 
 ## Taste vectors (shared primitive)
 

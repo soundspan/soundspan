@@ -1,3 +1,5 @@
+Status: shipped.
+
 This report records the 2026-08-17 provider-fidelity run against the production library with an operator-chosen sample of 50 tracks and k=5.
 
 # Provider fidelity validation

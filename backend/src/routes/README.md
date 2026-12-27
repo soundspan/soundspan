@@ -57,7 +57,7 @@ if either regresses:
    OWASP info-disclosure risk; return a static curated message and log the raw
    error server-side instead. The authoritative file list and counts live in
    `LEAK_BASELINE` in `scripts/ci/check-route-error-canon.mjs`; this ratchet
-   spans both route and service modules.
+   also covers services, jobs, middleware and workers.
 
 Both baselines can only DECREASE: when you canonicalize a route, lower its
 baseline in that script; new route files start at zero. Full migration of every
@@ -259,7 +259,7 @@ stays rate limited (`apiLimiter`) and returns
 
 - **One module per mounted prefix.** Each file here owns a single `/api/*` (or `/rest`) prefix listed above; add a new prefix as a new `camelCase` module and register it in `backend/src/index.ts` and in the table above.
 - **Routes orchestrate; services decide.** Keep parsing, validation, authorization decisions, and data access in `backend/src/services/` (and background processors in `backend/src/workers/`); route handlers coordinate and stay within the repository function-size gate.
-- **Data access.** Use Prisma. Raw SQL is limited to the pgvector / full-text-search / row-locking exceptions defined in [`AGENTS.md`](../../../AGENTS.md) and must use parameterized tagged templates.
+- **Data access.** Use Prisma. Raw SQL is limited to the query classes listed under "Database access" in [`AGENTS.md`](../../../AGENTS.md) and must use parameterized tagged templates. The [raw SQL check](../../../docs/TESTING.md#raw-sql) fails on a call that is not listed.
 - **`/rest` OpenAPI exemption.** `subsonic/index.ts` composes the Subsonic-compatible `/rest` surface, which is contract-documented in [`docs/OPENSUBSONIC_COMPATIBILITY.md`](../../../docs/OPENSUBSONIC_COMPATIBILITY.md) rather than per-endpoint `@openapi` annotations (see `AGENTS.md`). Update that document when `/rest` behavior changes.
 - **Tests assert behavior.** Prefer runtime tests in `backend/src/routes/__tests__/`; do not add source-scraping `*Contract` tests that `readFileSync` a module and assert on its text (deprecated pattern — see `AGENTS.md`).
 

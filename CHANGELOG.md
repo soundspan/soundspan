@@ -13,9 +13,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Radio starts faster in large libraries.** Mood, decade and all-songs radio, and workout radio for analyzed songs, pick songs through an index instead of a random sort of all matches. The picks use the same method as `Shuffle` and discovery radio (#1308).
 - **Newer base for the images.** The All-in-One, backend and frontend images use Debian 13. The audio analyzer and the All-in-One image run Python 3.14, NumPy 2 and Essentia 2.1b6.dev1438. Existing analysis and vibe data stay valid, and nothing is analyzed again. The All-in-One image also moves from Redis 7.0 to 8.0. Read [how to go back to an earlier version](docs/UPGRADING.md#unreleased-debian-13-images) before you downgrade it.
 
 ### Fixed
+
+- **The Lidify migration guide keeps your library.** The guide did not say how to move the database, so soundspan started empty. It has a tested procedure for the All-in-One container and the split stack, and says which Lidify versions work. See [Migrating from Lidify](docs/MIGRATING_FROM_LIDIFY.md).
+
+- **Docker Compose passes every documented setting.** About 40 settings in `.env` had no effect in either Compose stack, and nothing reported it. Among them were `TRUST_PROXY_HOPS`, `SECURE_COOKIES`, `ADMIN_RESET_PASSWORD` and `TRACK_REMOVAL_RETENTION_DAYS`. The All-in-One file left out more, such as the analyzer, transcoding and Lidarr settings. Each one now reaches every container that uses it. **Values that were ignored can start to work: read [what to check in your `.env` file](docs/UPGRADING.md#unreleased-docker-compose-passes-every-documented-setting) before you upgrade.** Nothing changes for settings that you leave out (#1304).
+- The worker of the split stack gets the addresses of the TIDAL and YouTube Music services. It looked for them inside its own container, so downloads through them could not work with the `worker` profile or the HA override (#1304).
+- A copy of `.env.example` with the required secrets filled in works for the split stack and for All-in-One. It pointed the split stack at a development database, left out `POSTGRES_PASSWORD`, and used names for the analyzer settings that Compose does not read (#1304).
+- `NEXT_PUBLIC_LISTEN_TOGETHER_ALLOW_POLLING`, `NEXT_PUBLIC_API_PATH_MODE` and `NEXT_PUBLIC_APP_VERSION` from `.env` apply when you build the split-stack frontend (#1304).
+
+- Helm chart: `config.audiobookshelfToken` reaches the backend and the worker in all deployment modes. The chart set a variable that soundspan does not read. A Secret with the key `AUDIOBOOKSHELF_TOKEN` keeps working. Read [what to check before you upgrade](docs/UPGRADING.md#unreleased-the-audiobookshelf-setting-of-the-helm-chart) (#1306).
+- `scripts/k8s-rollout-slo-check.sh` finds repeated skips of scheduled jobs. It searched for text that the backend never logs, so this part of the check always passed (#1306).
+- The install example for separate API and worker pods in the chart README renders (#1306).
+- **Turning audio analysis off works in the All-in-One image.** With `AUDIO_ANALYSIS_ENABLED=false`, the container does not start the audio analyzer or the vibe provider. Before, the analyzer kept running and analyzed waiting songs. On every deployment, the switch now also stops the queueing of missing loudness measurements. Songs wait while analysis is off and are analyzed after you turn it on. See [hosts with little memory](docs/DEPLOYMENT.md#hosts-with-little-memory) (#1307).
+- The documentation no longer promises GPU acceleration. The published images do not contain the CUDA libraries, so analysis runs on the CPU, also with `--gpus all`. See [GPU support](docs/ADVANCED_ANALYSIS_AND_GPU.md#gpu-support) (#1307).
+- **Subsonic clients remove the song you selected.** In a playlist that also has TIDAL, YouTube Music or removed songs, a Subsonic client could delete a different song. It now removes the song at the position that the client shows, and the hidden songs stay in place (#1305).
+- **Public playlists open in Subsonic clients.** They show their real owner and their cover, and only the owner can change them. Before, clients listed them as your own and could not open them. `songCount` in `getPlaylists` no longer counts songs that the client cannot see (#1305).
+- Subsonic album lists return starred albums. `type=starred` in `getAlbumList` and `getAlbumList2` was always empty (#1305).
+- Songs from `getAlbum` and album folders in `getMusicDirectory` include `albumGain` and `albumPeak` when the album is measured (#1305).
+
+- **Failed Subsonic sign-ins are limited.** After 30 failed sign-ins in 15 minutes, soundspan blocks that account from that address. After 150, it blocks the address. Before, failures did not count, and an app that stopped 31 songs in 15 minutes could be locked out. Errors such as "not found" do not count. See [failed OpenSubsonic sign-ins](docs/CONFIGURATION_AND_SECURITY.md#failed-opensubsonic-sign-ins) (#1303).
+- **Failed registrations count once.** The limit is 40 failed attempts in 15 minutes, not 20. Requests to the queue dashboard also count once (#1303).
+- **No proxy warning from the metrics endpoint.** The default proxy setting no longer logs `ERR_ERL_PERMISSIVE_TRUST_PROXY` on a scrape (#1303).
 
 - Audiobook covers in the library follow the same rules as audiobook sync and playback to select the Audiobookshelf server and API key. With an API key from `AUDIOBOOKSHELF_API_KEY` and no key in the admin settings, soundspan sent that key to the server URL in the admin settings, which is `http://localhost:13378` by default. These covers are also no longer requested while Audiobookshelf is turned off.
 - Audiobook covers load when the Audiobookshelf server and API key come only from `AUDIOBOOKSHELF_URL` and `AUDIOBOOKSHELF_API_KEY`. The audiobook pages and the audiobook sync used only the admin settings for covers. While Audiobookshelf is turned off, soundspan does not request covers from it. Saved covers and covers of linked servers still load.

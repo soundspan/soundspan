@@ -50,8 +50,8 @@ Selection is explicit and unit-tested (`frontend/lib/audio-engine/engineSelectio
 
 Key behaviors:
 
-- **Native is a direct mode.** Direct stream URLs are used exactly as in howler mode. (The Video.js segmented/DASH engine was removed; direct playback is the only path.)
-- **End detection** is the native `ended` event only — it is media-pipeline driven and fires under background timer throttling. No heartbeat/polling monitors; position updates come from `timeupdate` plus a 1 s ticker.
+- **Native is a direct mode.** Direct stream URLs are used exactly as in howler mode. Direct playback is the only path.
+- **End detection** in the engine is the native `ended` event only — it is media-pipeline driven and fires under background timer throttling. Position updates come from `timeupdate` plus a 1 s ticker. Outside the engine, the player runs a heartbeat (`frontend/lib/audio/heartbeat-monitor.ts`, used by `usePlaybackWatchdogs`) for both engines. It detects stalls and an engine that stopped without an event, and starts the recovery of the track. A second watchdog arms close to the end of a track and advances the queue when `ended` does not arrive.
 - **Saved files** play from object URLs. `DeviceFileUrls` in `frontend/lib/deviceLibrary/fileUrls.ts` owns them. Load and preload of a track get the same URL. A URL stays valid while the engine has it loaded or preloaded, so an engine recovery can reload it. The orchestrator handles a broken copy itself: it marks the copy as missing and selects the stream, or skips the track without a server.
 - **Seeks** are direct `currentTime` assignments. A seek requested while loading is stored and applied on `loadedmetadata` (load-bearing for podcast/audiobook resume-at-position). A ~300 ms seek mark suppresses stale positions instead of lock flags and timers.
 - **Playback controls** use the current state of the audio element. A queued pause or playing event cannot replace a later action. A previous play request cannot re-enable retries after Pause or Stop. If a network error interrupts a pending resume, the retry keeps the position and the latest playback choice.
@@ -106,15 +106,10 @@ All playback client metrics (`[Playback][ClientMetric]` log lines and the backen
 - `engineMode` — the deployment flag (`STREAMING_ENGINE_MODE` as resolved). Identifies the rollout cohort.
 - `activeEngine` — the engine actually driving playback at the moment of the event (`howler` or `native`). Platform pins (Android WebView → howler) make this legitimately diverge from `engineMode`, so use `activeEngine` for performance/error comparison and `engineMode` for cohort segmentation. A divergence outside those known cases (e.g. `engineMode: native` with `activeEngine: howler` on a non-WebView client) indicates a selection-policy bug.
 
-In historical logs, `player.howler_startup` is the old name for
-`player.engine_startup`, and client-signal ingestion previously used
-`route.client.signal` / `[SegmentedStreaming.Trace]` to
-`playback.client.signal` / `[Playback.Trace]`. The always-on client-signal
-metric log identity likewise moved from `[SegmentedStreaming][Metric]` to
-`[Playback.Metric]`, and client-ingestion errors moved from the
-`[SegmentedStreaming]` scope to `[Playback]`. (The segmented manifest,
-segment, and session traces themselves were removed with the segmented
-engine.)
+Client signals use the event `playback.client.signal` in the scope
+`Playback.Trace`. The always-on client-signal metric uses `Playback.Metric`, and
+client-ingestion errors use `Playback`. The startup event is
+`player.engine_startup`.
 
 Compare playback errors by `MEDIA_ERR` code, start latency and recovery attempts over the same observation period for both engines. The `NativeAudioEngine` logger tags `playback_start_latency`, `recovery_attempt`, `playback_error` and `load_retry_applied` with `engineMode: native`.
 
@@ -135,7 +130,7 @@ The criteria for evaluating any deployment that reverts to `howler` and consider
 
 ## Rollout
 
-The engine matrix is native (default) plus Howler (the permanent gated fallback). The Tauri adapter and the Video.js segmented engine were removed; crossfade and true bit-perfect hi-res output remain out of scope (impossible from web APIs).
+The engine matrix is native (default) plus Howler (the permanent gated fallback). Crossfade and true bit-perfect hi-res output are out of scope (impossible from web APIs).
 
 ## References
 
