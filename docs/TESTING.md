@@ -531,7 +531,7 @@ awm health --project soundspan --include-details
 Backend note:
 
 - `awm verify` keeps backend validation receipt-scoped and targeted via `scripts/awm-backend-targeted-verify.sh`.
-- AWM does not run the full backend `build` or `test:coverage`. Run `npm run verify:backend` yourself before you open a pull request. `awm review --run` only starts a read-only cross-model review.
+- AWM does not run the full backend `build` or `test:coverage`. Run `npm --prefix backend run build` and `npm run verify:backend` yourself before you open a pull request. `awm review --run` only starts a read-only cross-model review.
 - The runnable review gate stays provider-aware through `.awm/awm-workflows.yaml` `run.argv`, and `scripts/awm-cross-review.sh --yolo` is the shared high-trust shortcut: Codex gets native `--yolo`, while Claude maps it to `--dangerously-skip-permissions`.
 - `scripts/awm-cross-review.sh` gives the reviewer the list of changed files, a diff summary and the scope counts. The reviewer opens the files and runs read-only diff commands itself.
 

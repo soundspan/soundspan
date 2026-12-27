@@ -24,7 +24,7 @@ database has changes that soundspan does not know.
 | --- | --- |
 | One container (`chevron7locked/lidify`), started with `docker run` or Compose | [Path A](#path-a-all-in-one-container) |
 | The `docker-compose.yml` of the Lidify repository, with separate `backend` and `postgres` services | [Path B](#path-b-split-stack) |
-| Helm, with a chart that keeps PostgreSQL in its own pod | [Path C](#path-c-helm) |
+| Kubernetes | [Helm](#helm) |
 
 Do not switch between one container and separate containers during the migration.
 
@@ -42,7 +42,7 @@ refuses a key that is empty, shorter than 32 characters, or the published defaul
 `default-encryption-key-change-me`.
 
 - **Path A:** nothing to do. Lidify created a good key and kept it in its data volume. The key moves with the data.
-- **Path B and Path C:** look up the key in the Lidify `.env` file or Secret.
+- **Path B and Helm:** look up the key in the Lidify `.env` file or Secret.
 
 > **Warning:** If soundspan cannot use your key, turn off 2FA for every account in
 > Lidify before you make the backup. Otherwise those accounts cannot sign in to
@@ -250,74 +250,24 @@ the root of the soundspan repository, in one terminal.
 
 5. Continue with [After the migration](#after-the-migration).
 
-## Path C: Helm
+## Helm
 
-> **Warning:** Do not run `helm upgrade` with the soundspan chart on your Lidify
+> **Warning:** Do not run `helm upgrade` with the soundspan chart on a Lidify
 > release. The chart can start PostgreSQL in a different folder of the same volume,
-> or create a new encryption key. Install soundspan as a new release instead.
+> or create a new encryption key.
 
-> **Warning:** This path was checked against the chart, but not on a cluster. Try it
-> with a copy of the database first.
+Lidify has no official chart, and there is no tested procedure for Kubernetes. The
+data moves in the same way as in [Path B](#path-b-split-stack): save the database,
+restore it into an empty soundspan database, then start soundspan. Try it with a
+copy first, and plan these points:
 
-The commands use the namespace of Lidify and the release name `soundspan`. Replace
-the parts in angle brackets.
-
-1. Stop the Lidify backend and its analyzers, so that nothing changes during the backup:
-
-   ```bash
-   kubectl -n <namespace> scale deployment <lidify-backend> <lidify-analyzers> --replicas=0
-   ```
-
-2. Save the database. Use the database user and name of your Lidify release. The defaults of Lidify are `lidifydb` and `lidify`:
-
-   ```bash
-   kubectl -n <namespace> exec <lidify-postgres-pod> -- \
-     pg_dump --no-owner --no-acl -U <user> <database> > lidify.sql
-   ```
-
-3. Check the backup. Do not continue unless this command prints `PostgreSQL database dump complete`:
-
-   ```bash
-   grep -o 'PostgreSQL database dump complete' lidify.sql
-   ```
-
-4. Create the file `lidify-migration.yaml`. It holds a secret, so do not commit it:
-
-   ```yaml
-   deploymentMode: individual
-   backend:
-     replicas: 0 # Keeps the database empty until the restore
-   music:
-     persistence:
-       existingClaim: <claim-with-your-music>
-   secrets:
-     settingsEncryptionKey: "<SETTINGS_ENCRYPTION_KEY of Lidify>"
-   ```
-
-   Leave the key out if soundspan [cannot use it](#check-the-encryption-key).
-
-5. Install soundspan without a running backend:
-
-   ```bash
-   helm install soundspan ./charts/soundspan --namespace <namespace> -f lidify-migration.yaml
-   ```
-
-6. Wait for the database, then restore the backup. The command must print `Restore complete`:
-
-   ```bash
-   kubectl -n <namespace> rollout status deployment/soundspan-postgresql
-   kubectl -n <namespace> exec -i deployment/soundspan-postgresql -- \
-     sh -c 'psql -q -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
-     < lidify.sql > /dev/null && echo "Restore complete"
-   ```
-
-7. Start the backend. Use the same file again in every later upgrade, without `replicas: 0`:
-
-   ```bash
-   helm upgrade soundspan ./charts/soundspan --namespace <namespace> -f lidify-migration.yaml --set backend.replicas=1
-   ```
-
-This path does not move the cover images that Lidify stored.
+- **Backup.** Wait until all Lidify backend and analyzer pods are gone before you run `pg_dump`. The file contains API keys, so keep it private.
+- **New release.** Install soundspan as a second release with `deploymentMode: individual` and `backend.replicas: 0`. The backend must not run before the restore. Do not use the All-in-One mode for this.
+- **Encryption key.** Set `secrets.settingsEncryptionKey` to the key of Lidify. See [Check the encryption key](#check-the-encryption-key).
+- **Music.** Set `music.persistence.existingClaim` to the claim that holds your music.
+- **First start.** The database update can take longer than the liveness probe of the backend allows. A restart in the middle can leave a failed update, and you must then restore again. Measure the time with your copy. PostgreSQL also needs free space for about twice the size of the database during the update.
+- **Analysis.** Enable `audioAnalyzer` and `vibeProviderDclap` if you want new songs to be analyzed.
+- **Lidarr.** Set `SOUNDSPAN_CALLBACK_URL` in `backend.env` to an address that Lidarr can reach.
 
 ## After the migration
 
@@ -327,7 +277,7 @@ This path does not move the cover images that Lidify stored.
    curl -fsS http://127.0.0.1:3030/api/webhooks/lidarr/verify
    ```
 
-   The reply contains `"service":"soundspan"`. Use your own port if you changed it. With Helm, run `kubectl -n <namespace> port-forward service/soundspan-frontend 3030:3030` in a second terminal first.
+   The reply contains `"service":"soundspan"`. Use your own address and port if you changed them.
 
 2. Sign in with your Lidify account. Check that your playlists and the number of songs are right.
 3. If the encryption key changed, enter all integration passwords and API keys again.
@@ -381,5 +331,5 @@ since then is missing in Lidify.
 
 3. If you use Lidarr, save the Lidarr settings in Lidify again.
 
-For Path C, scale the backend of soundspan to 0 and the Lidify deployments back
+On Kubernetes, scale the backend of soundspan to 0 and the Lidify deployments back
 to 1.

@@ -158,7 +158,7 @@ The menu of a library song has `Copy link to song`. Songs from TIDAL and YouTube
 
 > **Warning:** Anyone who has a share link can play and download the shared music without an account.
 
-You can make a public link to a library song, an album or a playlist.
+You can make a public link to a library song, an album or your own playlist. Only songs that are stored on your server play and download through a link. Songs from TIDAL, YouTube Music and other servers do not.
 
 1. Select `Share` in the menu of a song, or the share button of an album or a playlist.
 2. Optional: set `Expires at`. Leave it empty to keep the link active until you revoke it.

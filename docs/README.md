@@ -116,7 +116,7 @@ Key AWM helper commands:
 - `awm context --project soundspan --task-text "<task>" --phase plan` starts scoped work.
 - `awm verify --project soundspan --phase review --file-changed <path>` runs repo-defined verification; backend changes stay receipt-scoped and targeted here.
 - `awm review --run --project soundspan --receipt-id <receipt-id>` satisfies repo-defined workflow gates when `.awm/awm-workflows.yaml` selects the current task.
-- AWM does not run the full backend `build` or `test:coverage`. Run `npm run verify:backend` for them.
+- AWM does not run the full backend `build` or `test:coverage`. Run `npm --prefix backend run build` and `npm run verify:backend`.
 - `awm verify --project soundspan --receipt-id <receipt-id> --phase review --file-changed <path>` selects `awm-feature-plan-validate` for feature-relevant work and runs it with active receipt/plan context.
 - `python3 scripts/awm-feature-plan-validate.py` is the repo-local validator behind that verify check and can be run directly for debugging.
 - `awm health --project soundspan --include-details` checks AWM index/rules health.

@@ -28,7 +28,7 @@ The page `/on-this-device`, the controls that save music, and the sign-out quest
 | `runtime.ts` | Composition for the browser. The only file that reads globals |
 | `library.ts` | State of the open account and the transfer queue |
 | `transferRunner.ts`, `transferPolicy.ts` | One transfer, and its decisions |
-| `updateLock.ts` | One lock for all tabs, so that no service worker update happens during a transfer |
+| `updateLock.ts` | One lock for all tabs, so that no service worker update happens during a transfer. Without the Web Locks API, only the current tab is checked |
 | `storage.ts`, `indexedDbStorage.ts` | Storage interface and its IndexedDB implementation |
 | `observedStorage.ts` | Reports every change of the saved files |
 | `types.ts` | Shared types |
@@ -50,5 +50,5 @@ cd frontend
 node --test --import tsx tests/unit/deviceLibrary*.test.ts tests/unit/serviceWorkerDeviceShell.test.ts
 node --test --experimental-test-module-mocks --import tsx --import ./tests/componentTestEnv.ts tests/component/deviceLibraryPage.component.test.ts tests/component/offlineAuth.component.test.ts tests/component/audioPlaybackOrchestrator.component.test.ts
 npm run build
-npx playwright test --config=playwright.required.config.ts --reporter=list deviceLibrary.journey.ts
+npx playwright test --config=playwright.required.config.ts --reporter=list tests/e2e/required/deviceLibrary.journey.ts
 ```

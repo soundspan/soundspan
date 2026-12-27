@@ -434,14 +434,15 @@ PlaylistItem/Queue Item
 ```
 
 When a song is available from several sources, `SystemSettings.playbackSourceOrder`
-decides the order. The default is `library,peers,tidal,ytmusic`.
+decides the order. The default is `library,peers,tidal,ytmusic`. When a peer cannot
+play its song, a local copy always comes first, and the setting orders the rest.
 
 ### Artist/Album Resolution (remote tracks)
 
 ```
 TrackTidal/TrackYtMusic
-  → artistResolutionService.resolveArtistForRemoteTrack → Artist (find-or-create by normalized name + MusicBrainz)
-  → albumResolutionService.resolveAlbumForRemoteTrack → Album (find-or-create, location=REMOTE)
+  → artistResolutionService.resolveArtistForRemoteTrack → Artist (exact or similar name, or a new row with a temporary MBID)
+  → albumResolutionService.resolveAlbumForRemoteTrack → Album (existing album, or a new row with location=REMOTE)
 ```
 
 ### Gap-Fill (album page)

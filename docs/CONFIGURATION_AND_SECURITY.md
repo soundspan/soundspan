@@ -252,8 +252,9 @@ treat a linked peer as trusted and limit admin access accordingly.
 ## Optional VPN Notes
 
 soundspan has no VPN client. To send Soulseek traffic through a VPN, route the
-backend container through a VPN container or configure the VPN on the host. Never
-commit VPN keys.
+backend container through a VPN container or configure the VPN on the host. If you
+run `backend-worker`, route it too, because it downloads albums. Never commit VPN
+keys.
 
 ## Generating Secrets
 

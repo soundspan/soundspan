@@ -508,7 +508,7 @@ Scheduler (backend or backend-worker) → enrichment worker
   → writes enriched data to Artist/Album rows via Prisma
 ```
 
-The worker wakes every five seconds and starts a cycle at most every ten seconds. While it finds nothing to do, the interval grows to at most five minutes. The interval is fixed in code. `Artist.enrichmentStatus` tracks progress. `EnrichmentFailure` table tracks retry state for failed lookups.
+The worker wakes every five seconds and starts a regular cycle at most every ten seconds. A manual run or a library scan can start one at once. While it finds nothing to do, the interval grows to at most five minutes. The interval is fixed in code. `Artist.enrichmentStatus` tracks progress. `EnrichmentFailure` table tracks retry state for failed lookups.
 
 The API and workers share `enrichment:state` in Redis 7. A progress update
 compares the stored snapshot with the one used to decide the change. A

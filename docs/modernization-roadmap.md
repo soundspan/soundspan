@@ -1300,7 +1300,7 @@ The most important architectural fact the issue-by-issue review never states: **
 
 **FIRST — a bundled "janitor PR" + a few small ones (XS–M, low risk, behavior-preserving).** Finished items of this list are left out:
 
-- Delete dead **`analysisQueue`** (`workers/queues.ts:106`, defined never produced/consumed — confirm no sidecar producer), dead **`generateMoodTagMix`** (`programmaticPlaylists.ts:2568`, only its own test calls it), dead **`wrapNodeError`** (`utils/errors.ts`, 0 prod callers), and orphan UI **`MediaCard.tsx`** + **`PagedGridCarousel.tsx`** (0 imports).
+- Delete dead **`analysisQueue`** (`workers/queues.ts:106`, defined never produced/consumed — confirm no sidecar producer), dead **`generateMoodTagMix`** (`programmaticPlaylists/contextualMixes.ts`, only its own test calls it), dead **`wrapNodeError`** (`utils/errors.ts`, 0 prod callers), and orphan UI **`MediaCard.tsx`** + **`PagedGridCarousel.tsx`** (0 imports).
 - Unify the sidecar `from common.*` import root.
 - **Toast unification** (own PR): two systems mounted at once in `app/layout.tsx` (sonner + custom `toast-context`, ~26 files) → migrate to sonner, delete the custom context (F9).
 

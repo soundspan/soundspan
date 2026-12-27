@@ -652,8 +652,7 @@
                 "backend_route": [
                     "backupRuntime.test.ts",
                     "restoreRuntime.test.ts",
-                    "onboardingRuntime.test.ts",
-                    "backupRestorePostgres.integration.test.ts"
+                    "onboardingRuntime.test.ts"
                 ],
                 "backend_contract": [
                     "backupFormat.test.ts",
@@ -667,7 +666,8 @@
                     "restoreReencrypt.test.ts",
                     "restoreStatus.test.ts",
                     "restoreUploads.test.ts",
-                    "restartRequired.test.ts"
+                    "restartRequired.test.ts",
+                    "backupRestorePostgres.integration.test.ts"
                 ],
                 "frontend": [
                     "backupRestoreModel.test.ts",
