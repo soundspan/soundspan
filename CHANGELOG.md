@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Bad song files no longer disturb the analysis of other songs.** A file that is empty or has no readable audio is now marked as failed with the reason, and no longer as analyzed. Opus songs could crash the analyzer and delay the other songs in the queue. They now get loudness and a fingerprint, but no tempo, key or moods.
+
 ## [2.10.0] - 2026-12-26
 
 ### Added
