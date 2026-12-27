@@ -438,7 +438,7 @@ export function analyzeEnvDocs(gaps, exceptions = EXCEPTIONS) {
 }
 
 function gapLine(gap) {
-    return `${gap.name}: read at ${gap.locations.join(", ")}; not settable in ${gap.missingSurfaces.join(", ")}`;
+    return `${gap.name}: read at ${gap.locations.join(", ")}; gaps: ${gap.missingSurfaces.join(", ")}`;
 }
 
 /** Turn a result into the lines for stdout and stderr. */

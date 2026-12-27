@@ -484,7 +484,7 @@ test("formats an actionable failure and names unused exceptions", () => {
     assert.deepEqual(formatEnvDocsReport(result, 4), {
         stderr: [
             "Environment-variable documentation guardrail failed:",
-            "NEW_GAP: read at backend/src/config.ts:7; not settable in docs/ENVIRONMENT_VARIABLES.md",
+            "NEW_GAP: read at backend/src/config.ts:7; gaps: docs/ENVIRONMENT_VARIABLES.md",
         ],
         stdout: ["Exceptions without a gap, to remove:", "FIXED @ worker"],
     });

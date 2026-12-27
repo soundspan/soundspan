@@ -1,7 +1,7 @@
 /**
  * Deliberate gaps that check-env-docs.mjs accepts, each with its reason.
  *
- * A surface is the text that the check prints after "not settable in". Remove an
+ * A surface is the text that the check prints after "gaps:". Remove an
  * entry when the check reports it as unused.
  */
 
