@@ -17,7 +17,8 @@ export const ROUTE_SOURCE_GLOBS = [
 export function resolveOpenApiSources(modulePath: string): string[] {
     if (path.extname(modulePath) === ".ts") return ROUTE_SOURCE_GLOBS;
     const file = path.join(path.dirname(modulePath), COMPILED_ROUTE_DOCS_FILE);
-    // swagger-jsdoc reads this as a glob pattern. A relative path keeps special
-    // characters of the install directory out of it.
-    return [path.relative(process.cwd(), file).split(path.sep).join("/")];
+    // swagger-jsdoc reads this as a glob pattern, so the install directory needs
+    // forward slashes and escaped special characters.
+    const pattern = file.split(path.sep).join("/");
+    return [pattern.replace(/[?*()[\]{}]/g, "[$&]")];
 }

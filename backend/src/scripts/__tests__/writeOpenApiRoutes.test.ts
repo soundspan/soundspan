@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import swaggerJsdoc from "swagger-jsdoc";
@@ -44,13 +44,19 @@ describe("writeOpenApiRoutes", () => {
         expect(compiled).toEqual(source);
     });
 
-    test("glob characters of the install directory stay out of the pattern", () => {
-        const install = join(directory, "[dev]");
-        const cwd = jest.spyOn(process, "cwd").mockReturnValue(install);
-        const [source] = resolveOpenApiSources(join(install, "swagger.js"));
-        cwd.mockRestore();
+    test("compiled output is found in a directory with glob characters", () => {
+        const install = join(directory, "sound[span] (dev)");
+        mkdirSync(install);
+        writeFileSync(
+            join(install, COMPILED_ROUTE_DOCS_FILE),
+            JSON.stringify({ paths: { "/api/x": { get: {} } } }),
+        );
 
-        expect(source).toBe(COMPILED_ROUTE_DOCS_FILE);
+        const description = describeApi(
+            resolveOpenApiSources(join(install, "swagger.js")),
+        );
+
+        expect(description).toHaveProperty(["paths", "/api/x"]);
     });
 
     test("fails when no route is documented", () => {
