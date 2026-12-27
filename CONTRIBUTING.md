@@ -84,7 +84,7 @@ Find the rows that match your change. Run the quick checks while you work and th
 
 | You changed | Quick checks while you work | Full checks before you push |
 | --- | --- | --- |
-| Documentation only | Open every link that you added | None. CI still runs the code checks |
+| Documentation only | `npm run check:docs` | None. CI still runs the code checks |
 | Frontend | `npm --prefix frontend run lint`<br>`npm --prefix frontend run typecheck`<br>[one test file](#run-one-test-file) | `npm run verify:frontend` |
 | Backend | `npm --prefix backend exec -- tsc --noEmit -p backend`<br>[one test file](#run-one-test-file) | `npm run verify:backend` |
 | An API route | The backend checks<br>`npm --prefix backend test -- src/config/__tests__/openapiRouteSync.test.ts`<br>`node scripts/ci/check-routes-readme.mjs`<br>`node scripts/ci/check-route-error-canon.mjs` | The backend checks and the [full-stack validation](#full-stack-validation-requirements) |
@@ -122,6 +122,7 @@ npm --prefix backend test -- <file>.test.ts
 | Environment variables | A variable is missing from the docs or from a deployment file | Add it to [every place that AGENTS.md lists](AGENTS.md#repository-specific-rules) |
 | Route error canonicalization | A route builds its own 500 response or exposes an error message | Use `sendInternalRouteError` or `AppError`. See [`backend/src/routes/README.md`](backend/src/routes/README.md) |
 | Routes README | A route module is not in the index | Update [`backend/src/routes/README.md`](backend/src/routes/README.md) |
+| Documentation | A link, a heading anchor, a file name or a design status in the documentation is wrong | Correct the name. See [Documentation](docs/TESTING.md#documentation) |
 | Source scraping | A test reads source code instead of checking behavior | Test the behavior. See [What to test](docs/TESTING.md#what-to-test) |
 | Coverage | Total backend coverage is below the floor | Test the behavior that you added, including the error paths. `npm run verify:backend` prints the totals but does not compare them with the [floors](docs/TESTING.md#coverage-floors) |
 | Gitleaks | A commit contains something that looks like a secret | If the secret is real, revoke it first. Then remove it from the commit itself, because a later commit does not remove it from the history |

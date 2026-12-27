@@ -177,6 +177,19 @@ Missing bases, syntax errors, unreadable inputs and incomplete comparisons fail 
 The scan accepts at most 4,096 source paths, 2 MiB per file and 500,000 syntax nodes per input.
 Split larger changes before review.
 
+### Documentation
+
+`npm run check:docs` finds documentation that names something that does not exist. It covers:
+
+- Relative links and heading anchors in every tracked Markdown file.
+- Files, tests and pages in [`FEATURE_INDEX.json`](FEATURE_INDEX.json).
+- Source files and tests in [`TEST_MATRIX.md`](TEST_MATRIX.md) and the READMEs under `frontend/features/`.
+- The `Status:` line of each design document against the table in [`README.md`](README.md#design-documents).
+
+Changelogs, release notes and upgrade guides get only the link check. The check does not open external links, and it does not decide whether a sentence is true.
+
+`BASELINE` in `scripts/ci/check-docs.mjs` accepts a known problem. Each entry needs a reason, and an entry without a matching problem fails the check.
+
 ### Media metadata contract
 
 Run `npm run verify:contract` from the repository root after `npm run setup:ci`.
@@ -448,7 +461,7 @@ Quality visibility workflow:
 | Backend Typecheck / Frontend Typecheck | **Yes**      | Standalone TypeScript checks.                                                                                                                                                                                                                                                                                         |
 | Helm Chart Visibility                  | Configurable | Helm lint and render assertions.                                                                                                                                                                                                                                                                                      |
 | Python Quality                         | **Yes**      | Root AIO image-hardening tests, the shared sidecar helper tests (`services/common/tests`), `ruff check`, `ruff format --check`, the aggregate `mypy` run, and four per-sidecar `mypy` runs that avoid top-level module collisions.                                                                                                                                               |
-| Enforcement Gates                      | **Yes**      | Route-error canonicalization, the source-file-size ratchet, the environment-variable documentation and deployment parity ratchet, the source-scrape ratchet, the routes README index check, and npm override staleness, each with its self-test; the infrastructure and release helper tests (`npm run check:infra-release:test`); Dockerfile hygiene; and the 130-use hardcoded-hex baseline. The companion Enforcement Gates Build job runs the [media metadata contract](#media-metadata-contract), [federation SQL](#federation-sql), [changed-function checks](#changed-functions), OpenAPI route synchronization and repository-wide Prettier checks. Local `npm run verify:gates` runs the checks from both jobs. |
+| Enforcement Gates                      | **Yes**      | Route-error canonicalization, the source-file-size ratchet, the environment-variable documentation and deployment parity ratchet, the source-scrape ratchet, the routes README index check, the [documentation check](#documentation), and npm override staleness, each with its self-test; the infrastructure and release helper tests (`npm run check:infra-release:test`); Dockerfile hygiene; and the 130-use hardcoded-hex baseline. The companion Enforcement Gates Build job runs the [media metadata contract](#media-metadata-contract), [federation SQL](#federation-sql), [changed-function checks](#changed-functions), OpenAPI route synchronization and repository-wide Prettier checks. Local `npm run verify:gates` runs the checks from both jobs. |
 
 Configurable jobs set `continue-on-error` unless the repository variable
 `CI_NON_BLOCKING_TEST_VISIBILITY` is `false`. With the variable unset or set to
