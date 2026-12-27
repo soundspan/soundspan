@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Radio starts faster in large libraries.** Mood, decade and all-songs radio, and workout radio for analyzed songs, pick songs through an index instead of a random sort of all matches. The picks use the same method as `Shuffle` and discovery radio (#1308).
-- **Newer base for the images.** The All-in-One, backend and frontend images use Debian 13. The audio analyzer and the All-in-One image run Python 3.14, NumPy 2 and Essentia 2.1b6.dev1438. Existing analysis and vibe data stay valid, and nothing is analyzed again. The All-in-One image also moves from Redis 7.0 to 8.0. Read [how to go back to an earlier version](docs/UPGRADING.md#unreleased-debian-13-images) before you downgrade it.
+- **Newer base for the images.** The All-in-One, backend and frontend images use Debian 13 and Node.js 26. The audio analyzer and the All-in-One image run Python 3.14, NumPy 2 and Essentia 2.1b6.dev1438. Existing analysis and vibe data stay valid, and nothing is analyzed again. The All-in-One image also moves from Redis 7.0 to 8.0. Read [how to go back to an earlier version](docs/UPGRADING.md#unreleased-debian-13-images) before you downgrade it.
 - `GET /api/system-settings` does not return `lidarrWebhookSecret` anymore.
 
 ### Fixed

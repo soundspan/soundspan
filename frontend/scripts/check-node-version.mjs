@@ -17,7 +17,7 @@ export function getUnsupportedNodeMessage(version) {
         return null;
     }
 
-    return `Component tests require Node.js 24 or newer per the root .nvmrc. Current version: ${normalizedVersion}. Run \`nvm use\` or select Node 24 with your version manager.`;
+    return `Component tests require Node.js ${MINIMUM_NODE_MAJOR} or newer. Current version: ${normalizedVersion}. Run \`nvm use\` or select the version in the root .nvmrc with your version manager.`;
 }
 
 function main(version) {

@@ -7,7 +7,7 @@
 # =============================================================================
 
 # Stage 1: Full dependencies for build
-FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS deps
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS deps
 
 WORKDIR /app
 
@@ -48,7 +48,7 @@ FROM build AS worker-deps
 RUN npm prune --omit=dev && npm cache clean --force
 
 # Stage 4: Slim worker runtime (compiled JS + prod deps)
-FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS worker-runtime
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS worker-runtime
 
 WORKDIR /app
 
@@ -106,7 +106,7 @@ RUN PRISMA_VERSION=$(node -p "require('./node_modules/prisma/package.json').vers
     npm cache clean --force
 
 # Stage 5: API runtime (compiled JS + migrations entrypoint; default backend target)
-FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS api-runtime
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS api-runtime
 
 WORKDIR /app
 

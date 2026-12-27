@@ -83,7 +83,7 @@ There is **no root install** — `backend/`, `frontend/`, and `packages/media-me
 
 ### Prerequisites
 
-- **Node.js ≥ 24** — the custom frontend proxy requires Node 24 and every Node-based image and CI job runs Node 24. Match the `.nvmrc` locally.
+- **Node.js 26** — every Node-based image and CI job runs Node 26. Match the `.nvmrc` locally. The custom frontend proxy requires Node 24 or newer.
 - **npm 9+** — each package commits its own lockfile; use `npm ci` for reproducible installs.
 - **Python** — the changed-function check calls `python3` for Python inputs. CI uses Python 3.14. For tests and quality tools, follow the [isolated sidecar environments](docs/TESTING.md#python-sidecars). Run the analyzer tests separately from the streamer and quality environments.
 
@@ -95,8 +95,8 @@ There is **no root install** — `backend/`, `frontend/`, and `packages/media-me
 # its dist/ must exist), then installs both apps.
 npm run setup        # npm run setup:ci for lockfile-exact installs
 
-# Node version: `.nvmrc` pins 24 for local dev; `engines` in every
-# package declares the same Node 24 floor.
+# Node version: `.nvmrc` pins 26 for local dev; `engines` in every
+# package declares a Node 24 floor.
 ```
 
 Equivalent manual sequence (what `npm run setup` runs):
@@ -133,7 +133,7 @@ Run **`npm run verify`** for Node and Helm. Run the [Python matrix](docs/TESTING
 Notes:
 
 - **The frontend has two type-check gates.** `next build` checks the Next build graph (`app/`, `lib/`, `components/`, `hooks/`, `features/`), while `npm run typecheck` checks the complete frontend TypeScript project, including standalone `tests/**` files, without reusing incremental state. `npm run lint` and the `node --test`/`tsx` runners transpile without type-checking.
-- **Frontend component tests:** run `npm --prefix frontend run test:component` or `npm --prefix frontend run test:component:coverage`. Both commands require Node.js 24 from `.nvmrc` and fail fast with upgrade guidance on an older runtime.
+- **Frontend component tests:** run `npm --prefix frontend run test:component` or `npm --prefix frontend run test:component:coverage`. Use the Node.js version from `.nvmrc`. Both commands fail fast with upgrade guidance on a runtime older than Node.js 24.
 - **RAM:** iterate with `npm --prefix backend test -- <file>`; the backend Jest configuration uses the measured six-worker ceiling for the required full `test:coverage` run before opening a PR.
 - **Backend PostgreSQL Integration needs a throwaway PostgreSQL server and a throwaway Redis**, so no `verify:*` script runs it. Without `INTEGRATION_DATABASE_URL`, `INTEGRATION_REDIS_URL` and `TEST_DATABASE_URL`, its suites skip. [`docs/TESTING.md`](docs/TESTING.md#backend-postgresql-integration) has the data-loss warning and the commands.
 - **No Node ≥ 24 handy?** Type-checking still requires the repository's supported Node/npm toolchain and installed frontend dependencies; use `npm --prefix frontend run typecheck` for the standalone gate.

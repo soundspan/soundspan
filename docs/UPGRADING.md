@@ -213,7 +213,7 @@ not exist there, so Lidarr cannot report finished downloads.
 **Who this affects:** everyone who uses the published images. The upgrade needs no
 manual steps. Only a downgrade of the **All-in-One (AIO)** image needs one.
 
-The AIO, backend and frontend images use Debian 13. The AIO image keeps
+The AIO, backend and frontend images use Debian 13 and Node.js 26. The AIO image keeps
 PostgreSQL 16 and moves from Redis 7.0 to 8.0. Your database, songs, analysis and
 vibe data stay as they are.
 
