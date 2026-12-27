@@ -221,6 +221,7 @@ describe("subsonic collections/core compatibility handlers", () => {
                 id: "playlist-1",
                 name: "Road Trip",
                 isPublic: false,
+                user: { username: "alice" },
                 createdAt: new Date("2026-01-01T00:00:00.000Z"),
                 _count: {
                     items: 2,
@@ -230,6 +231,7 @@ describe("subsonic collections/core compatibility handlers", () => {
                 id: "playlist-2",
                 name: "Empty",
                 isPublic: false,
+                user: { username: "alice" },
                 createdAt: new Date("2026-01-02T00:00:00.000Z"),
                 _count: {
                     items: 0,
@@ -237,7 +239,7 @@ describe("subsonic collections/core compatibility handlers", () => {
             },
         ]);
         mockPlaylistItemFindMany.mockImplementation((args) => {
-            if (args.where.trackId) {
+            if (!args.distinct) {
                 return Promise.resolve([
                     {
                         playlistId: "playlist-1",
@@ -275,16 +277,10 @@ describe("subsonic collections/core compatibility handlers", () => {
             },
             orderBy: { createdAt: "desc" },
             include: {
+                user: { select: { username: true } },
                 _count: {
                     select: {
-                        items: {
-                            where: {
-                                OR: [
-                                    { trackId: null },
-                                    { track: PLAYLIST_TRACK_WHERE },
-                                ],
-                            },
-                        },
+                        items: { where: { track: PLAYLIST_TRACK_WHERE } },
                     },
                 },
             },
@@ -295,7 +291,6 @@ describe("subsonic collections/core compatibility handlers", () => {
         expect(mockPlaylistItemFindMany).toHaveBeenCalledWith({
             where: {
                 playlistId: { in: ["playlist-1"] },
-                trackId: { not: null },
                 track: PLAYLIST_TRACK_WHERE,
             },
             select: {
@@ -352,6 +347,7 @@ describe("subsonic collections/core compatibility handlers", () => {
                 id: "playlist-a",
                 name: "Playlist A",
                 isPublic: false,
+                user: { username: "alice" },
                 createdAt: new Date("2026-01-01T00:00:00.000Z"),
                 _count: { items: 2 },
             },
@@ -359,6 +355,7 @@ describe("subsonic collections/core compatibility handlers", () => {
                 id: "playlist-b",
                 name: "Playlist B",
                 isPublic: false,
+                user: { username: "alice" },
                 createdAt: new Date("2026-01-02T00:00:00.000Z"),
                 _count: { items: 1 },
             },
@@ -366,12 +363,13 @@ describe("subsonic collections/core compatibility handlers", () => {
                 id: "playlist-c",
                 name: "Playlist C",
                 isPublic: false,
+                user: { username: "alice" },
                 createdAt: new Date("2026-01-03T00:00:00.000Z"),
                 _count: { items: 0 },
             },
         ]);
         mockPlaylistItemFindMany.mockImplementation((args) => {
-            if (args.where.trackId) {
+            if (!args.distinct) {
                 return Promise.resolve([
                     { playlistId: "playlist-a", track: { duration: 100 } },
                     { playlistId: "playlist-a", track: { duration: 150 } },
@@ -389,7 +387,6 @@ describe("subsonic collections/core compatibility handlers", () => {
         expect(mockPlaylistItemFindMany).toHaveBeenCalledWith({
             where: {
                 playlistId: { in: ["playlist-a", "playlist-b"] },
-                trackId: { not: null },
                 track: PLAYLIST_TRACK_WHERE,
             },
             select: {
@@ -415,12 +412,13 @@ describe("subsonic collections/core compatibility handlers", () => {
                 id: "playlist-1",
                 name: "Road Trip",
                 isPublic: false,
+                user: { username: "alice" },
                 createdAt: new Date("2026-01-01T00:00:00.000Z"),
                 _count: { items: 1 },
             },
         ]);
         mockPlaylistItemFindMany.mockImplementation((args) => {
-            if (args.where.trackId) {
+            if (!args.distinct) {
                 return Promise.reject(new Error("boom"));
             }
             return Promise.resolve([]);
@@ -472,6 +470,7 @@ describe("subsonic collections/core compatibility handlers", () => {
             id: "playlist-1",
             name: "Road Trip",
             isPublic: true,
+            user: { username: "alice" },
             createdAt: new Date("2026-01-02T00:00:00.000Z"),
             items: [
                 {
@@ -513,7 +512,7 @@ describe("subsonic collections/core compatibility handlers", () => {
             expect.objectContaining({
                 where: {
                     id: "playlist-1",
-                    userId: "user-1",
+                    OR: [{ userId: "user-1" }, { isPublic: true }],
                 },
                 include: expect.any(Object),
             }),
@@ -554,6 +553,7 @@ describe("subsonic collections/core compatibility handlers", () => {
                           id: "playlist-1",
                           name: "Road Trip",
                           isPublic: false,
+                          user: { username: "alice" },
                           createdAt: new Date("2026-01-02T00:00:00.000Z"),
                           items: [],
                       }
@@ -561,6 +561,7 @@ describe("subsonic collections/core compatibility handlers", () => {
                           id: "playlist-1",
                           name: "Road Trip",
                           isPublic: false,
+                          user: { username: "alice" },
                           createdAt: new Date("2026-01-02T00:00:00.000Z"),
                           items: [{ track: { id: "removed-track" } }],
                       },
