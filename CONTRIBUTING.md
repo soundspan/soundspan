@@ -257,9 +257,9 @@ awm verify --project soundspan --phase review --file-changed <path>
 awm health --project soundspan --include-details
 ```
 
-For backend or `packages/media-metadata-contract/` changes, `awm verify` remains receipt-scoped and targeted. The full backend `build` + `test:coverage` gate is promoted through the runnable review step below before `done`.
+For backend or `packages/media-metadata-contract/` changes, `awm verify` remains receipt-scoped and targeted. It does not run the full backend build or coverage. Run `npm run verify:backend` yourself before you open a pull request.
 
-When the active receipt matches a repo-defined review gate, also run:
+When the active receipt matches a repo-defined review gate, also start the cross-model review. It reads the changes and runs no build or tests:
 
 ```bash
 awm review --run --project soundspan --receipt-id <receipt-id>

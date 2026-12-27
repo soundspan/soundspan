@@ -26,6 +26,7 @@ for the whole app. `StationProvider` is mounted in
 | `stationControls.ts` | Player actions that end the station, and actions that keep it |
 | `stationQueue.ts` | Pure queue rules: tags, low-queue check, removal, shuffle order and the request |
 | `stationSession.ts`, `useStationSession.ts` | Stored session per listener |
+| `stationMessages.ts` | Notices for the listener |
 | `stationRefill.ts`, `useStationLoader.ts` | One bounded request at a time |
 | `useStationRefill.ts` | When to refill, and how songs join the queue |
 | `useAppliedSources.ts` | Keeps the cached source setting in step with each batch |

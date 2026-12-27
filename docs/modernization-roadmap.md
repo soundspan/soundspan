@@ -4,7 +4,8 @@ Canonical index of the modernization review findings (F1–F53, plus F54 added o
 
 > **Read me first.**
 >
-> - **Status:** PR #21 = 5 complete + 3 partial (8 findings). The **Wave-1 continuation** (stacked PRs #22–#32) then shipped: **F54, F22, F29, F28, F36, F35, F33** complete; the **F3/F24/F6/F18** follow-ups (cast removal + TDD backfill); **F32** partial (rate-limit + no-full-scan shipped, hard-fail-closed auth deferred). The whole **#11 secrets program is done (4/4)**. **F31** and **F37** are **deferred-with-a-note** (see their entries) — F31 because the env had no Python toolchain to verify the security-critical sidecar code, F37 as a cross-cutting redesign. **Merged to `main` so far:** #3, #9, #21, #22 (F54), and #23 (the TDD backfill), each squash-merged; a post-review fix wave landed directly on `main` after them. The remaining Wave-1 continuation — stacked PRs #24–#26 and #28–#33 (nine PRs) — merged to `main` on 2026-07-08; nothing from the Wave-1 continuation remains unmerged. ✅ complete · 🟡 partial · ⬜ open/deferred.
+> - **Status:** 29 findings are complete, 20 are partial and 5 are open. ✅ complete · 🟡 partial · ⬜ open or deferred.
+> - **Titles and bodies are the original review.** They describe the code at the time of the review. Where the code has changed since, the **Current state** line of a finding says what is true.
 > - **Audit corrections are inline.** Where the audit corrected a count, severity, or premise, the finding carries an **Audit note** (✓ = re-verified against the tree here; "per audit" = relayed). Severity columns show `orig→recalibrated` where adjusted for this single-operator deployment.
 > - **Line numbers** in finding bodies were captured against the pre-#3 branch tree and may be off by a few lines on `main`.
 > - **Historical paths stay verbatim.** Finding bodies preserve the files and services that existed when each review was recorded, even after later releases remove them. Use the current architecture, testing, and upgrade guides for the live tree.
@@ -30,17 +31,17 @@ The audit found **0 true false positives** but several packaging/measurement err
 
 | Epic | Title                                                             | ✅ / 🟡 / Total |
 | ---- | ----------------------------------------------------------------- | --------------- |
-| #8   | JS toolchain: workspaces + pinned Node (pre-existing issue)       | 1 / 1 / 2       |
-| #10  | CI security scanning & supply-chain guardrails (Wave 0)           | 1 / 1 / 3       |
+| #8   | JS toolchain: workspaces + pinned Node (pre-existing issue)       | 2 / 0 / 2       |
+| #10  | CI security scanning & supply-chain guardrails (Wave 0)           | 3 / 0 / 3       |
 | #11  | Secrets & credential storage hardening                            | 4 / 0 / 4       |
 | #12  | Request-path auth & egress hardening                              | 6 / 1 / 8       |
-| #13  | Background-job idempotency, retries & reconciler dedup            | 2 / 2 / 8       |
-| #14  | Backend error-handling unification & route god-file decomposition | 0 / 2 / 6       |
-| #15  | Type-safety ratchet (backend any + frontend strict + typed API)   | 0 / 1 / 2       |
-| #16  | Frontend consolidation, decomposition & render performance        | 0 / 1 / 5       |
+| #13  | Background-job idempotency, retries & reconciler dedup            | 4 / 3 / 8       |
+| #14  | Backend error-handling unification & route god-file decomposition | 4 / 2 / 6       |
+| #15  | Type-safety ratchet (backend any + frontend strict + typed API)   | 0 / 2 / 2       |
+| #16  | Frontend consolidation, decomposition & render performance        | 0 / 4 / 5       |
 | #17  | Database & streaming performance                                  | 1 / 3 / 5       |
-| #18  | Provider abstractions: acquisition, streaming & engine seams      | 0 / 0 / 4       |
-| #19  | Framework & production-image modernization                        | 1 / 0 / 5       |
+| #18  | Provider abstractions: acquisition, streaming & engine seams      | 0 / 4 / 4       |
+| #19  | Framework & production-image modernization                        | 4 / 1 / 6       |
 | —    | Standalone (no epic)                                              | 1 / 0 / 1       |
 
 ## By dimension
@@ -63,30 +64,30 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 | [F1](#f1)   | 🟡  | readability        | high        | L   | medium |     | #14  | No asyncHandler wrapper: ~130+ hand-rolled try/catch handlers bypass the existing error…             |
 | [F2](#f2)   | ✅  | readability        | high        | L   | medium |     | #14  | library.ts is an 8324-LOC route god-file: 36 handlers, 121 direct prisma calls, 66 `any…             |
 | [F3](#f3)   | 🟡  | readability        | high        | L   | medium |     | #15  | 888+ `any` across strict:true backend silently defeat the type system, concentrated on …             |
-| [F4](#f4)   | ⬜  | readability        | high        | L   | medium |     | #15  | frontend `type ApiData = any` erases types on ~90 return slots; strict:false + ES2017 h…             |
-| [F5](#f5)   | ⬜  | readability        | high        | L   | medium |     | #16  | AudioPlaybackOrchestrator is a 7080-LOC headless god-component (97 refs, 24 effects) wh…             |
+| [F4](#f4)   | 🟡  | readability        | high        | L   | medium |     | #15  | frontend `type ApiData = any` erases types on ~90 return slots; strict:false + ES2017 h…             |
+| [F5](#f5)   | 🟡  | readability        | high        | L   | medium |     | #16  | AudioPlaybackOrchestrator is a 7080-LOC headless god-component (97 refs, 24 effects) wh…             |
 | [F6](#f6)   | ✅  | readability        | medium      | M   | low    |     | —    | Statistically-biased, non-transitive Array.sort() shuffle inlined 10x and a hand-copied…             |
-| [F7](#f7)   | 🟡  | readability        | medium      | M   | low    |     | #14  | Share Prisma retry and worker claim policies                                                      |
-| [F8](#f8)   | ⬜  | readability        | medium      | M   | low    |     | #14  | Manual req.query parsing repeated ~21x with `as string`+parseInt fallbacks instead of t…             |
-| [F9](#f9)   | ⬜  | readability        | medium      | M   | low    |     | #16  | Two parallel frontend systems each duplicated: dual toast renderers (sonner + custom) a…             |
+| [F7](#f7)   | ✅  | readability        | medium      | M   | low    |     | #14  | Share Prisma retry and worker claim policies                                                      |
+| [F8](#f8)   | 🟡  | readability        | medium      | M   | low    |     | #14  | Manual req.query parsing repeated ~21x with `as string`+parseInt fallbacks instead of t…             |
+| [F9](#f9)   | 🟡  | readability        | medium      | M   | low    |     | #16  | Two parallel frontend systems each duplicated: dual toast renderers (sonner + custom) a…             |
 | [F10](#f10) | ⬜  | readability        | medium      | M   | low    |     | #16  | Per-page god-components and duplicated cover-art widgets: VibePage (1247 LOC, 16 useSta…             |
-| [F11](#f11) | 🟡  | readability        | medium      | M   | medium |     | #14  | Three near-identical auth resolvers duplicate the credential ladder and carry a permane…             |
+| [F11](#f11) | ✅  | readability        | medium      | M   | medium |     | #14  | Three near-identical auth resolvers duplicate the credential ladder and carry a permane…             |
 | [F12](#f12) | 🟡  | performance        | high        | M   | medium |     | #16  | Player UI re-renders 4×/second during playback: useAudio() pipes the high-frequency cur…             |
 | [F13](#f13) | 🟡  | performance        | high        | L   | medium |     | #17  | Per-track/per-candidate N+1 query loops dominate Spotify import and Discover Weekly hot…             |
 | [F14](#f14) | ✅  | performance        | high        | M   | medium |     | #17  | pgvector ANN searches never set ivfflat.probes — every 'similar tracks' / vibe query sc…             |
 | [F15](#f15) | 🟡  | performance        | medium      | M   | medium |     | #17  | ORDER BY RANDOM() full-table scans on Track / track_embeddings for radio, random tracks…             |
 | [F16](#f16) | ⬜  | performance        | medium      | M   | medium |     | #17  | Genre filtering scans JSONB with jsonb_array_elements_text + LOWER(...) LIKE '%g%' inst…             |
-| [F17](#f17) | ⬜  | performance        | medium      | M   | low    |     | #19  | API runtime transpiles TypeScript on every cold start via tsx and ships the full TS too…             |
+| [F17](#f17) | ✅  | performance        | medium      | M   | low    |     | #19  | API runtime transpiles TypeScript on every cold start via tsx and ships the full TS too…             |
 | [F18](#f18) | 🟡  | performance        | medium      | M   | low    |     | #17  | Soulseek downloads buffer whole files into heap; cleanup uses sync fs and audio streami…             |
 | [F19](#f19) | ✅  | idempotency        | high        | S   | low    |     | #13  | Discover processor swallows real failures (returns instead of throws), so Bull never re…             |
 | [F20](#f20) | ⬜  | idempotency        | high→medium | M   | low    |     | #13  | Discover Weekly batch creation has no per-(user, week) idempotency guard — double-trigg…             |
-| [F21](#f21) | ⬜  | idempotency        | high        | M   | medium |     | #13  | Audio-analysis / vibe re-queue enqueues BEFORE flipping status and has no per-track ded…             |
+| [F21](#f21) | ✅  | idempotency        | high        | M   | medium |     | #13  | Audio-analysis / vibe re-queue enqueues BEFORE flipping status and has no per-track ded…             |
 | [F22](#f22) | ✅  | idempotency        | high        | M   | low    |     | #11  | Helm Secret regenerates SESSION_SECRET / SETTINGS_ENCRYPTION_KEY / POSTGRES_PASSWORD on…             |
 | [F23](#f23) | 🟡  | idempotency        | high→medium | M   | medium |     | #13  | Download dedup rides on a JSON-path findFirst plus a 5-strategy heuristic cascade inste…             |
 | [F24](#f24) | 🟡  | idempotency        | high→medium | M   | low    |     | #13  | High-volume scan jobs enqueued from ~15 sites with no coalescing jobId, no attempts/bac…             |
-| [F25](#f25) | ⬜  | idempotency        | medium      | M   | medium |     | #13  | Two overlapping download reconcilers (unlocked 30s queueCleaner interval vs claim-locke…             |
+| [F25](#f25) | ✅  | idempotency        | medium      | M   | medium |     | #13  | Two overlapping download reconcilers (unlocked 30s queueCleaner interval vs claim-locke…             |
 | [F26](#f26) | ✅  | idempotency        | medium      | S   | low    |     | #13  | Invite-code maxUses check is outside the transaction with an unconditional increment — …             |
-| [F27](#f27) | ⬜  | idempotency        | medium      | M   | low    |     | #13  | TIDAL sidecar track/album downloads have no on-disk or in-flight idempotency — retries …             |
+| [F27](#f27) | 🟡  | idempotency        | medium      | M   | low    |     | #13  | TIDAL sidecar track/album downloads have no on-disk or in-flight idempotency — retries …             |
 | [F28](#f28) | ✅  | security           | high        | M   | medium |     | #11  | API keys stored in plaintext and looked up by raw value — a read-only DB leak yields wo…             |
 | [F29](#f29) | ✅  | security           | high        | M   | medium | ⚠️  | #11  | Settings encrypted with unauthenticated AES-256-CBC, a naive pad/truncate key, and a si…             |
 | [F30](#f30) | ✅  | security           | high        | S   | low    |     | #12  | Internal CLAP-callback endpoints fail open and use non-constant-time secret comparison               |
@@ -98,28 +99,32 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 | [F36](#f36) | ✅  | security           | medium→low  | S   | low    |     | #11  | jwt.verify omits the algorithms pin and /refresh re-reads the secret inline as `as any`              |
 | [F37](#f37) | ⬜  | security           | high        | M   | medium | ⚠️  | #12  | Long-lived full-privilege JWT embedded in stream/cover-art URLs (?token=) leaks via log…             |
 | [F38](#f38) | ✅  | security           | medium      | M   | low    |     | #10  | ML model artifacts and Python deps are pulled at build time with no checksum/hash pinni…             |
-| [F39](#f39) | ⬜  | extensibility      | high        | L   | medium |     | #18  | No shared MediaSource/DownloadProvider abstraction: each acquisition source is a bespok…             |
-| [F40](#f40) | ⬜  | extensibility      | high        | L   | medium |     | #16  | Frontend api.ts is a 3693-LOC monolithic ApiClient (286 methods) hand-mirroring a backe…             |
-| [F41](#f41) | ⬜  | extensibility      | medium      | M   | low    |     | #18  | AudioEngine interface declares ~13 optional methods, forcing runtime typeof-capability …             |
-| [F42](#f42) | ⬜  | extensibility      | medium      | L   | medium |     | #18  | ~50-entry recommender registry is hand-maintained with one near-duplicate bespoke metho…             |
-| [F43](#f43) | ⬜  | extensibility      | medium      | L   | medium |     | #18  | Per-external-source coupling: each media source is a parallel stack (route file + servi…             |
+| [F39](#f39) | 🟡  | extensibility      | high        | L   | medium |     | #18  | No shared MediaSource/DownloadProvider abstraction: each acquisition source is a bespok…             |
+| [F40](#f40) | 🟡  | extensibility      | high        | L   | medium |     | #16  | Frontend api.ts is a 3693-LOC monolithic ApiClient (286 methods) hand-mirroring a backe…             |
+| [F41](#f41) | 🟡  | extensibility      | medium      | M   | low    |     | #18  | AudioEngine interface declares ~13 optional methods, forcing runtime typeof-capability …             |
+| [F42](#f42) | 🟡  | extensibility      | medium      | L   | medium |     | #18  | ~50-entry recommender registry is hand-maintained with one near-duplicate bespoke metho…             |
+| [F43](#f43) | 🟡  | extensibility      | medium      | L   | medium |     | #18  | Per-external-source coupling: each media source is a parallel stack (route file + servi…             |
 | [F44](#f44) | ✅  | extensibility      | medium      | L   | medium |     | #14  | library.ts (305KB) mixes HTTP, business logic, and 121 direct Prisma calls in one god-r… _(dup F2)_  |
-| [F45](#f45) | 🟡  | dependencies-build | high        | M   | low    |     | #10  | CI has no security/vulnerability scanning and no dependency automation (Dependabot/Reno…             |
-| [F46](#f46) | 🟡  | dependencies-build | medium      | S   | low    |     | #8   | No typecheck gate in CI; frontend stuck on strict:false / target ES2017 while backend i…             |
-| [F47](#f47) | ⬜  | dependencies-build | high→medium | M   | low    |     | #19  | API runtime image ships uncompiled TypeScript and runs it via tsx in production with fu… _(dup F17)_ |
+| [F45](#f45) | ✅  | dependencies-build | high        | M   | low    |     | #10  | CI has no security/vulnerability scanning and no dependency automation (Dependabot/Reno…             |
+| [F46](#f46) | ✅  | dependencies-build | medium      | S   | low    |     | #8   | No typecheck gate in CI; frontend stuck on strict:false / target ES2017 while backend i…             |
+| [F47](#f47) | ✅  | dependencies-build | high→medium | M   | low    |     | #19  | API runtime image ships uncompiled TypeScript and runs it via tsx in production with fu… _(dup F17)_ |
 | [F48](#f48) | ⬜  | dependencies-build | medium      | L   | medium | ⚠️  | #19  | Bull 4 is maintenance-only with a version-mismatched @types/bull; migrate to BullMQ                  |
 | [F49](#f49) | ✅  | dependencies-build | medium      | L   | medium | ⚠️  | #19  | Express 4 (Express 5 is GA) with half-migrated middleware majors                                     |
 | [F50](#f50) | ✅  | dependencies-build | medium      | M   | low    |     | #10  | Python sidecar dependencies are floor-pinned with no lockfile or hashes — non-reproduci…             |
 | [F51](#f51) | ✅  | dependencies-build | medium      | L   | medium |     | #19  | audio-analyzer pinned to EOL Ubuntu 20.04 / Python 3.8 / old TensorFlow                              |
-| [F52](#f52) | ⬜  | dependencies-build | medium      | L   | medium |     | #19  | AIO image is a single-stage, root-supervisord monolith with build-toolchain bloat and r…             |
+| [F52](#f52) | 🟡  | dependencies-build | medium      | L   | medium |     | #19  | AIO image is a single-stage, root-supervisord monolith with build-toolchain bloat and r…             |
 | [F53](#f53) | ✅  | dependencies-build | medium      | S   | low    |     | #8   | Node runtime version unpinned and drifts across CI (frontend on Node 24, everything els…             |
 | [F54](#f54) | ✅  | security           | high        | S   | low    |     | #12  | POST /device-link/verify is an unauthenticated TOCTOU that mints full-privilege API keys             |
 
 ## Findings
 
+<a id="f1"></a>
+
 ### F1 — No asyncHandler wrapper: ~130+ hand-rolled try/catch handlers bypass the existing errorHandler/AppError and duplicate the same logger.error+sendInternalRouteError boilerplate
 
 **🟡 partial** · dimension: readability · severity: high · effort: L · risk: medium · epic: #14
+
+> **Current state.** `asyncHandler` exists and wraps about 200 route handlers (PRs #123, #831). Many handlers still build their own 500 response. `scripts/ci/check-route-error-canon.mjs` stops new ones.
 
 > **Audit note.** ✓ `ErrorCode` enum is 15-member (not 18); `errorHandler` is registered at index.ts:385 (not 402). Core thesis (asyncHandler 0×, three parallel error paths) holds.
 >
@@ -134,6 +139,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 **Safety / pitfalls.** Several real pitfalls the proposal understates. (1) Status-code expressiveness: the existing errorHandler (middleware/errorHandler.ts:14-27) only maps ErrorCategory to 400 (RECOVERABLE), 503 (TRANSIENT), 500 (FATAL). It cannot express 401/403/404/409. library.ts already returns 401 and 403 in catch/guard paths, so 'throw new AppError' only safely round-trips the 500 case unless errorHandler's mapping is extended first. (2) ErrorCode mismatch: ErrorCode (utils/errors.ts) is a fixed 18-member enum scoped to config/fs/transcode/metadata/db with NO generic route code; AppError's constructor requires one, so funneling arbitrary route 500s through 'new AppError(code,...)' needs a new generic code or a loosened constructor. (3) The '73 catch blocks in library.ts' are NOT all deletable handler tails: many are inner helper try/catch (e.g., catch (cacheError) at lines 872/902, and the resize helper at 919 that returns false) that intentionally swallow-and-continue or drive boolean fallback control flow. asyncHandler only covers top-level handlers; a blanket 'delete the try/catch' would break fallback logic. Deletable boilerplate is ~33 (the sendInternalRouteError sites), not 73. (4) Response-shape change: current 500 tails return a specific {error:'Failed to ...'} message; routing through errorHandler in production returns generic {error:'Internal server error'} — a client/test-visible behavior change to verify against any contract tests.
 
 ---
+
+<a id="f2"></a>
 
 ### F2 — library.ts is an 8324-LOC route god-file: 36 handlers, 121 direct prisma calls, 66 `any`, no service layer, 1100-line helper preamble
 
@@ -153,9 +160,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f3"></a>
+
 ### F3 — 888+ `any` across strict:true backend silently defeat the type system, concentrated on the idempotency-critical metadata in simpleDownloadManager
 
 **🟡 partial (PR #21)** · dimension: readability · severity: high · effort: L · risk: medium · epic: #15
+
+> **Current state.** `simpleDownloadManager.ts` is down to two `any` lines. `utils/downloadJobMetadata.ts` still returns `metadata: any`, `services/discoverWeekly/` has about 50 `any` types, and the backend has no ESLint configuration.
 
 > **Audit note.** ✓ Originally only step 1 of 4 shipped (the line-433 cast).
 >
@@ -171,9 +182,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f4"></a>
+
 ### F4 — frontend `type ApiData = any` erases types on ~90 return slots; strict:false + ES2017 hold the frontend to a lower bar than the strict backend
 
-**⬜ open** · dimension: readability · severity: high · effort: L · risk: medium · epic: #15
+**🟡 partial** · dimension: readability · severity: high · effort: L · risk: medium · epic: #15
+
+> **Current state.** The frontend compiles with `strict: true` (PR #432). `ApiData = any` in `frontend/lib/api/core.ts` still covers about 90 places, and the target is still ES2017.
 
 > **Audit note.** ✓ No `request<any>` calls exist (residual is 3 `Promise<any>` + 3 `any[]`). Overlaps F40.
 
@@ -187,9 +202,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f5"></a>
+
 ### F5 — AudioPlaybackOrchestrator is a 7080-LOC headless god-component (97 refs, 24 effects) whose core engine-binding effect has a ~40-entry dep array that re-binds all handlers on unrelated state changes
 
-**⬜ open** · dimension: readability · severity: high · effort: L · risk: medium · epic: #16
+**🟡 partial** · dimension: readability · severity: high · effort: L · risk: medium · epic: #16
+
+> **Current state.** The orchestrator has about 1,380 lines. Its engine handlers bind once, in `components/player/hooks/useAudioEngineBindings.ts`, so the re-bind problem is gone (PRs #413, #503, #614). It is still one large component with a long load effect.
 
 > **Superseded (2026-08-18, issues #607/#534).** The measurements and plan below
 > predate the engine-removal campaign. The orchestrator is now ~1,640 lines with
@@ -209,6 +228,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f6"></a>
+
 ### F6 — Statistically-biased, non-transitive Array.sort() shuffle inlined 10x and a hand-copied LCG repeated 22x in programmaticPlaylists, ignoring the correct seededShuffle already in the file
 
 **✅ complete (PR #21)** · dimension: readability · severity: medium · effort: M · risk: low · epic: —
@@ -225,9 +246,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f7"></a>
+
 ### F7 — Prisma-retry-proxy + retryable-error infrastructure is copy-pasted near-verbatim across discoverWeekly and spotifyImport (and the worker Redis claim-lock is duplicated 4x)
 
-**🟡 partial** · dimension: readability · severity: medium · effort: M · risk: low · epic: #14
+**✅ complete** · dimension: readability · severity: medium · effort: M · risk: low · epic: #14
+
+> **Current state.** One retry policy (`utils/prismaRetry.ts`), one read proxy (`utils/prismaReadRetry.ts`) and one Redis claim (`utils/schedulerClaim.ts`) serve all these callers (PRs #823, #1166, #1169). The loudness backfill keeps its own small claim script.
 
 > **Implementation scope.** Discover Weekly and Spotify import share a typed client wrapper. [Automatic retries cover standalone reads](../backend/src/services/README.md#import-and-discovery-retries). Transaction callbacks can have side effects, and a lost reply can follow a successful write. These operations deliberately bypass automatic replay. Worker locks use `utils/schedulerClaim.ts`. Podcast and mood retry policies require separate review.
 
@@ -243,9 +268,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f8"></a>
+
 ### F8 — Manual req.query parsing repeated ~21x with `as string`+parseInt fallbacks instead of the project's adopted zod standard
 
-**⬜ open** · dimension: readability · severity: medium · effort: M · risk: low · epic: #14
+**🟡 partial** · dimension: readability · severity: medium · effort: M · risk: low · epic: #14
+
+> **Current state.** Shared helpers exist (`utils/queryParams.ts`, `middleware/parsePagination.ts`, `middleware/validate.ts`), and most routes parse the query with zod. The old pattern remains in seven places in `routes/library/` and `routes/playlists.ts`.
 
 > **Audit note.** Per audit: `parseInt(x as string)||fallback` occurs ~7× (not ~21); the in-repo `req.query` zod precedent is `youtube.ts` (streaming.ts validates the body).
 
@@ -259,9 +288,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f9"></a>
+
 ### F9 — Two parallel frontend systems each duplicated: dual toast renderers (sonner + custom) and dual data-fetching paradigms (TanStack Query vs hand-rolled useEffect loaders)
 
-**⬜ open** · dimension: readability · severity: medium · effort: M · risk: low · epic: #16
+**🟡 partial** · dimension: readability · severity: medium · effort: M · risk: low · epic: #16
+
+> **Current state.** `frontend/lib/queryKeys.ts` is the only query-key factory, and lint enforces it (PR #820). Both toast systems are still mounted in `app/layout.tsx`, and some pages still load data by hand.
 
 > **Audit note.** ✓ ~26 files reference the custom toast-context (this figure stands; an audit claim of 15 counted call-sites, not file imports). sonner = 34. The real point — two toast renderers mounted at once — holds.
 
@@ -275,9 +308,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f10"></a>
+
 ### F10 — Per-page god-components and duplicated cover-art widgets: VibePage (1247 LOC, 16 useState, 7 inline components) and two near-identical CoverImage/CoverThumb copies
 
 **⬜ open** · dimension: readability · severity: medium · effort: M · risk: low · epic: #16
+
+> **Current state.** `frontend/app/vibe/page.tsx` has about 1,470 lines and still holds its inline components. The page of Listen Together still has its own cover thumbnail.
 
 **Files:** `frontend/app/vibe/page.tsx`, `frontend/app/listen-together/page.tsx`
 
@@ -289,9 +326,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f11"></a>
+
 ### F11 — Three near-identical auth resolvers duplicate the credential ladder and carry a permanently-dead express-session branch
 
-**🟡 partial (PR #115)** · dimension: readability · severity: medium · effort: M · risk: medium · epic: #14
+**✅ complete** · dimension: readability · severity: medium · effort: M · risk: medium · epic: #14
+
+> **Current state.** `middleware/auth.ts` has one credential resolver for all variants, and express-session is gone (PRs #115, #502). Subsonic authentication stays separate, as recommended.
 
 > **Fix shipped (partial — step 1 only).** The Safety/pitfalls paragraph
 > below names 8 sites where `req.session.userId!` was the SOLE source of
@@ -326,9 +367,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f12"></a>
+
 ### F12 — Player UI re-renders 4×/second during playback: useAudio() pipes the high-frequency currentTime context into the heaviest player trees
 
 **🟡 partial (PR #109)** · dimension: performance · severity: high · effort: M · risk: medium · epic: #16
+
+> **Current state.** `useAudio()` is gone, and the clock updates once per displayed second (PRs #109, #822). The overlay player, the full player and the TV layout still subscribe as whole components.
 
 > **Fix shipped (partial).** Tightened-plan items (A) + (B) landed, frontend-only.
 > (A) `UniversalPlayer` — the animated render root that mounts
@@ -370,9 +415,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f13"></a>
+
 ### F13 — Per-track/per-candidate N+1 query loops dominate Spotify import and Discover Weekly hot paths
 
 **🟡 partial (PR #108)** · dimension: performance · severity: high · effort: L · risk: medium · epic: #17
+
+> **Current state.** Track matching runs four at a time, and one lookup loads library membership for the main picks (PR #108). `spotifyImport/matching.ts` still runs several queries per track, and some discovery paths still check artists one by one.
 
 > **Fix shipped.** Audited smallest-safe scope, split by path per this finding's own Recommendation. SPOTIFY IMPORT: `buildPreviewFromTracklist`'s matchTrack loop (spotifyImport.ts:1009) is bounded via the already-imported PQueue (concurrency 4, matching the worker's Prisma pool size), order-stable (`matchedTracks` and the `unmatchedByAlbum` grouping stay in exact input order regardless of DB-resolution order). matchTrack's internals and per-track query sequences are untouched, so `spotifyImportRuntime.test.ts`'s pinned findFirst/findMany call-count assertions stay green unmodified; the deeper matchTrack query-merge remains deferred pending that suite's migration to behavior-based assertions, as this finding's Recommendation specifies. Benchmarked ~2.5x faster matchTrack-loop wall-clock on a 50-track playlist (medians 130.31ms → 52.14ms across 3 interleaved runs each, 15,230-track/299-artist/1,241-album dev corpus). DISCOVER WEEKLY: `selectFromTier` and the "fill remaining slots" loop (discoverWeekly.ts ~:3161 / ~:3241 at this branch's HEAD) now consult one batch-prefetched `artist.findMany` membership map instead of up to 2 DB round trips per candidate artist across the tier pool; `isArtistInLibrary`'s two-probe decision (temp- MBID exclusion, MBID-hit-with-zero-albums falling through to an independent name probe, case-insensitive name match) is reproduced exactly and pinned by a parity test — with one deliberate edge resolution, also pinned there: schema-legal duplicate case-insensitively-equal artist names (`Artist.name` carries no unique constraint; the live DB has zero such pairs) were previously decided by an unordered `findFirst` — nondeterministic true/false depending on which duplicate row Postgres happened to return — and now resolve as a deterministic OR across the duplicate rows (any duplicate owning an album ⇒ in-library, i.e. skip the ambiguous same-named artist — the safe direction for a discovery feature). `selectFromTier` itself stays fully serial by design (early break + ordered `seenArtists`/`seenAlbums` mutation unchanged) — this is a query-count win only, NOT a wall-clock win, since the dominant Discover Weekly cost is the rate-limited lastFm/MusicBrainz funnel, which batching cannot remove (per this finding's Safety/pitfalls). Tests: `spotifyImportMatchConcurrency.test.ts`, `discoverWeeklyPrefilterParity.test.ts` (new); `spotifyImportRuntime.test.ts`, `spotifyImportResilienceContract.test.ts`, `discoverWeeklyRuntime.test.ts`, `discoverWeeklyPrismaRetryContract.test.ts` (existing, count assertions unchanged).
 
@@ -385,6 +434,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 **Safety / pitfalls.** Multiple real risks. (1) BRITTLE TESTS: spotifyImportRuntime.test.ts asserts exact query call counts on matchTrack, e.g. `expect(prisma.track.findFirst).toHaveBeenCalledTimes(1)` (line 404) and `...times(2)` (line 432), and directly spies matchTrack/buildPreviewFromTracklist. Any restructure of matchTrack into a single findMany or a bulk pre-load WILL break these and is therefore NOT a zero-risk drop-in; tests must be rewritten. (2) BEHAVIOR CHANGE in selectFromTier (discoverWeekly.ts:3011): the loop has an early break (`if (selected.length >= count) break`) and mutates shared `seenArtists`/`seenAlbums` Sets in iteration order; introducing concurrency changes WHICH albums get picked and makes selection non-deterministic — a recommendation-content change, not a pure perf win. (3) SEMANTIC MISMATCH in the proposed artist-membership batch: isArtistInLibrary (discoverWeekly.ts:2016) matches by MBID OR `name insensitive equals` AND requires `albums.length > 0`; the proposed `normalizedName: { in }` keys off a DIFFERENT column (normalizedName != name-insensitive) and must reproduce the >0-albums gate via `_count`. Get this wrong and artists are wrongly classified as new/owned. (4) The proposed PQueue-overlap for Discover Weekly's external work would NOT help: lastFm/MusicBrainz already route through a global rate-limiter (rateLimiter.ts) with PQueue concurrency 2 and 1 respectively at ~1-3 req/s, so external latency stays serialized regardless. No AGENTS.md contract violation — proposal stays within Prisma (no raw SQL) and respects the config/logger boundaries.
 
 ---
+
+<a id="f14"></a>
 
 ### F14 — pgvector ANN searches never set ivfflat.probes — every 'similar tracks' / vibe query scans 1 of 224 lists (default recall)
 
@@ -402,9 +453,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f15"></a>
+
 ### F15 — ORDER BY RANDOM() full-table scans on Track / track_embeddings for radio, random tracks, and the vibe map
 
 **🟡 partial (PR #110)** · dimension: performance · severity: medium · effort: M · risk: medium · epic: #17
+
+> **Current state.** Shuffle and the vibe map use the indexed `random` column (PRs #110, #899). Some radio queries still sort by `RANDOM()`, most of them behind a cache (PR #817).
 
 > **Fix shipped.** `/tracks/shuffle`'s large-library branch — the audited priority (genuinely frequent, uncapped at `MAX_LIMIT`, no cache) — now samples via a new indexed `Track.random double precision` column (btree index, DB-generated `random()` default) instead of a full-table `ORDER BY RANDOM()` scan+sort: pick a uniform pivot in `[0,1)`, `WHERE random >= pivot ORDER BY random ASC LIMIT n`, with a wrap-around top-up query (`random < pivot`) for the exact `LIMIT` when the pivot lands near 1.0. This deletes the endpoint's raw-SQL site. Benchmarked on the local 15,230-track corpus (branch `perf/f15-shuffle-random-column`): `LIMIT 100` p50 ~2.0ms → ~0.7ms, p95 ~4.1ms → ~1.5ms; `LIMIT 1000` p50 ~2.7ms → ~2.0ms, p95 ~3.3ms → ~2.4ms. Sampling honesty (cross-review corrected an earlier "no gross skew" claim): pivot-successor sampling selects each track with probability proportional to its local gap between adjacent persisted `random` values, not 1/N — measured on the live corpus, collision probability is 2.03× true-uniform (theory says exactly 2×: Σgap² → 2/N), the 2,000-draw diagnostic (1,766 distinct ids, max repeat 5) actually sits ~2.7σ below the uniform null (expected ≈1,874 distinct; P(max-repeat≥5) < 0.5%), and the 20-bucket check mathematically cannot detect this (≈760 tracks/bucket averages the gap variance away). At real usage scale (limit=100, rolling 100-gap window over the actual corpus) per-track inclusion probability has CV ≈ 11% (range 68%–141% of fair) and adjacent-request page-overlap chance is ≈ 1.3% per pair; the persisted values never re-roll, so this bias is permanent per-library. Judgment: acceptable for a shuffle feature — approximate per-track fairness, not literal uniformity. Per this finding's own audit corrections, radio multi-seed Fallback B (library.ts:759) and the vibe-map's `umapProjection` sampling are intentionally left as-is: Fallback B because its `NOT IN` + JSONB predicates blunt the win ("consider leaving it unless profiling shows it matters"), and `umapProjection` because it's already gated behind a 24h cache and runs at most once/day, not per request. The discoverWeekly.ts citation in this finding's Problem statement was confirmed FALSE (no `ORDER BY RANDOM` exists there). Tests: `backend/src/routes/__tests__/libraryRuntime.test.ts` (shuffle empty/small/large-full-page/large-top-up-shortfall/error cases, rewritten off the deleted raw-SQL mock to assert exact-`limit` sampling behavior instead of pinning the removed `$queryRaw` call).
 
@@ -418,9 +473,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f16"></a>
+
 ### F16 — Genre filtering scans JSONB with jsonb_array_elements_text + LOWER(...) LIKE '%g%' instead of the existing normalized Genre/TrackGenre tables
 
 **⬜ open** · dimension: performance · severity: medium · effort: M · risk: medium · epic: #17
+
+> **Current state.** The JSONB scan remains. Caches for the genre list and the station pools reduce how often it runs (PR #817).
 
 **Files:** `backend/src/routes/library.ts:748`, `backend/src/routes/library.ts:6513`, `backend/src/routes/library.ts:6809`, `backend/prisma/schema.prisma:240`
 
@@ -432,9 +491,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f17"></a>
+
 ### F17 — API runtime transpiles TypeScript on every cold start via tsx and ships the full TS toolchain in the production image
 
-**⬜ open** · dimension: performance · severity: medium · effort: M · risk: low · epic: #19
+**✅ complete** · dimension: performance · severity: medium · effort: M · risk: low · epic: #19
+
+> **Current state.** The API image runs `node dist/index.js` without the development dependencies (PR #247). It keeps the Prisma command for migrations.
 
 **Files:** `backend/Dockerfile:84`, `backend/Dockerfile:111`, `backend/Dockerfile:73`
 
@@ -446,9 +509,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f18"></a>
+
 ### F18 — Soulseek downloads buffer whole files into heap; cleanup uses sync fs and audio streaming uses raw pipe() instead of pipeline()
 
 **🟡 partial (PR #21)** · dimension: performance · severity: medium · effort: M · risk: low · epic: #17
+
+> **Current state.** File cleanup is asynchronous, and streaming uses `pipeline()`. The `slsk-client` package still holds a whole file in memory before it writes the file, and only the number of downloads is limited.
 
 > **Test backfill** (`feat/wave1-tdd-backfill`). Fixed the tautological "file not written" test the audit §3.1 flagged: it set `existsSync=false` but the code uses `await stat()`, so it passed only because `mockStat` returned `undefined` and reading `.size` threw a swallowed `TypeError`. `mockStat` now **rejects** (ENOENT), exercising the real not-found branch, and the test asserts `stat` was actually called. (Still 🟡: the whole-file-into-heap headline is deferred — the vendored slsk-client buffers regardless.)
 
@@ -461,6 +528,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 **Safety / pitfalls.** Two real concerns. (1) The finding's proposed fix (c) — "switch to slsk-client's streaming download API to relieve heap" — does NOT work for the installed version (slsk-client@1.1.0, ^1.1.0 in backend/package.json). I read node_modules/slsk-client/lib/peer/download-peer-file.js: even in stream mode it pushes chunks to the stream (lines 51-53) but STILL runs `buf = Buffer.concat([buf, data])` unconditionally on every chunk (line 55), then on socket close sets `down.buffer = buf` and `fs.writeFile(filePath, buf)` (lines 79-82). So downloadStream (slsk-client.js:179-184, which calls `this.download(obj, null, s)`) buffers the full file in heap regardless. Adopting the library's stream API gives zero heap savings; the only genuine memory fixes are forking/patching the vendored library or the byte-budget cap fallback. Recommending the stream API as-is would be a no-op that looks like a fix. (2) For the audioStreaming pipeline() swap: headers are always flushed before piping (res.set/res.status at lines 485-491), so on a mid-stream source error pipeline() will reject after headers are sent — the catch's `if (!res.headersSent) res.status(500).end()` branch is already effectively dead and pipeline() will destroy res itself; do NOT try to set a status after pipeline rejects (would throw ERR_HTTP_HEADERS_SENT). Keep the outer try/catch only for the pre-stream stat/parse failures, and swallow client-abort errors (ERR_STREAM_PREMATURE_CLOSE) from pipeline so they don't log as errors on normal seek/skip. No AGENTS.md/contract violations (no raw SQL, no new env, uses existing logger).
 
 ---
+
+<a id="f19"></a>
 
 ### F19 — Discover processor swallows real failures (returns instead of throws), so Bull never retries, dead-letters, or alerts background discovery
 
@@ -476,9 +545,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f20"></a>
+
 ### F20 — Discover Weekly batch creation has no per-(user, week) idempotency guard — double-trigger duplicates the whole batch and its Lidarr downloads
 
 **⬜ open** · dimension: idempotency · severity: high→medium · effort: M · risk: low · epic: #13
+
+> **Current state.** The HTTP routes for legacy discovery are gone, but the worker still runs the legacy generator when `DISCOVERY_MODE=legacy`. A repeated manual run in one week can still create a second batch. The default mode is not affected.
 
 > **Audit note.** ✓ Historical severity high→medium: the missing guard was confined to the deprecated, non-default `DISCOVERY_MODE=legacy` HTTP tree. That tree has now been deleted behind an accept-and-redirect compatibility shim: `legacy` remains accepted, serves the modern handlers, and emits one startup warning. The deleted manual route can no longer create or retry a legacy batch; the original analysis remains below for historical context.
 
@@ -492,9 +565,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f21"></a>
+
 ### F21 — Audio-analysis / vibe re-queue enqueues BEFORE flipping status and has no per-track dedup — crash window and duplicate sidecar work
 
-**⬜ open** · dimension: idempotency · severity: high · effort: M · risk: medium · epic: #13
+**✅ complete** · dimension: idempotency · severity: high · effort: M · risk: medium · epic: #13
+
+> **Current state.** One Redis script reserves a track and adds it to the queue (`workers/enrichmentQueue.ts`), and the consumers claim tracks in the database (PRs #456, #566, #570). The admin endpoints in `routes/analysis.ts` still add jobs without a reservation.
 
 **Files:** `backend/src/workers/unifiedEnrichment.ts:1336`, `backend/src/workers/unifiedEnrichment.ts:1350`, `backend/src/workers/unifiedEnrichment.ts:1402`, `backend/src/workers/unifiedEnrichment.ts:1414`
 
@@ -505,6 +582,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 **Safety / pitfalls.** The proposed updateMany WHERE clause is partly wrong against the actual schema and would silently fail to claim rows. backend/prisma/schema.prisma:345 declares `analysisStatus String @default("pending")` — it is NON-nullable, so `analysisStatus: { in: ['pending', null] }` is incorrect for the audio path (null never occurs; the existing producer correctly filters only `analysisStatus: "pending"`). Only `vibeAnalysisStatus` is nullable (schema.prisma:358, `String?`), and there the existing producer already matches `IS NULL OR = 'pending'`, so the claim for the vibe path must be `{ in: ['pending'] }` OR `null`, not a single shared clause. A blind copy of the proposed WHERE risks claiming zero rows. Second concern: the producer's current per-track try/catch counts a track as queued only after BOTH redis+prisma succeed; switching to a batch updateMany+re-select+batch RPUSH changes the failure granularity (one redis hiccup now affects the whole claimed batch) and the `queued` return value semantics that drive enrichmentState progress reporting (lines 1364, 1755-1769) — must be preserved. The 'RPUSH failure -> status rollback' idea opens its own crash window (claim ok, rpush fails, rollback fails => row stuck 'processing'), but that is net-neutral because the 15-min stale recovery already re-pends it.
 
 ---
+
+<a id="f22"></a>
 
 ### F22 — Helm Secret regenerates SESSION_SECRET / SETTINGS_ENCRYPTION_KEY / POSTGRES_PASSWORD on every upgrade — breaks sessions, makes stored credentials undecryptable, desyncs the Postgres password
 
@@ -524,9 +603,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f23"></a>
+
 ### F23 — Download dedup rides on a JSON-path findFirst plus a 5-strategy heuristic cascade instead of DB constraints — best-effort idempotency under load
 
 **🟡 partial (PR #116)** · dimension: idempotency · severity: high→medium · effort: M · risk: medium · epic: #13
+
+> **Current state.** A unique-constraint conflict is handled (PR #116). The webhook lookup in `services/download/lidarrWebhookJobs.ts` still searches JSON paths and falls back to name matching.
 
 > **Audit note.** ✓ Severity high→medium: the 'no partial-unique' headline is refuted by migration `20260118000000` (the body says so). Real residual = a missing P2002 catch (a 500, not data corruption) + a seq scan.
 >
@@ -542,9 +625,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f24"></a>
+
 ### F24 — High-volume scan jobs enqueued from ~15 sites with no coalescing jobId, no attempts/backoff, and no removeOnComplete — stacked full scans + unbounded Redis growth
 
 **🟡 partial (PR #21)** · dimension: idempotency · severity: high→medium · effort: M · risk: low · epic: #13
+
+> **Current state.** Finished jobs are removed, and download completions share one coalesced scan (`services/coalescedLibraryScan.ts`, PR #749). Each matched Lidarr import still queues its own scan, and full scans have no retries.
 
 > **Audit note.** ✓ PARTIAL: only the 'safe half' (removeOnComplete/Fail) shipped; coalescing `jobId` + attempts/backoff deferred to BullMQ (#19). Severity high→medium (bounded Redis leak).
 >
@@ -560,9 +647,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f25"></a>
+
 ### F25 — Two overlapping download reconcilers (unlocked 30s queueCleaner interval vs claim-locked 2-min scheduler job) race on the same DownloadJob rows
 
-**⬜ open** · dimension: idempotency · severity: medium · effort: M · risk: medium · epic: #13
+**✅ complete** · dimension: idempotency · severity: medium · effort: M · risk: medium · epic: #13
+
+> **Current state.** The webhook and the scheduler both use one claimed reconciliation job (PR #363), and the 30-second loop does not run. Nothing calls the recovery steps of that loop for stuck batches and stuck downloads in `jobs/queueCleaner.ts`.
 
 **Files:** `backend/src/jobs/queueCleaner.ts:132`, `backend/src/jobs/queueCleaner.ts:411`, `backend/src/workers/index.ts:322`
 
@@ -573,6 +664,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 **Safety / pitfalls.** Outright deletion of queueCleaner.runCleanup is NOT a drop-in: the loop does work the scheduler job does NOT — PART 1 cleanStuckDownloads + retry-count bumping, PART 2 getRecentCompletedDownloads orphan recovery + the scanQueue.add("scan") trigger, PART 0.5 checkStuckBatches, and the auto-stop-after-3-empty-checks lifecycle started on the post-grab hot path (webhooks.ts:187). Deleting it without folding those unique behaviors into processReconciliationJob would regress missed-webhook recovery and post-download library-scan triggering. The "minimum" alternative (wrap runCleanup in runWithSchedulerClaim) is the riskier path: if it reused the reconciliation-cycle claim key it would starve or be starved by the 2-min cycle, and a 30s self-scheduling loop under that claim model is awkward (the in-process isRunning flag also does nothing cross-process). Note also the two paths are not equivalent: the cleaner calls the primitives with NO snapshot, which per simpleDownloadManager.ts:1348-1350 makes them skip Lidarr checks, so it is a weaker partial duplicate.
 
 ---
+
+<a id="f26"></a>
 
 ### F26 — Invite-code maxUses check is outside the transaction with an unconditional increment — concurrent registrations overshoot the cap
 
@@ -588,9 +681,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f27"></a>
+
 ### F27 — TIDAL sidecar track/album downloads have no on-disk or in-flight idempotency — retries re-download bytes and re-hit the rate-limited TIDAL API
 
-**⬜ open** · dimension: idempotency · severity: medium · effort: M · risk: low · epic: #13
+**🟡 partial** · dimension: idempotency · severity: medium · effort: M · risk: low · epic: #13
+
+> **Current state.** The sidecar keeps an existing file and does not download it again (PR #1281). It still calls the TIDAL API for each track of a repeated album, and it has no guard for two downloads at the same time.
 
 **Files:** `services/tidal-downloader/app.py:277`, `services/tidal-downloader/app.py:1025`, `services/tidal-downloader/app.py:1056`
 
@@ -601,6 +698,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 **Safety / pitfalls.** Two real pitfalls the fix must handle. (1) The output extension is NOT known from the template alone: file_extension comes from get_track_stream/parse_track_stream (app.py:306-307), and format_template is called with with_asterisk_ext=False (app.py:298) so the template yields only a deterministic STEM, not the full path. A naive 'resolve the exact path and stat it' as the finding describes won't work pre-download without first calling get_track_stream — so to skip the rate-limited API call you must glob the stem against known audio extensions (the yt-dlp find_existing_download approach), not reconstruct one exact path. (2) The temp-then-move + FLAC ffmpeg extraction (app.py:317-331) means a crash can leave a .tmp file or a partially-written final file; an existence-only check could treat a truncated file as complete. The non-empty/size sanity-check the finding mentions mitigates this but should be kept, and the .tmp file must be excluded from the skip glob (yt-dlp's check restricts to AUDIO_EXTENSIONS for exactly this reason). The in-flight set keyed on (user_id, track_id) is sound but must mirror yt-dlp's atomicity note — register before any await; download_track/download_album run via asyncio.to_thread so a module-level set needs care if true parallel album requests can overlap. No AGENTS.md/contract violation (Python sidecar, no Prisma/raw-SQL surface); change is localized to \_download_track_sync/download_album.
 
 ---
+
+<a id="f28"></a>
 
 ### F28 — API keys stored in plaintext and looked up by raw value — a read-only DB leak yields working device credentials for every user
 
@@ -620,6 +719,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f29"></a>
+
 ### F29 — Settings encrypted with unauthenticated AES-256-CBC, a naive pad/truncate key, and a silent plaintext fallback
 
 **✅ complete (code; backfill not yet run)** (`feat/f29-gcm-envelope`) · dimension: security · severity: high · effort: M · risk: medium · ⚠️ breaking · epic: #11
@@ -634,6 +735,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f30"></a>
+
 ### F30 — Internal CLAP-callback endpoints fail open and use non-constant-time secret comparison
 
 **✅ complete (PR #21)** · dimension: security · severity: high · effort: S · risk: low · epic: #12
@@ -647,6 +750,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 **Safety / pitfalls.** The hard fail-fast in config.ts has one real footgun: INTERNAL_API_SECRET is currently OPTIONAL (no row in the Zod envSchema, config.ts:16-25). Making it required/non-placeholder will process.exit(1) any deployment that hasn't set it — including AIO/single-container deployments that the index.ts:291-294 comment specifically calls out as the reason these routes stay mounted. If audioAnalysis is off and the CLAP sidecar isn't deployed, a hard startup failure would be a regression in availability. Safer to gate the fail-fast: validate the secret only when the analyzer path can actually be exercised, or fail-closed at request time (reject 503/403 when unset) rather than crashing the whole backend at boot. Second concern: the proposed middleware MUST run AFTER express.json (it is — express.json is global at index.ts:187, before the route mounts), and must be added to BOTH mount points implicitly — it already is, because the router is shared (analysisInternal.ts is mounted standalone at index.ts:294 AND via analysis.ts:885 router.use), so router-level middleware on analysisInternal covers both with no duplication. Third: the test at analysisRuntime.test.ts:178 sets INTERNAL_API_SECRET="test-secret" but other tests/callers that hit these routes without the env set would start getting 403/503 — intended, but update the analyzer deployment docs/Helm so the sidecar and backend always share the value (analyzer.py:503 already reads os.getenv with "" default, which would now be correctly rejected).
 
 ---
+
+<a id="f31"></a>
 
 ### F31 — FastAPI sidecars have zero inbound authentication and use unvalidated user_id as a filesystem path (path traversal)
 
@@ -675,9 +780,13 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f32"></a>
+
 ### F32 — Lidarr webhook is unauthenticated and unthrottled by default and parses payload as untyped any
 
 **🟡 partial** (`feat/f32-webhook-auth`) · dimension: security · severity: high · effort: M · risk: low · epic: #12
+
+> **Current state.** The webhook has a rate limit and rejects calls without the secret, unless `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` (PRs #32, #231). The payload is still untyped.
 
 > **Shipped (the non-breaking, high-value half).** Added a dedicated `webhookLimiter` to the `POST /lidarr` route (it was completely unthrottled), and **replaced the unconditional per-event full-library scan** on unmatched download IDs (the easiest DoS — `webhooks.ts` else-branch) with a **coalesced** scan: a stable Bull jobId (`lidarr-external-import-scan`, same scheme as the YouTube download scan) collapses a webhook flood into one queued scan at a time, so external imports still get picked up — there is no periodic scan to fall back on. The secret check stays fail-closed when a secret is configured; when none is set the request is accepted but logs a loud warning (a startup-style nudge). Rate-limiter keying improves with `TRUST_PROXY_HOPS` (F35).
 >
@@ -695,6 +804,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ---
 
+<a id="f33"></a>
+
 ### F33 — SSRF guard blocks only literal private hosts — DNS rebinding to an internal IP bypasses it
 
 **✅ complete** (`feat/f33-ssrf-guard`) · dimension: security · severity: high · effort: M · risk: medium · epic: #12
@@ -710,6 +821,8 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 **Safety / pitfalls.** DNS-lookup-then-connect introduces a real TOCTOU window; the proposed pin (custom http(s).Agent lookup hook returning the vetted IP) must also re-run the private-range check on EVERY resolved address inside the lookup callback, otherwise an attacker can rebind between the dns.lookup check and the agent's own resolution. Node 18.19 is in use, so connecting by pinned-IP-with-Host-header must preserve TLS SNI/servername (verify cert against the original hostname, not the IP) to avoid breaking https cover hosts. Performance: an extra dns.lookup per fetch on the hot cover-art path (/library/cover-art-colors, /library cover proxy) adds latency, but Redis caching already fronts these so the impact is bounded. Per AGENTS.md, backend egress config belongs in config.ts, not hardcoded; keep the IP-version family list configurable there. No raw-SQL/Prisma contract is touched. Do NOT change the YouTube route to a fetch-style SSRF guard — see refinedRecommendation; the backend never fetches the user url there, and an over-strict z.string().url()+allowlist could regress today's behavior (the sidecar already 400/422s bad urls and the route surfaces those).
 
 ---
+
+<a id="f34"></a>
 
 ### F34 — CORS allows every origin unconditionally despite an allowlist knob, while credentials:true
 
@@ -729,6 +842,8 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f35"></a>
+
 ### F35 — Helmet ships without HSTS/CSP, session cookie 'secure' is opt-in via string env, and trust proxy trusts all hops
 
 **✅ complete** (`feat/f35-cookie-secure`) · dimension: security · severity: medium→low · effort: S · risk: medium · epic: #12
@@ -746,6 +861,8 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 **Safety / pitfalls.** The proposed "enable HSTS only in production" and "add a CSP" steps are based on a false premise and would REGRESS security/break the UI. Helmet 7.2.0 (node_modules/helmet/index.cjs:322-403) applies BOTH CSP and HSTS by default when only crossOriginResourcePolicy is passed (options.contentSecurityPolicy and the HSTS option are undefined -> case undefined -> defaults pushed). The app already sends `Strict-Transport-Security: max-age=15552000; includeSubDomains` on EVERY response and a full default CSP (default-src 'self', upgrade-insecure-requests, etc.). Gating HSTS on production would remove a header that is currently always sent. A hand-rolled CSP for swagger UI risks breaking swagger-ui (needs 'unsafe-inline' styles) and the same-origin Next.js/Tauri frontend. Cookie change: forcing secure from nodeEnv would break the documented local-network HTTP deploys (index.ts:214-215) because secure cookies are never sent over HTTP -> silent login/session breakage; must keep an explicit override and route via config.ts (current `process.env.SECURE_COOKIES` at index.ts:216 already violates the AGENTS.md 'env only via config.ts' contract). Trust-proxy change: hardcoding 1 breaks documented Docker/Portainer multi-hop chains; and dropping validate.trustProxy:false WITHOUT a correct hop count makes express-rate-limit throw ERR_ERL_PERMISSIVE_TRUST_PROXY and crash the limiters.
 
 ---
+
+<a id="f36"></a>
 
 ### F36 — jwt.verify omits the algorithms pin and /refresh re-reads the secret inline as `as any`
 
@@ -765,9 +882,13 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f37"></a>
+
 ### F37 — Long-lived full-privilege JWT embedded in stream/cover-art URLs (?token=) leaks via logs, history, Referer
 
 **⬜ open · DEFERRED-WITH-NOTE (Wave 1)** · dimension: security · severity: high · effort: M · risk: medium · ⚠️ breaking · epic: #12
+
+> **Current state.** Stream and cover URLs still carry the 24-hour access token.
 
 > **Superseded approach (2026-08-18, issue #534).** The segmented-streaming
 > `sessionService` this entry recommends building on was deleted with the
@@ -792,6 +913,8 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f38"></a>
+
 ### F38 — ML model artifacts and Python deps are pulled at build time with no checksum/hash pinning (supply chain)
 
 **✅ complete (PR #120)** · dimension: security · severity: medium · effort: M · risk: low · epic: #10
@@ -810,9 +933,13 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f39"></a>
+
 ### F39 — No shared MediaSource/DownloadProvider abstraction: each acquisition source is a bespoke singleton wired into the orchestrator with hardcoded if/else routing
 
-**⬜ open** · dimension: extensibility · severity: high · effort: L · risk: medium · epic: #18
+**🟡 partial** · dimension: extensibility · severity: high · effort: L · risk: medium · epic: #18
+
+> **Current state.** `services/downloadSourcePolicy.ts` decides the source and the fallback in one place. There is no common provider interface, and `acquisitionService.ts` still branches per source.
 
 **Files:** `backend/src/services/acquisitionService.ts:289`, `backend/src/services/acquisitionService.ts:329`, `backend/src/services/acquisitionService.ts:188`, `backend/src/services/simpleDownloadManager.ts:12`, `backend/src/services/soulseek.ts:54`, `backend/src/services/lidarr.ts:96`, `backend/src/services/youtubeDownload.ts:170`
 
@@ -824,9 +951,13 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f40"></a>
+
 ### F40 — Frontend api.ts is a 3693-LOC monolithic ApiClient (286 methods) hand-mirroring a backend OpenAPI spec that already exists — drift-prone and untyped via file-wide ApiData=any
 
-**⬜ open** · dimension: extensibility · severity: high · effort: L · risk: medium · epic: #16
+**🟡 partial** · dimension: extensibility · severity: high · effort: L · risk: medium · epic: #16
+
+> **Current state.** `frontend/lib/api.ts` has about 550 lines and combines domain modules from `frontend/lib/api/` (PR #260). The types are still written by hand, without a link to the OpenAPI description.
 
 > **Audit note.** ✓ Re-homed to #16 (frontend decomposition) — the `api.ts` structural split was previously unowned (#15 type-safety disclaimed the structure, #18 disclaimed it as a follow-up). Overlaps F4. swagger schema count is larger than the title's 4.
 
@@ -840,9 +971,13 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f41"></a>
+
 ### F41 — AudioEngine interface declares ~13 optional methods, forcing runtime typeof-capability checks instead of a typed capability split
 
-**⬜ open** · dimension: extensibility · severity: medium · effort: M · risk: low · epic: #18
+**🟡 partial** · dimension: extensibility · severity: medium · effort: M · risk: low · epic: #18
+
+> **Current state.** Eight optional methods remain, and both engines implement all of them (PR #614). Making them required would close this finding.
 
 > **Superseded (2026-08-18, issues #607/#534).** The video.js segmented engine
 > and the Tauri adapter discussed below were removed; the DASH-only capability
@@ -863,9 +998,13 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f42"></a>
+
 ### F42 — ~50-entry recommender registry is hand-maintained with one near-duplicate bespoke method per mix — adding a recommender requires editing the orchestrator
 
-**⬜ open** · dimension: extensibility · severity: medium · effort: L · risk: medium · epic: #18
+**🟡 partial** · dimension: extensibility · severity: medium · effort: L · risk: medium · epic: #18
+
+> **Current state.** The curated vibe mixes are data (`services/curatedVibeMixDefinitions.ts`). The registry still has 38 hand-written entries, and each mix still has its own method.
 
 > **Audit note.** Per audit: registry is ~38 entries (not ~50). `generateMoodTagMix` (`programmaticPlaylists.ts:2568`) is ✓ dead — only its own test calls it; not in the `mixGenerators` registry (delete candidate).
 
@@ -879,9 +1018,13 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f43"></a>
+
 ### F43 — Per-external-source coupling: each media source is a parallel stack (route file + service singleton + frontend URL builder) with no unifying stream-provider seam, despite a CanonicalMediaSource contract already existing
 
-**⬜ open** · dimension: extensibility · severity: medium · effort: L · risk: medium · epic: #18
+**🟡 partial** · dimension: extensibility · severity: medium · effort: L · risk: medium · epic: #18
+
+> **Current state.** `services/remoteProviders/adapters.ts` gives TIDAL and YouTube Music one adapter table for mapped streams and playlist imports (PRs #815, #1155). Each provider still has its own route file and service.
 
 **Files:** `backend/src/routes/youtube.ts:1`, `backend/src/routes/youtubeMusic.ts:1`, `backend/src/routes/tidalStreaming.ts:1`, `backend/src/services/tidalStreaming.ts:129`, `packages/media-metadata-contract/src/index.ts:3`
 
@@ -892,6 +1035,8 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 **Safety / pitfalls.** Three concrete pitfalls the proposal must respect, none of which refute the finding but which constrain the adapter shape: (1) Contract-package purity. packages/media-metadata-contract has ZERO runtime dependencies and is imported by BOTH frontend and backend. The StreamProvider _interface_ can live there only as a pure type (no axios/express/prisma imports). The registry + adapters MUST stay backend-side (they import axios/prisma), or you pull backend-only runtime deps into a package the Next.js frontend bundles. The finding already scopes adapters to the backend, so this is satisfiable but easy to get wrong. (2) Provider asymmetries that a naive single interface erases: tidal track id is `number`, youtube/ytmusic ids are `string`; tidal/ytmusic getStreamProxy take `userId` (per-user OAuth) while youtubeDownload.getStreamProxy takes none; auth guards differ per source (requireTidalStreamingEnabled + ensureUserOAuth vs requireYtMusicEnabled vs plain requireAuthOrToken on youtube); and ytmusic uniquely has BOTH authenticated `/stream` and `/stream-public` endpoints selected via a `usePublic` flag (api.ts:3225-3235, route youtubeMusic.ts:1338). A unified getStreamUrl(source,id) and StreamProvider must model id-type, userId-optionality, the public/authenticated variant, and per-provider guards or it will silently break ytmusic public playback and tidal/ytmusic per-user auth. (3) A generic `/api/stream/:source/*` router must preserve the exact response-header forwarding currently done per-route (Accept-Ranges, Content-Range, Content-Type passthrough, status code from upstream, range header forwarding, and the headersSent guard) — these are subtly duplicated-but-consistent today (youtube.ts:174-197, tidalStreaming.ts:923-953); a shared pipe helper is actually a net win here. As long as the legacy prefixes are kept as shims (as proposed) and the frontend continues to call through frontend/lib/api.ts (not direct fetch), the AGENTS.md contract is not violated.
 
 ---
+
+<a id="f44"></a>
 
 ### F44 — library.ts (305KB) mixes HTTP, business logic, and 121 direct Prisma calls in one god-route, blocking reuse and a controller/service/repository layering
 
@@ -911,9 +1056,13 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f45"></a>
+
 ### F45 — CI has no security/vulnerability scanning and no dependency automation (Dependabot/Renovate)
 
-**🟡 partial (PR #63)** · dimension: dependencies-build · severity: high · effort: M · risk: low · epic: #10
+**✅ complete** · dimension: dependencies-build · severity: high · effort: M · risk: low · epic: #10
+
+> **Current state.** CI runs CodeQL, Trivy, gitleaks, pip-audit and dependency review, and Dependabot updates all ecosystems (PRs #63, #230). Trivy and dependency review do not block a merge.
 
 > **Audit note.** ✓ The original body's 'FIVE workflows' is wrong — there are THREE (helm-chart-release, image-builds, quality-visibility) and SEVEN Dockerfiles. (The former AWM-health PR-gate workflow was removed in the ACM→AWM rename, dropping the count from four to three.) The CI-gaps thesis (no CVE/SAST/dep-scan) holds.
 >
@@ -929,9 +1078,13 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f46"></a>
+
 ### F46 — No typecheck gate in CI; frontend stuck on strict:false / target ES2017 while backend is strict:true
 
-**🟡 partial (PR #64)** · dimension: dependencies-build · severity: medium · effort: S · risk: low · epic: #8
+**✅ complete** · dimension: dependencies-build · severity: medium · effort: S · risk: low · epic: #8
+
+> **Current state.** Backend and frontend type checks block a merge, and the frontend is strict (PRs #64, #432, #812). The frontend target is still ES2017.
 
 > **Fix shipped, partial.** Added the missing fast, standalone, PR-visible typecheck: two new `quality-visibility.yml` jobs, `backend-typecheck` and `frontend-typecheck`, each a whole-program `tsc --noEmit` (backend's builds `packages/media-metadata-contract` first; frontend's does too via its existing `tsc -p ../packages/media-metadata-contract/tsconfig.json` prebuild step), plus a "Run frontend component tests" step in the existing frontend job. Ratcheted exactly the way this finding's own Safety section prescribed — `continue-on-error` gated on `CI_NON_BLOCKING_TEST_VISIBILITY`, non-blocking first. `backend-typecheck` lands GREEN day one: the 4 errors this PR's own `@types/node` 24 bump would otherwise surface (all one class — `.at()` vs the old `lib: ["ES2020"]`; see F53's companion-lib note) are resolved by the same PR's `lib: ["ES2022"]` alignment, so backend `tsc --noEmit` is 0 errors. `frontend-typecheck` surfaces 92 pre-existing errors non-blocking — that's the 1.10.0 error-budget work, none of it introduced here. (Still 🟡: making it a required PR check needs an admin to flip `CI_NON_BLOCKING_TEST_VISIBILITY` to `'false'` plus branch protection — not done here. The frontend ES2017→ES2020 target bump and the frontend strict:false→strict:true incremental ratchet from this finding's own Recommendation are untouched — the backend `lib` bump is a type-declaration alignment with the already-running runtime, not an ES-target or strict-flag change, per this same Audit note + #59 WS2.2.)
 
@@ -947,9 +1100,13 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f47"></a>
+
 ### F47 — API runtime image ships uncompiled TypeScript and runs it via tsx in production with full dev dependencies
 
-**⬜ open** · dimension: dependencies-build · severity: high→medium · effort: M · risk: low · epic: #19 · duplicate of F17
+**✅ complete** · dimension: dependencies-build · severity: high→medium · effort: M · risk: low · epic: #19 · duplicate of F17
+
+> **Current state.** See F17.
 
 > **Audit note.** ✓ Duplicate of F17 (same tsx-in-prod issue); severity high→medium. The worker target already compiles to `dist`.
 
@@ -963,9 +1120,13 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f48"></a>
+
 ### F48 — Bull 4 is maintenance-only with a version-mismatched @types/bull; migrate to BullMQ
 
 **⬜ open** · dimension: dependencies-build · severity: medium · effort: L · risk: medium · ⚠️ breaking · epic: #19
+
+> **Current state.** Bull 4 is still in use. The version of `@types/bull` matches it (PR #106).
 
 **Files:** `backend/package.json`, `backend/src/workers/queues.ts`, `backend/src/workers/index.ts`, `backend/src/index.ts`
 
@@ -976,6 +1137,8 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 **Safety / pitfalls.** Bull-to-BullMQ is NOT a behavior-preserving swap. (1) Bull and BullMQ use different Redis key schemas, so in-flight delayed jobs and—critically—persisted repeatable job definitions (the discover cron and the many repeat:{every} scheduler jobs in registerSchedulerJobs, workers/index.ts:651-834) do not carry over across deploy; they orphan in Redis and must be re-registered, and new idempotent jobIds won't dedupe against leftover Bull keys. (2) The proposal calls the wildcard processor and legacy unnamed handlers a clean swap, but BullMQ has no .process('_') or per-name registration — schedulerQueue.process('_') (workers/index.ts:908) and the legacy discoverQueue.process(processDiscoverWeekly) (line 845) must be refactored into a single name-switching Worker. (3) BullMQ Workers require maxRetriesPerRequest:null, but createIORedisClient (utils/ioredis.ts:43) hardcodes 3 — a Worker connection override is mandatory or Workers throw at startup (the proposal does flag this correctly). (4) CHANGELOG.md (repo root) must be updated per contract. Within Prisma/no-raw-SQL/logger boundaries this is otherwise safe.
 
 ---
+
+<a id="f49"></a>
 
 ### F49 — Express 4 (Express 5 is GA) with half-migrated middleware majors
 
@@ -995,6 +1158,8 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f50"></a>
+
 ### F50 — Python sidecar dependencies are floor-pinned with no lockfile or hashes — non-reproducible ML images
 
 **✅ complete (PR #121)** · dimension: dependencies-build · severity: medium · effort: M · risk: low · epic: #10
@@ -1013,9 +1178,11 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f51"></a>
+
 ### F51 — audio-analyzer pinned to EOL Ubuntu 20.04 / Python 3.8 / old TensorFlow
 
-**✅ done** · dimension: dependencies-build · severity: medium · effort: L · risk: medium · epic: #19
+**✅ complete** · dimension: dependencies-build · severity: medium · effort: L · risk: medium · epic: #19
 
 > **Fix shipped.** `services/audio-analyzer/Dockerfile` now builds `FROM python:3.11-slim` (Debian bookworm) instead of `ubuntu:20.04`/Python 3.8, dropping the redundant `python3*` apt packages and adding `libgomp1` for the TensorFlow CPU wheel's OpenMP runtime. `requirements.lock` was recompiled with `uv pip compile --generate-hashes --python-version 3.11`, resolving the SAME ABI-critical stack as the AIO image (`requirements-aio.lock`): TensorFlow 2.15.1, essentia-tensorflow 2.1b6.dev1389, Keras 2.15.0, tensorflow-io-gcs-filesystem 0.37.1, numpy 1.26.4, psycopg2-binary 2.9.12, redis 8.1.0 — so the standalone and AIO analyzers share one embedding/model behavior. `requirements.txt` pins `essentia-tensorflow==2.1b6.dev1389` (the package publishes only pre-release dev builds, which made uv's unpinned selection cache-sensitive and non-reproducible) and raises the numpy floor to `>=1.26.0,<2.0.0`. The Python 3.8 BrokenProcessPool compatibility shim in `analyzer.py` was removed in favor of a direct `from concurrent.futures.process import BrokenProcessPool` (the class is not re-exported at the `concurrent.futures` top level even on 3.11). Separately, the analyzer's internal duration/interval timers (idle-timeout, resize-debounce, DB-reconcile schedule, batch-rate) were switched from wall-clock `time.time()` to `time.monotonic()` so NTP/clock steps no longer corrupt them; the cross-process `audio:worker:heartbeat` epoch-ms timestamp deliberately stays wall-clock. The blocking `security-scanning.yml` pip-audit lane now audits this lock on Python 3.11 with the TF-2.15 exception set mirroring the AIO lane (`docs/SECURITY.md`), verified green against the regenerated lock. Verification: docker build not run (disk), Dockerfile validated by manual review; the 9-test `services/audio-analyzer/tests` pytest suite passes on a Python 3.11 venv. Full analysis-output regression against a known track is deferred to the first real image build (see below).
 
@@ -1029,9 +1196,13 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 
 ---
 
+<a id="f52"></a>
+
 ### F52 — AIO image is a single-stage, root-supervisord monolith with build-toolchain bloat and runtime CVE-removal anti-pattern
 
-**⬜ open** · dimension: dependencies-build · severity: medium · effort: L · risk: medium · epic: #19
+**🟡 partial** · dimension: dependencies-build · severity: medium · effort: L · risk: medium · epic: #19
+
+> **Current state.** The image has no compilers, uses the ONNX provider, and runs every service as a non-root user (PRs #239, #558, #1295). Supervisord still runs as root, and one image still holds the database, Redis, the app and the analyzer.
 
 **Files:** `Dockerfile`, `docker-compose.aio.yml`
 
@@ -1042,6 +1213,8 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 **Safety / pitfalls.** A multi-stage rewrite is harder than the finding implies and can break the build: the AIO final image must still contain PostgreSQL 16 + redis + supervisor + both Python ML runtimes (TensorFlow/Essentia and torch/CLAP) and their ~3GB of model checkpoints, so this is not a clean builder-vs-slim-runtime split like backend/Dockerfile (which only copies a node dist/). curl is genuinely required DURING build (Dockerfile:9-11 for the PG apt key, :60-116 for model/CLAP downloads); python3-dev/build-essential are needed to compile some pip wheels. Removing the runtime rm of curl/wget WITHOUT adding a compensating image scan reduces defense-in-depth, and the finding wrongly assumes such a scan already exists. No AGENTS.md contract surface (Prisma/raw-SQL/api-boundary/loggers) is touched, so contract risk is none; the risk is purely build-correctness and a net-negative security posture if mitigations are dropped before replacements land.
 
 ---
+
+<a id="f53"></a>
 
 ### F53 — Node runtime version unpinned and drifts across CI (frontend on Node 24, everything else Node 20)
 
@@ -1062,6 +1235,8 @@ One correction to the finding's framing on blast radius: session auth is NOT mer
 **Safety / pitfalls.** The core fix (add .nvmrc/.node-version + engines.node, align the frontend CI job to Node 20 via node-version-file) is safe and touches only build/CI config — no AGENTS.md contract surface (api.ts boundary, config.ts, Prisma, loggers) is affected. However the proposal's bundled alternative of "bump images+CI to 22 LTS in one PR" is NOT safe to lump in: the root AIO Dockerfile (node:20-slim, Debian bookworm) installs PG16/pgvector, redis, and pins TensorFlow >=2.13,<2.16 + essentia-tensorflow + CLAP/torch via pip --break-system-packages against the image's bundled Python. Changing the node base-image major can shift the Debian release, glibc, and system Python, breaking those pins and the apt PG16 repo setup. Also @types/node is pinned ^20 in both backend and frontend devDeps, so validating frontend on Node 24 is already type-incoherent. Recommend pinning to 20 now; treat any major bump as a separate, tested PR.
 
 ---
+
+<a id="f54"></a>
 
 ### F54 — POST /device-link/verify is an unauthenticated TOCTOU that mints full-privilege API keys
 
@@ -1104,44 +1279,39 @@ with the release risk:
 
 The most important architectural fact the issue-by-issue review never states: **the codebase already has the two things that make aggressive cleanup — by a human or a future big model — safe rather than reckless.**
 
-1. **A contract-test spine** — 31 `*Contract.test.ts` + a real data-path linter (`scripts/verifyNoIgnoredDataPaths.ts`) encode the boundaries that matter (queue registration, scheduler claim-locks, Prisma resilience, the no-raw-SQL-data-path rule).
-2. **The pure-`*Policy.ts` pattern** — ~14 side-effect-free decision modules (backend services + `frontend/lib/audio-engine/*Policy.ts`) backed by ~125 unit tests, already imported by the god-components. This is the proven template for taming the god-files incrementally.
+1. **A contract-test spine** — the `*Contract.test.ts` suites + a real data-path linter (`scripts/verifyNoIgnoredDataPaths.ts`) encode the boundaries that matter (queue registration, scheduler claim-locks, Prisma resilience, the no-raw-SQL-data-path rule).
+2. **The pure-`*Policy.ts` pattern** — about 30 side-effect-free decision modules (backend services + `frontend/lib/audio-engine/*Policy.ts`) backed by ~125 unit tests, already imported by the god-components. This is the proven template for taming the god-files incrementally.
 
 | Kernel piece                                                   | Where                                                    |
 | -------------------------------------------------------------- | -------------------------------------------------------- |
 | `media-metadata-contract` (the one true cross-component seam)  | `packages/media-metadata-contract`                       |
 | Single Prisma gateway + role-aware pool                        | `utils/db.ts`, `worker.ts`                               |
-| Contract-test spine + data-path linter                         | 31 `*Contract.test.ts`, `verifyNoIgnoredDataPaths.ts`    |
+| Contract-test spine + data-path linter                         | `*Contract.test.ts`, `verifyNoIgnoredDataPaths.ts`       |
 | Pure `*Policy.ts` + ~125 unit tests (the template)             | `frontend/lib/audio-engine/*Policy.ts`, backend services |
-| AudioEngine adapter strategy (native / Howler; the Tauri adapter and video.js segmented engine were removed per issues #607 and #534) | `frontend/lib/audio-engine/`                             |
+| AudioEngine adapter strategy (native / Howler) | `frontend/lib/audio-engine/`                             |
 | pgvector substrate + `hybridSimilarity` (graceful degradation) | `schema.prisma`, `services/hybridSimilarity.ts`          |
 | Feature-folder modularization (the target structure)           | `frontend/features/*`                                    |
 | Centralized Bull queue registry                                | `workers/queues.ts`                                      |
 | Per-component multi-stage Dockerfiles + `docker-bake`          | `backend/Dockerfile`, `docker-bake.json`                 |
 
-**Strategic answer:** don't revamp, and don't ship churny PRs that split god-files now. (a) Lean into the kernel; (b) clear cheap cruft so the next reader/LLM isn't misled by phantom paths; and (c) **unify shared infra (retry / lock / error) _before_ any god-file split** — splitting `library.ts` today would triple the copies of the retry proxy; unifying it first makes the split mechanical.
+**Strategic answer:** don't revamp, and don't ship churny PRs that split god-files now. (a) Lean into the kernel; (b) clear cheap cruft so the next reader/LLM isn't misled by phantom paths; and (c) **unify shared infra (retry / lock / error) _before_ any god-file split**.
 
 ### Tiered cleanup
 
-**NOW — a bundled "janitor PR" + a few small ones (XS–M, low risk, behavior-preserving).** All verified dead/orphan in this pass:
+**NOW — a bundled "janitor PR" + a few small ones (XS–M, low risk, behavior-preserving).** Finished items of this list are left out:
 
 - Delete dead **`analysisQueue`** (`workers/queues.ts:106`, defined never produced/consumed — confirm no sidecar producer), dead **`generateMoodTagMix`** (`programmaticPlaylists.ts:2568`, only its own test calls it), dead **`safeError`/`wrapNodeError`** (`utils/errors.ts`, 0 prod callers), and orphan UI **`MediaCard.tsx`** + **`PagedGridCarousel.tsx`** (0 imports).
-- Fold the 3 unseeded inline Fisher-Yates copies into `utils/shuffle.ts` (keep the seeded LCG layer — that's the F6 determinism).
-- Extract one `utils/withDbRetry` + one proxy factory (collapses the 8 retry copies — see F7).
-- api-runtime: run compiled `node dist` not `tsx` (F17/F47); add `engines.node` + `.nvmrc` (F53); `.gitignore` `frontend/tsconfig.tsbuildinfo`; centralize the TIDAL sidecar URL in `config.ts`; unify the sidecar `from common.*` import root.
+- Unify the sidecar `from common.*` import root.
 - **Toast unification** (own PR): two systems mounted at once in `app/layout.tsx` (sonner + custom `toast-context`, ~26 files) → migrate to sonner, delete the custom context (F9).
 
 **STAGE — planned, contract-guarded (M–L, medium risk):**
 
-- Unify the ~7 Redis claim-lock blocks into one `withRedisClaim(key, ttl, op)` (leader-election-critical — guard with the existing claim-lock contract tests).
 - Consolidate error handling onto ONE path (today four idioms + ~298 inline `res.status().json()`) — **F1/F14**.
-- Type the hot API paths + flip frontend `strict` per `features/*` folder against the existing contract — **F4/F40**.
+- Type the hot API paths against the existing contract — **F4/F40**.
 - Adopt npm **workspaces** (collapses the ~8 `tsc` pre-hooks + the `file:`-copy trap) — **F8/#8**, highest-leverage build-friction fix.
-- Add inbound auth to the two HTTP sidecars (mirror `requireInternalSecret`) — **F31**.
 - A thin `SidecarClient` to collapse the per-source streaming triplets — **F39/F43**, driven by a concrete new-source need, not preemptively.
-- Decompose `library.ts` along resource lines (the proven `subsonic.ts` model) — **but only after** the retry/lock/error infra is unified — **F2/F44**.
 
-**LEAVE for the big-bang (or whenever the file is next touched):** the AIO single-stage image (its one-container simplicity is a real self-host feature), further orchestrator decomposition (`AudioPlaybackOrchestrator` is now ~1,640 LOC after the #614 extraction — F5 is superseded; keep extracting policies behind the component-test harness if it grows again, do **not** rewrite), routes-own-Prisma → repository layering (**F44**, only pays off folded into the error/retry unification), and the vibe-vocabulary/legacy-column changes (behavior changes needing eval + destructive migration, not refactors).
+**LEAVE for the big-bang (or whenever the file is next touched):** the AIO single-stage image (its one-container simplicity is a real self-host feature), further orchestrator decomposition (`AudioPlaybackOrchestrator` has about 1,380 lines, see F5; keep extracting policies behind the component-test harness if it grows again, do **not** rewrite), routes-own-Prisma → repository layering (**F44**, only pays off folded into the error/retry unification), and the vibe-vocabulary/legacy-column changes (behavior changes needing eval + destructive migration, not refactors).
 
 ### Two course-corrections
 

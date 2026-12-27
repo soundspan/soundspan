@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Lidify migration guide keeps your library.** The guide did not say how to move the database, so soundspan started empty. It now has a tested procedure for the All-in-One container and the split stack, and says which Lidify versions work. See [Migrating from Lidify](docs/MIGRATING_FROM_LIDIFY.md).
+
 ## [2.10.0] - 2026-12-26
 
 ### Added

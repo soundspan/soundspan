@@ -28,14 +28,19 @@ The page `/on-this-device`, the controls that save music, and the sign-out quest
 | `runtime.ts` | Composition for the browser. The only file that reads globals |
 | `library.ts` | State of the open account and the transfer queue |
 | `transferRunner.ts`, `transferPolicy.ts` | One transfer, and its decisions |
+| `updateLock.ts` | One lock for all tabs, so that no service worker update happens during a transfer |
 | `storage.ts`, `indexedDbStorage.ts` | Storage interface and its IndexedDB implementation |
+| `observedStorage.ts` | Reports every change of the saved files |
+| `types.ts` | Shared types |
 | `access.ts`, `scope.ts`, `accountKey.ts` | Offline access, scopes and the session marker |
 | `connection.ts` | Whether the server can be reached |
+| `firstIndex.ts` | Lets the player wait for the list of saved files after a launch |
 | `fileUrls.ts` | Object URLs for the player |
 | `offlineQueue.ts` | Next saved track in queue order |
 | `playOutbox.ts` | Waiting plays and their delivery |
 | `offlineArtwork.ts` | Covers for the player without a server |
-| `appShell.ts` | Asks the service worker to keep the offline page |
+| `artworkFiller.ts` | Saves covers |
+| `appShell.ts`, `workerRequest.ts` | Asks the service worker to keep the offline page, and the message it uses |
 | `support.ts` | Browser requirements |
 
 ## Targeted verification commands

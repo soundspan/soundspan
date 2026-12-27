@@ -57,7 +57,7 @@ if either regresses:
    OWASP info-disclosure risk; return a static curated message and log the raw
    error server-side instead. The authoritative file list and counts live in
    `LEAK_BASELINE` in `scripts/ci/check-route-error-canon.mjs`; this ratchet
-   spans both route and service modules.
+   also covers services, jobs, middleware and workers.
 
 Both baselines can only DECREASE: when you canonicalize a route, lower its
 baseline in that script; new route files start at zero. Full migration of every

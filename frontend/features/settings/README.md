@@ -4,7 +4,7 @@ Start-here guide for `frontend/features/settings`.
 
 ## Start Here
 
-1. Route entrypoints: `frontend/app/device/page.tsx`, `frontend/app/settings/page.tsx`
+1. Route entrypoints: `frontend/app/settings/page.tsx`, `frontend/app/admin/page.tsx`
 2. Primary tests and route entrypoints for this domain are listed below.
 3. Targeted verification commands:
 - `npm --prefix backend test -- --runInBand src/routes/__tests__/settingsDisplayNameCompat.test.ts src/routes/__tests__/systemSettingsRuntime.test.ts src/routes/__tests__/deviceLinkRuntime.test.ts`

@@ -9,7 +9,7 @@ graph TD
     Browser["Browser"]
     FE["frontend<br/>Next.js :3030"]
     BE["backend<br/>Express.js :3006"]
-    BW["backend-worker<br/>Express.js :3010<br/>(optional profile)"]
+    BW["backend-worker<br/>Node.js, health and metrics on :3010<br/>(optional profile)"]
     PG["PostgreSQL<br/>pgvector/pg16 :5432"]
     RD["Redis 7 :6379"]
     TD["tidal-streamer<br/>FastAPI :8585"]
@@ -28,6 +28,8 @@ graph TD
     BW --> RD
     BE -->|HTTP| TD
     BE -->|HTTP| YT
+    BW -->|"HTTP downloads"| TD
+    BW -->|"HTTP downloads"| YT
     AA --> PG
     AA --> RD
     BW -->|enqueue| VQ
@@ -48,8 +50,8 @@ graph TD
 | frontend                 | backend                 | WebSocket (Socket.IO, proxied by the custom server)                        | 3006                            | JWT (`handshake.auth.token`)                                                                                                  | Listen Together real-time sync                                                                        |
 | backend                  | PostgreSQL              | TCP (Prisma)                                                               | 5432                            | Connection string                                                                                                             | All persistent state                                                                                  |
 | backend                  | Redis                   | TCP                                                                        | 6379                            | None                                                                                                                          | Listen Together presence/state, OIDC flow state, cache, pub/sub, stream queues                        |
-| backend                  | tidal-streamer          | HTTP                                                                       | 8585                            | `x-internal-secret` (`INTERNAL_API_SECRET`); `/health` exempt                                                                 | TIDAL OAuth, search, stream extraction, downloads                                                     |
-| backend                  | ytmusic-streamer        | HTTP                                                                       | 8586                            | `x-internal-secret` (`INTERNAL_API_SECRET`); `/health` exempt                                                                 | YT Music OAuth, search, stream proxy, browse shelves; `/yt/*` pasted-URL preview/stream/download jobs; library album download jobs |
+| backend / backend-worker | tidal-streamer          | HTTP                                                                       | 8585                            | `x-internal-secret` (`INTERNAL_API_SECRET`); `/health` exempt                                                                 | TIDAL OAuth, search and stream extraction (backend); library downloads (worker role) |
+| backend / backend-worker | ytmusic-streamer        | HTTP                                                                       | 8586                            | `x-internal-secret` (`INTERNAL_API_SECRET`); `/health` exempt                                                                 | YT Music OAuth, search, stream proxy, browse shelves; `/yt/*` pasted-URL preview/stream/download jobs; library album download jobs |
 | backend-worker           | PostgreSQL              | TCP (Prisma)                                                               | 5432                            | Connection string                                                                                                             | Background job state                                                                                  |
 | backend-worker           | Redis                   | TCP                                                                        | 6379                            | None                                                                                                                          | Job queues (Bull/streams), scheduler claims                                                           |
 | audio-analyzer           | PostgreSQL              | TCP (direct)                                                               | 5432                            | Connection string                                                                                                             | Analysis results write                                                                                |
@@ -57,6 +59,9 @@ graph TD
 | backend / backend-worker | vibe-provider-dclap     | HTTP                                                                       | 8092                            | `x-internal-secret` (`INTERNAL_API_SECRET`)                                                                                   | Provider space identity plus text and audio embedding                                                 |
 | backend / backend-worker | peer soundspan instance | HTTPS (`/api/federation/v1`)                                               | 443                             | Scoped instance Bearer token                                                                                                  | Catalog sync, health checks, cover art, and audio streaming                                           |
 | backend                  | OIDC identity provider  | HTTPS                                                                      | 443                             | OIDC confidential client credentials                                                                                          | Provider discovery, authorization-code token exchange, and JWKS retrieval                             |
+| backend / backend-worker | Lidarr                  | HTTP/HTTPS                                                                 | Configured URL                  | API key                                                                                                                       | Download requests, queue status, release calendar and webhook setup. Lidarr calls back on `/api/webhooks/lidarr`     |
+| backend / backend-worker | Audiobookshelf          | HTTP/HTTPS                                                                 | Configured URL                  | API key                                                                                                                       | Audiobook catalog, covers, streaming and progress sync                                                |
+| backend / backend-worker | Soulseek network        | TCP (`slsk-client`)                                                        | Server and peer ports           | Soulseek username and password                                                                                                | Peer file search and downloads                                                                        |
 | OpenSubsonic client      | backend (`/rest`)       | HTTP/HTTPS                                                                 | 3006, or frontend proxy on 3030 | Local password, revocable `ssap_` app password, token digest, or API key                                                      | OpenSubsonic-compatible browse, state, and media operations                                           |
 
 ## Compose File Matrix
@@ -342,7 +347,7 @@ Keep `DATA_PATH` private to the YouTube Music sidecar. Each listener's OAuth and
 Each write replaces one file at mode `0600`. Client construction and refresh reject an incomplete pair. If the second write fails, the sidecar restores the previous token or removes the first-time token. A process crash between the two writes or a failed rollback can require reconnecting the account. The write lock is local to one process. Do not share the writable credential directory between independent writers.
 
 ```
-Browser → GET /api/ytmusic/proxy/:videoId
+Browser → GET /api/ytmusic/stream/:videoId (or /stream-public/:videoId)
   → backend → ytmusic-streamer:8586/proxy
     → ytmusic-streamer downloads the full track via yt-dlp (HLS)
       into a bounded LRU disk spool (256 MiB default), sharing one
@@ -368,12 +373,16 @@ Download endpoints (start/status/list/cancel) are admin-gated server-side (`requ
 
 ### Track Resolution Priority
 
-When a track needs playback, resolution follows this priority chain:
+With the default settings, resolution follows this priority chain:
 
 ```
 LOCAL Track.filePath → TIDAL (if user connected or account shared) → YouTube Music → Unplayable
 FEDERATED Track → owning peer stream proxy → local twin → mapped providers → Unplayable
 ```
+
+Administrators can change the order of the library, peers, TIDAL and YouTube
+Music with the **Playback Sources** setting
+(`SystemSettings.playbackSourceOrder`, default `library,peers,tidal,ytmusic`).
 
 The `TrackMapping` table bridges between local tracks and provider tracks.
 Mappings are populated lazily during gap-fill, playlist import, background
@@ -499,7 +508,7 @@ Scheduler (backend or backend-worker) → enrichment worker
   → writes enriched data to Artist/Album rows via Prisma
 ```
 
-Enrichment runs on a configurable schedule. `Artist.enrichmentStatus` tracks progress. `EnrichmentFailure` table tracks retry state for failed lookups.
+The worker checks for enrichment work every five seconds. While it finds nothing to do, the interval grows to at most five minutes. The interval is fixed in code. `Artist.enrichmentStatus` tracks progress. `EnrichmentFailure` table tracks retry state for failed lookups.
 
 The API and workers share `enrichment:state` in Redis 7. A progress update
 compares the stored snapshot with the one used to decide the change. A
@@ -557,6 +566,8 @@ Budget the sum of per-process limits across all replicas, including rollout over
 | Queue                  | Ownership      | Runtime contract                                                                                                                                     |
 | ---------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `album-download`       | backend-worker | Durable Bull queue with two attempts and exponential backoff. One processor per worker plus a renewable Redis claim serializes provider dispatch across replicas; claim contention is re-enqueued with a delay. |
+| `worker-artist-expansion` | backend-worker | Durable Bull queue that turns `Download all missing albums` of one artist into album downloads. Two attempts with exponential backoff, one job at a time per worker. |
+| `generic-import`       | backend-worker | Durable Bull queue for playlist imports. Three attempts with exponential backoff, two jobs at a time per worker. |
 | `song-download`        | backend-worker | Durable Bull queue for `song-download` and `song-save` jobs. Two attempts with exponential backoff, one job at a time per worker, and at most one job start every three seconds. A refusal that a retry cannot fix ends after one attempt. |
 | `scrobble-forwarding`  | backend-worker | Durable, per-user-rate-limited Bull queue for Last.fm and ListenBrainz. Four processors consume secret-free jobs with three bounded attempts; invalid credentials disable only the exact connection that failed. |
 | `release-lookup`       | backend-worker | Durable Bull queue with one job per listener, queued every six hours for active listeners and by a visit that finds no recent lookup. One attempt, one job at a time per worker, five minutes per job. Several workers can store the same releases safely. |
@@ -592,8 +603,7 @@ Coarse feature flags (`AUDIO_ANALYSIS_ENABLED`, `DISCOVERY_ENABLED`,
 `FEDERATION_ENABLED`, default `false`) gate both sides. `FEATURE_REQUESTS`
 gates `/api/requests` and the request-fulfillment reconciler. With a flag off, the API process mounts a disabled
 handler for the subsystem's routes (requests get `404` with
-`code: FEATURE_DISABLED`) and the worker process does not register its queues or
-schedules. Disabling federation also prevents identity initialization,
+`code: FEATURE_DISABLED`) and the worker process does not run its jobs. With `DISCOVERY_ENABLED=false`, the scheduler still registers the listener-suggestion, trending-chart and release-lookup jobs. The first two return at once, and no worker consumes the third. Disabling federation also prevents identity initialization,
 tombstone writes, peer sync/health work, and federated playback branches. The flags are exposed through Helm values (`config.features.*`, with
 `FEATURE_REQUESTS` as `config.features.requests`) and forwarded by the
 docker-compose files.
@@ -609,11 +619,15 @@ docker-compose files.
 
 | Job                                         | Schedule                 | Purpose                                                                                      |
 | ------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------- |
-| Audio hash backfill (`audio-hash-backfill`) | Startup one-shot         | Fills missing durable audio hashes in bounded pages without blocking startup.                |
+| Library scan (`library-auto-sync`) | Hourly, no startup run | Queues a full scan of the music folder while `Auto sync library` is on. Skips its turn when another full scan waits or runs. |
+| Data integrity check (`data-integrity-check`) | Startup and daily repeat | Removes expired discovery exclusions, orphaned discovery, album and artist rows and old download jobs, and merges duplicate artists. |
+| Catalog retention (`catalog-retention-sweep`) | Startup and hourly repeat | Deletes unused catalog albums after `CATALOG_RETENTION_DAYS` (default `180`). |
+| Audio hash backfill (`track-audio-hash-backfill`) | Startup one-shot         | Fills missing durable audio hashes in bounded pages without blocking startup.                |
+| Loudness backfill (`track-loudness-backfill`) | Startup, then every six hours | Queues loudness measurement for tracks that have none, in batches of `LOUDNESS_BACKFILL_BATCH_SIZE`. |
 | Track removal purge (`track-removal-purge`) | Startup and daily repeat | Permanently deletes soft-removed tracks after `TRACK_REMOVAL_RETENTION_DAYS` (default `90`). |
 | Remote album MusicBrainz match (`remote-album-mbid-resolution`) | 10 minutes after startup, then hourly | Stores a confident MusicBrainz release-group match in `Album.matchedRgMbid` for placeholder `remote:` albums that hold liked streaming songs, 25 albums per run. The album's own `rgMbid` never changes, Various Artists albums are skipped, unmatched albums are checked again after seven days, and matched albums after thirty days. |
 
-The worker process runs an event-loop stall watchdog (`services/workerEventLoopMonitor.ts`): its `/health/live` endpoint answers unconditionally, so a liveness-probe timeout always means the single-threaded event loop was blocked. Attribution has two paths: stalls the loop recovers from are logged by a `monitorEventLoopDelay` sampler naming the active Bull jobs (threshold `WORKER_EVENT_LOOP_WARN_MS`, default 1s); stalls that end in a kubelet kill can never reach that sampler (a pegged loop runs no timers), so the heavy queues (`worker-scheduler`, `library-scan`) log an unconditional `job-start` breadcrumb whose final occurrence before death names the culprit.
+The worker process runs an event-loop stall watchdog (`services/workerEventLoopMonitor.ts`): its `/health/live` endpoint answers unconditionally, so a liveness-probe timeout always means the single-threaded event loop was blocked. Attribution has two paths: stalls the loop recovers from are logged by a `monitorEventLoopDelay` sampler naming the active Bull jobs (threshold `WORKER_EVENT_LOOP_WARN_MS`, default 1s); stalls that end in a kubelet kill can never reach that sampler (a pegged loop runs no timers), so the heavy queues (`worker-scheduler`, `worker-scheduler-maintenance`, `library-scan`, `album-download`) log a `job-start` line for every job. The last such line before death names the culprit. The line has the level `info`. Production uses the level `warn` by default, so set `LOG_LEVEL=info` on the worker to see it.
 
 ## Key Runtime Boundaries
 

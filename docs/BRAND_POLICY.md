@@ -50,7 +50,7 @@ These colors are functional and independent from the brand palette:
 
 | Role | Hex | Notes |
 |------|-----|-------|
-| AI features | `#a855f7` | Purple — used for AI/smart features only |
+| AI features | `#2323ff` | Electric blue — used for AI/smart features only |
 | Success | `#22c55e` | Functional status |
 | Warning | `#f59e0b` | Functional status (amber, not brand) |
 | Error | `#ef4444` | Functional status |

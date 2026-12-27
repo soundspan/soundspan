@@ -4,7 +4,7 @@ Start-here guide for `frontend/features/album`.
 
 ## Start Here
 
-1. Route entrypoints: `frontend/app/album/[id]/page.tsx`, `frontend/app/artist/[id]/page.tsx`
+1. Route entrypoint: `frontend/app/album/[id]/page.tsx`
 2. Primary tests and route entrypoints for this domain are listed below.
 3. Targeted verification commands:
 - `npm --prefix backend test -- --runInBand src/routes/__tests__/artistsRuntime.test.ts`
@@ -12,7 +12,7 @@ Start-here guide for `frontend/features/album`.
 
 ## Provider track matching
 
-The album and artist views share [provider availability](../../hooks/useProviderStatus.ts) and [matching](../../hooks/useProviderMatches.ts) for the signed-in listener. TIDAL requires a personal connection. YouTube Music also supports public matching. A visit can reuse a positive status for 60 seconds or an unavailable result for five seconds. Inactive matches expire after one minute. Leaving a view cancels work that has no other observer.
+The album and artist views share [provider availability](../../hooks/useProviderStatus.ts) and [matching](../../hooks/useProviderMatches.ts) for the signed-in listener. TIDAL requires a personal connection, unless an admin shares one account with all users. YouTube Music also supports public matching. A visit can reuse a positive status for 60 seconds or an unavailable result for five seconds. Inactive matches expire after one minute. Leaving a view cancels work that has no other observer.
 
 Peer tracks always use their owning server. Discovery albums may include preview paths. Other albums and artist top tracks exclude local files. A known album also excludes an artist top track. Each provider skips recordings with a valid identity on that service.
 
@@ -27,6 +27,7 @@ Matching examines up to 10,000 positions, the library page ceiling. Both provide
 | `albumPlayback.ts` | playback mapping |
 | `components/AlbumActionBar.tsx` | components |
 | `components/AlbumHero.tsx` | components |
+| `components/AlbumSaveToDevice.tsx` | components |
 | `components/SimilarAlbums.tsx` | components |
 | `components/TrackList.tsx` | components |
 | `hooks/useAlbumActions.ts` | hooks |
