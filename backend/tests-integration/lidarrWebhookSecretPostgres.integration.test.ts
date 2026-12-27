@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { Client } from "pg";
 import { prisma } from "../src/utils/db";
 import { decrypt, encrypt } from "../src/utils/encryption";
@@ -55,6 +56,14 @@ function damagedSecret(): string {
     );
     expect(() => decrypt(damaged)).toThrow();
     return damaged;
+}
+
+/** Encrypt as Lidify did: AES-256-CBC with the first 32 characters of the key. */
+function lidifySecret(secret: string, key: string): string {
+    const iv = crypto.randomBytes(16);
+    const cipher = crypto.createCipheriv("aes-256-cbc", key.slice(0, 32), iv);
+    const encrypted = Buffer.concat([cipher.update(secret), cipher.final()]);
+    return `${iv.toString("hex")}:${encrypted.toString("hex")}`;
 }
 
 /** The address and the secret of each webhook that Lidarr received. */
@@ -116,6 +125,25 @@ describeWithPostgres("Lidarr webhook secret on PostgreSQL", () => {
             { host: "first", secret },
             { host: "first", secret },
         ]);
+    });
+
+    it("keeps a secret from Lidify when the encryption key is the same", async () => {
+        const key = process.env.SETTINGS_ENCRYPTION_KEY!;
+        await seed(lidifySecret("from-lidify", key));
+        await setUpLidarrWebhook();
+
+        expect(sentToLidarr()).toEqual([
+            { host: "first", secret: "from-lidify" },
+        ]);
+    });
+
+    it("replaces a secret from Lidify when the encryption key changed", async () => {
+        await seed(lidifySecret("from-lidify", "another-key-".repeat(3)));
+        await setUpLidarrWebhook();
+
+        const [{ secret }] = sentToLidarr();
+        expect(secret).toMatch(/^[0-9a-f]{64}$/);
+        expect(decrypt((await storedSecret())!)).toBe(secret);
     });
 
     it.each([
