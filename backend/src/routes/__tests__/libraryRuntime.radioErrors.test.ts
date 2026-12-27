@@ -1360,6 +1360,10 @@ describe("library catalog list runtime coverage", () => {
         await radioHandler(moodReq, moodRes);
         expect(moodRes.statusCode).toBe(200);
         expect(moodRes.body.tracks[0].id).toBe("mood-1");
+        expectRadioPoolSample(4, {
+            analysisStatus: "completed",
+            OR: expect.any(Array),
+        });
 
         mockRadioPoolSample("mood-2");
         mockTrackFindMany

@@ -110,12 +110,14 @@ describeWithPostgres("search relevance PostgreSQL behavior", () => {
     );
 
     it.each([
-        ["full text", "radiohead"],
-        ["the typo fallback", "radiohed"],
-    ])("finds an artist by %s", async (_by, query) => {
+        // Only the full-text query labels a local artist with its source.
+        ["full text", "radiohead", "local"],
+        ["the typo fallback", "radiohed", undefined],
+    ])("finds an artist by %s", async (_by, query, source) => {
         const [artist] = await searchService.searchArtists({ query });
 
         expect(artist).toMatchObject({ id: ARTIST_ID, name: "Radiohead" });
+        expect(artist.source).toBe(source);
         expect(artist.rank).toBeGreaterThan(0);
     });
 

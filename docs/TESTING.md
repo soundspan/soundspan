@@ -113,7 +113,7 @@ The `verify:ci` and `verify:python` shortcuts use a single Python interpreter.
 
 Run `npm run check:raw-sql:test` and `npm run check:raw-sql` after `npm run setup:ci`.
 The check parses every production script under `backend/src`.
-It compares each `$queryRaw` and `$executeRaw` call with [`scripts/ci/raw-sql-sites.json`](../scripts/ci/raw-sql-sites.json).
+It compares each use of a `$queryRaw` or `$executeRaw` method name with [`scripts/ci/raw-sql-sites.json`](../scripts/ci/raw-sql-sites.json).
 That file lists the approved functions and their call counts under the names of the entries in [`AGENTS.md`](../AGENTS.md#repository-specific-rules).
 
 The check fails on:

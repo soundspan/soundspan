@@ -45,36 +45,9 @@ function prismaReceiver(target, names) {
     throw new Error("Excessive nesting in federation SQL receiver");
 }
 
-function isAccess(parent) {
-    return (
-        ts.isPropertyAccessExpression(parent) ||
-        ts.isElementAccessExpression(parent) ||
-        ts.isBindingElement(parent)
-    );
-}
-
-/** Step over casts and parentheses, as in `client["name" as const]`. */
-function usedBy(node) {
-    let parent = node.parent;
-    for (let depth = 0; depth < 32; depth++) {
-        if (
-            !ts.isParenthesizedExpression(parent) &&
-            !ts.isAssertionExpression(parent) &&
-            !ts.isSatisfiesExpression(parent) &&
-            !ts.isNonNullExpression(parent)
-        )
-            return parent;
-        parent = parent.parent;
-    }
-    throw new Error("Excessive nesting around a raw SQL name");
-}
-
-/** Return the raw SQL method that a syntax node names, or null. */
+/** Return the raw SQL method that an identifier or string literal spells, or null. */
 export function rawSqlMethod(node) {
-    const named =
-        ts.isIdentifier(node) ||
-        (ts.isStringLiteralLike(node) && isAccess(usedBy(node)));
-    if (!named) return null;
+    if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return null;
     return /^\$(?:query|execute)Raw(?:Unsafe|Typed)?$/.test(node.text)
         ? node.text
         : null;
@@ -92,7 +65,12 @@ export function isTypeSyntax(node) {
 function sqlReference(node, names) {
     const parent = node.parent;
     if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return false;
-    if (node.text === "raw" && isAccess(parent)) {
+    const access =
+        ts.isPropertyAccessExpression(parent) ||
+        ts.isElementAccessExpression(parent) ||
+        ts.isBindingElement(parent);
+    if (!access && !ts.isIdentifier(node)) return false;
+    if (node.text === "raw" && access) {
         const target = ts.isBindingElement(parent)
             ? parent.parent.parent.initializer
             : parent.expression;

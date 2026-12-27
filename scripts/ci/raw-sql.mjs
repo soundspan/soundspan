@@ -36,7 +36,10 @@ function lineOf(source, node) {
     return source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
 }
 
-/** Find each raw SQL reference with the named function around it. */
+/**
+ * Find each raw SQL reference with the named function around it. A string that
+ * is exactly a method name counts too, because code can call through it.
+ */
 export function findRawSql(file, text) {
     const source = parseScript(file, text);
     const found = [];
@@ -45,7 +48,8 @@ export function findRawSql(file, text) {
         const { node, owner: outer } = pending.pop();
         if (isTypeSyntax(node)) continue;
         const owner = functionName(node) ?? outer;
-        const method = moduleName(node) === "pg" ? "pg" : rawSqlMethod(node);
+        const loadsPg = /^pg(?:\/|$)/.test(moduleName(node) ?? "");
+        const method = loadsPg ? "pg" : rawSqlMethod(node);
         if (method) found.push({ owner, method, line: lineOf(source, node) });
         ts.forEachChild(node, (child) => {
             pending.push({ node: child, owner });

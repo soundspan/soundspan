@@ -16,7 +16,7 @@ function review(sources, sites = list) {
 
 test("accepts listed calls, type names, comments and plain text", () => {
     const quiet =
-        '// prisma.$executeRaw\ntype T = Pick<Client, "$queryRaw">; const note = "$queryRaw";';
+        '// prisma.$executeRaw\ntype T = Pick<Client, "$queryRaw">; const note = "uses $queryRaw";';
     assert.deepEqual(
         review({ [file]: code, "backend/src/other.ts": quiet }),
         [],
@@ -64,7 +64,8 @@ test("finds computed access, destructuring and renamed methods", () => {
     for (const text of [
         "client['$executeRaw']`SQL`",
         'client["$queryRawUnsafe" as const](sql)',
-        'client[("$queryRaw")]`SQL`',
+        'client[typed ? "$queryRawTyped" : other](sql)',
+        'const name = "$queryRaw"; client[name](sql)',
         "const { $queryRaw: q } = client",
         "const q = client.$queryRawTyped",
         "client.$queryRaw<Row[]>`SQL`",
@@ -96,6 +97,7 @@ test("allows pg only in backup and restore", () => {
         'const { Client } = require("pg");',
         'const pg = await import("pg");',
         'import pg = require("pg");',
+        'const Client = require("pg/lib/client");',
         'export { Client } from "pg";',
     ];
     for (const text of imports) {
