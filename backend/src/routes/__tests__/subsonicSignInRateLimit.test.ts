@@ -135,7 +135,9 @@ async function failSignIns(count: number, params: Params): Promise<void> {
 
 /** Waits until a mock has run, and until the code after it has continued. */
 async function untilCalls(mock: jest.Mock, count: number): Promise<void> {
+    const deadline = Date.now() + 3_000;
     while (mock.mock.calls.length < count) {
+        if (Date.now() > deadline) throw new Error("The mock did not run");
         await new Promise((resolve) => setImmediate(resolve));
     }
     await new Promise((resolve) => setImmediate(resolve));
@@ -174,6 +176,10 @@ describe("Subsonic sign-in rate limit", () => {
     afterAll((done) => {
         server.close(done);
         server.closeAllConnections();
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
     });
 
     beforeEach(() => {
@@ -421,15 +427,17 @@ describe("Subsonic sign-in rate limit", () => {
         );
         const stalled = signIn(wrongPassword);
         await untilCalls(findUser, 1);
-        jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] });
+        jest.useFakeTimers({ doNotFake: ["Date", "nextTick", "setImmediate"] });
         try {
             const other = signIn({ ...rightPassword, u: "bob" });
+            // Report a timeout here, not a closed socket after the test.
+            other.catch(() => undefined);
+            stalled.catch(() => undefined);
             await untilCalls(comparePassword, 1);
             jest.advanceTimersByTime(5_000);
 
             expect((await other).status).toBe("ok");
         } finally {
-            jest.useRealTimers();
             finishStalled(null);
         }
         expect((await stalled).error?.code).toBe(WRONG_CREDENTIALS);

@@ -229,12 +229,13 @@ describe("Redis rate-limit store", () => {
         },
     );
 
-    it("reads fallback hits while Redis accepts reads but no writes", async () => {
+    it("adds fallback hits while Redis accepts reads but no writes", async () => {
+        let sharedHits = 0;
         const { store } = createRedisRateLimitOptions("auth", {
             client: {
                 isReady: true,
                 sendCommand: async (args) => {
-                    if (args.length === 4) return [0, 0];
+                    if (args.length === 4) return [sharedHits, 30_000];
                     throw new Error("MISCONF Redis cannot write");
                 },
             },
@@ -250,6 +251,10 @@ describe("Redis rate-limit store", () => {
 
         await expect(store.get("client-1")).resolves.toMatchObject({
             totalHits: 1,
+        });
+        sharedHits = 29;
+        await expect(store.get("client-1")).resolves.toMatchObject({
+            totalHits: 30,
         });
     });
 

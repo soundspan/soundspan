@@ -139,6 +139,19 @@ function parseCounterReply(
     return { totalHits, resetTime: new Date(Date.now() + ttlMs) };
 }
 
+function addCounters(
+    shared: IncrementResponse,
+    local: ClientRateLimitInfo | undefined,
+): ClientRateLimitInfo | undefined {
+    if (shared.totalHits === 0) return local;
+    if (!local) return shared;
+    const resetTimes = [shared.resetTime, local.resetTime].map(Number);
+    return {
+        totalHits: shared.totalHits + local.totalHits,
+        resetTime: new Date(Math.max(...resetTimes)),
+    };
+}
+
 function describeError(error: unknown): string {
     return String(error);
 }
@@ -328,7 +341,7 @@ class RedisRateLimitStore implements ReadableRateLimitStore {
 
     /**
      * Reads a counter without counting a hit. Redis can answer reads while it
-     * rejects writes, so hits that only the fallback holds count as well.
+     * rejects writes. Each hit is in Redis or in the fallback, so add them up.
      */
     async get(key: string): Promise<ClientRateLimitInfo | undefined> {
         if (this.windowMs === null) {
@@ -344,8 +357,7 @@ class RedisRateLimitStore implements ReadableRateLimitStore {
                 prefixedKey,
             ]);
             const shared = parseCounterReply(reply, 0);
-            if (shared.totalHits > (local?.totalHits ?? 0)) return shared;
-            return local;
+            return addCounters(shared, local);
         } catch (error) {
             if (!this.memoryStore) throw error;
             this.reportFailure(error);
