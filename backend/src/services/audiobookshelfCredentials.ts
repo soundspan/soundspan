@@ -17,6 +17,15 @@ export type AudiobookshelfCredentialsResult =
 
 type SystemSettings = Awaited<ReturnType<typeof getSystemSettings>>;
 
+/**
+ * Removes the characters that no HTTP header can carry, such as a line break
+ * from a wrapped paste. axios drops them too, but `fetch` throws an error that
+ * repeats the whole key, and callers log that error.
+ */
+function cleanApiKey(apiKey: string): string {
+    return apiKey.replace(/[^\t\x20-\x7e\x80-\xff]+/g, "").trim();
+}
+
 function toCredentials(
     source: AudiobookshelfCredentials["source"],
     url: string,
@@ -24,7 +33,11 @@ function toCredentials(
 ): AudiobookshelfCredentialsResult {
     return {
         ok: true,
-        credentials: { baseUrl: url.replace(/\/$/, ""), apiKey, source },
+        credentials: {
+            baseUrl: url.replace(/\/$/, ""),
+            apiKey: cleanApiKey(apiKey),
+            source,
+        },
     };
 }
 
