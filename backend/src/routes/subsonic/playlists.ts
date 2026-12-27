@@ -440,13 +440,10 @@ export async function handleCreatePlaylist(
     }
 }
 
+/** Accepts whole numbers only: a partial match would remove another song. */
 function parseRemovalIndexes(rawIndexes: string[]): number[] {
     return Array.from(
-        new Set(
-            rawIndexes
-                .map((value) => Number.parseInt(value, 10))
-                .filter((value) => Number.isInteger(value) && value >= 0),
-        ),
+        new Set(rawIndexes.filter((value) => /^\d+$/.test(value)).map(Number)),
     );
 }
 

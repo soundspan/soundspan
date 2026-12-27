@@ -335,6 +335,10 @@ describe("subsonic branch coverage focused handlers", () => {
     });
 
     it("skips deleteMany in updatePlaylist when remove indices are invalid", async () => {
+        mockPlaylistItemFindMany.mockResolvedValueOnce([
+            { id: "item-1" },
+            { id: "item-2" },
+        ]);
         await handleUpdatePlaylist(
             buildReq({
                 playlistId: "pl-playlist-1",

@@ -204,12 +204,15 @@ describeWithPostgres("Subsonic playlist song indexes", () => {
         ]);
     });
 
-    it("ignores an index past the songs that a client can see", async () => {
+    it.each([
+        ["past the visible songs", [VISIBLE.length, MIXED_LAYOUT.length - 1]],
+        ["that is not a whole number", ["1.2", "1x", "-1", "x", ""]],
+    ])("ignores an index %s", async (_case, songIndexToRemove) => {
         const id = await createPlaylist(MIXED_LAYOUT);
 
         await callRest("updatePlaylist", {
             playlistId: `pl-${id}`,
-            songIndexToRemove: [VISIBLE.length, MIXED_LAYOUT.length - 1],
+            songIndexToRemove,
         });
 
         expect(await storedLayout(id)).toEqual(MIXED_LAYOUT);

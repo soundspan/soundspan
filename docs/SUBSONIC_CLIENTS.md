@@ -75,7 +75,7 @@ Notes:
 5. Symfonium prefers the structured `getLyricsBySongId` extension when advertised.
 6. DSub2000 and play:Sub apply gain from file tags on cached audio rather than the OpenSubsonic `replayGain` API fields.
 7. Subscribe, unsubscribe and refresh in soundspan. How positions sync depends on the client: see [Podcasts](#podcasts).
-8. A `maxBitRate` below 192 selects 128 kbps, 192 to 319 selects 192 kbps, and 320 or more selects 320 kbps. A file that is already at or below the selected bitrate is sent unchanged. Without `maxBitRate`, or with `format=raw`, the client gets the original file.
+8. A `maxBitRate` below 192 selects 128 kbps, 192 to 319 selects 192 kbps, and 320 or more selects 320 kbps. A file that is already at or below the selected bitrate is sent unchanged, except after a seek with `timeOffset`. Without `maxBitRate`, with `maxBitRate=0`, or with `format=raw`, the client gets the original file.
 9. Clients see the library and linked-server songs of a playlist. TIDAL and YouTube Music songs stay in the playlist, but only soundspan shows them. Public playlists of other users open read-only.
 
 Client capability columns are compiled from each client's documentation, changelogs, and release notes at the versions listed; re-check them when a client ships a major release.
