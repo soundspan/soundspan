@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Helm chart: `config.audiobookshelfToken` reaches the backend and the worker in all deployment modes. The chart set a variable that soundspan does not read. A Secret with the key `AUDIOBOOKSHELF_TOKEN` keeps working. Read [what to check before you upgrade](docs/UPGRADING.md#unreleased-the-audiobookshelf-setting-of-the-helm-chart) (#1306).
+- `scripts/k8s-rollout-slo-check.sh` finds repeated skips of scheduled jobs. It searched for text that the backend never logs, so this part of the check always passed (#1306).
+- The install example for separate API and worker pods in the chart README renders (#1306).
+
 ## [2.10.0] - 2026-12-26
 
 ### Added
