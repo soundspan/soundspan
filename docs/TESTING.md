@@ -86,7 +86,7 @@ These scripts intentionally run outside Jest because they are operator diagnosti
 ### Frontend component tests
 
 - `*.component.test.ts` under `frontend/tests/component/`.
-- Run `npm --prefix frontend run test:component` with Node.js 24 from `.nvmrc`; the command fails fast with upgrade guidance on an older runtime.
+- Run `npm --prefix frontend run test:component` with the Node.js version from `.nvmrc`; the command fails fast with upgrade guidance on a runtime older than Node.js 24.
 - Use Node test runner with module-mock support and the existing `tsx` loader path.
 
 ## What to Test
