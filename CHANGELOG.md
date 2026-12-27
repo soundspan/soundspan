@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Audiobook covers in the library follow the same rules as audiobook sync and playback to select the Audiobookshelf server and API key. With an API key from `AUDIOBOOKSHELF_API_KEY` and no key in the admin settings, soundspan sent that key to the server URL in the admin settings, which is `http://localhost:13378` by default. These covers are also no longer requested while Audiobookshelf is turned off.
+- Audiobook covers load when the Audiobookshelf server and API key come only from `AUDIOBOOKSHELF_URL` and `AUDIOBOOKSHELF_API_KEY`. The audiobook pages and the audiobook sync used only the admin settings for covers. While Audiobookshelf is turned off, soundspan does not request covers from it. Saved covers and covers of linked servers still load.
 
 ## [2.10.0] - 2026-12-26
 
