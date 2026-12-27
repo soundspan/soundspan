@@ -24,7 +24,7 @@ npm --prefix backend run test:coverage
 ### Frontend
 
 ```bash
-# Unit tests (Node test runner, requires Node 24+)
+# Unit tests (Node test runner, use the version in .nvmrc)
 npm --prefix frontend run test:unit
 
 # Component tests

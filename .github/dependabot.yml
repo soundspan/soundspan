@@ -41,11 +41,11 @@ updates:
           - minor
           - patch
     ignore:
-      # Runtime images + CI are node:24 (backend/frontend/AIO Dockerfiles,
+      # Runtime images + CI are node:26 (backend/frontend/AIO Dockerfiles,
       # setup-node). @types/node majors ride along with the base-image move,
-      # not ahead of it — types-25 lets Node-25-only APIs typecheck and then
-      # crash on the node:24 images (Dependabot #181). Raise together with
-      # the image bump.
+      # not ahead of it — types newer than the runtime let missing APIs
+      # typecheck and then crash on the images (Dependabot #181). Raise
+      # together with the image bump.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
       # ts-jest 29.4.12 peers `typescript >=4.3 <7`, so TS 7 is
@@ -66,7 +66,7 @@ updates:
           - minor
           - patch
     ignore:
-      # Runtime images + CI are node:24. Keep declarations aligned with that
+      # Runtime images + CI are node:26. Keep declarations aligned with that
       # runtime; move this ceiling with the coordinated Node image upgrade.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
