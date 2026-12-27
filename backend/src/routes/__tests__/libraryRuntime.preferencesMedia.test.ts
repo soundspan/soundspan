@@ -2055,6 +2055,7 @@ describe("library catalog list runtime coverage", () => {
                 }),
             );
         mockGetSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://ab.example",
             audiobookshelfApiKey: "token-123",
         });
@@ -2103,6 +2104,7 @@ describe("library catalog list runtime coverage", () => {
                 statusText: "Not Found",
             } as any);
         mockGetSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://ab.example",
             audiobookshelfApiKey: "token-456",
         });
