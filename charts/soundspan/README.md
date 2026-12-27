@@ -697,9 +697,11 @@ You can inject additional values with:
 - `backendWorker.env` for direct key/value pairs
 - `backendWorker.envFrom` for Secret/ConfigMap `envFrom`
 
-### GPU Acceleration
+### GPU Reservation
 
-For audio analysis with NVIDIA GPU:
+The published images analyze on the CPU, so a GPU does not make analysis faster
+(see [GPU support](../../docs/ADVANCED_ANALYSIS_AND_GPU.md#gpu-support)). These
+values only reserve an NVIDIA GPU for the pod.
 
 Requires the [NVIDIA device plugin](https://github.com/NVIDIA/k8s-device-plugin)
 on the cluster. Enabling GPU adds an `nvidia.com/gpu: <count>` resource limit
