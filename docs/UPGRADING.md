@@ -146,6 +146,27 @@ Anything not listed: drop-in.
 
 ---
 
+## Unreleased: Lidarr webhook
+
+**Who this affects:** everyone who uses Lidarr.
+
+soundspan rejected the calls of the webhook that it set up in Lidarr, because the
+webhook had no secret. New installs could not create the webhook at all. Finished
+downloads were found only by the regular check. soundspan now creates the secret
+and sends it to Lidarr.
+
+1. If your Lidarr is older than 2.9.4, update it. It cannot send the secret. The
+   first stable version that can is 2.9.6.
+2. If you set `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true`, remove it and restart
+   soundspan. While it is set, soundspan does not create a secret.
+3. Open **Admin** → **Download Services** and save the settings, even if nothing
+   changed. This creates or updates the webhook.
+
+A secret that you set yourself stays valid, unless Lidarr cannot send it: it must
+have at most 1024 ASCII characters and no spaces at the start or end.
+`GET /api/system-settings` does not return `lidarrWebhookSecret` anymore. See
+[The webhook](INTEGRATIONS.md#the-webhook).
+
 ## Unreleased: Docker Compose passes every documented setting
 
 **Who this affects:** everyone who uses `docker-compose.yml` or
@@ -1078,10 +1099,10 @@ and queue library scans. It now returns **401** until a secret is configured
 (fail closed). `GET /api/webhooks/lidarr/verify` and the Lidarr-disabled 202
 short-circuit are unchanged.
 
-**Action required:** set a webhook secret in System Settings → Lidarr and add
-the same value as an `x-webhook-secret` header on Lidarr's webhook connection.
-If you cannot do that yet, set `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` to
-restore the legacy behavior (not recommended).
+**Action required:** follow
+[Unreleased: Lidarr webhook](#unreleased-lidarr-webhook). Versions before it have
+no setting for the secret on the settings page. If you cannot do that yet, set
+`LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` to restore the legacy behavior (not recommended).
 
 Also in this release (no action needed): `ADMIN_RESET_PASSWORD` emergency
 recovery previously never matched the admin user (role-case bug) — it now works;
@@ -1215,9 +1236,8 @@ external Lidarr imports still show up automatically. The endpoint still works
 without a secret, but each unauthenticated call now logs a loud warning.
 
 **Strongly recommended.** Set a **webhook secret** so the endpoint is
-authenticated: add `lidarrWebhookSecret` in System Settings, then add the same
-value as an `x-webhook-secret` header on the soundspan webhook connection in
-Lidarr (Settings → Connections). Once set, the webhook is fail-closed (a
+authenticated. Follow [Unreleased: Lidarr webhook](#unreleased-lidarr-webhook):
+soundspan creates the secret and sends it to Lidarr. Once set, the webhook is fail-closed (a
 missing/wrong secret is rejected `401`). Until then it remains open but
 throttled.
 

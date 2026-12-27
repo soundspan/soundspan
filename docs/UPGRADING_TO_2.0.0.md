@@ -100,8 +100,9 @@ requests.
 `POST /api/webhooks/lidarr` now returns 401 when no webhook secret is
 configured.
 
-1. Set the webhook secret in system settings.
-2. Configure the same secret in Lidarr.
+1. Update to a version that creates the secret for you. See
+   [Unreleased: Lidarr webhook](UPGRADING.md#unreleased-lidarr-webhook).
+2. Save the Lidarr settings in soundspan.
 3. `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` is a temporary escape hatch
    only.
 

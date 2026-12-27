@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Radio starts faster in large libraries.** Mood, decade and all-songs radio, and workout radio for analyzed songs, pick songs through an index instead of a random sort of all matches. The picks use the same method as `Shuffle` and discovery radio (#1308).
 - **Newer base for the images.** The All-in-One, backend and frontend images use Debian 13. The audio analyzer and the All-in-One image run Python 3.14, NumPy 2 and Essentia 2.1b6.dev1438. Existing analysis and vibe data stay valid, and nothing is analyzed again. The All-in-One image also moves from Redis 7.0 to 8.0. Read [how to go back to an earlier version](docs/UPGRADING.md#unreleased-debian-13-images) before you downgrade it.
+- `GET /api/system-settings` does not return `lidarrWebhookSecret` anymore.
 
 ### Fixed
 
@@ -41,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **No proxy warning from the metrics endpoint.** The default proxy setting no longer logs `ERR_ERL_PERMISSIVE_TRUST_PROXY` on a scrape (#1303).
 
 - Audiobook covers in the library follow the same rules as audiobook sync and playback to select the Audiobookshelf server and API key. With an API key from `AUDIOBOOKSHELF_API_KEY` and no key in the admin settings, soundspan sent that key to the server URL in the admin settings, which is `http://localhost:13378` by default. These covers are also no longer requested while Audiobookshelf is turned off.
+- **Lidarr can report downloads again.** soundspan rejected every call of the webhook that it set up in Lidarr, and new installs could not create the webhook at all. Saving the Lidarr settings now creates a secret and sends it to Lidarr, and the setup wizard does the same. Existing installs must [save the Lidarr settings once](docs/UPGRADING.md#unreleased-lidarr-webhook). Lidarr 2.9.4 or later is needed (#1322).
 - **Albums imported by Lidarr show up without its webhook.** When the webhook did not arrive, soundspan marked the download as completed but did not scan the library. With `Auto sync library` off, the album stayed missing. The download check, which runs every 2 minutes, now also requests the scan. An import that arrives about 15 minutes after the download started no longer counts as failed (#1323).
 - **Discover Weekly no longer waits for one slow album.** This applies to `DISCOVERY_MODE=legacy`. After 30 minutes, soundspan builds the playlist from the albums that it has. When no album arrives within 60 minutes, or a batch is still open after 2 hours, the batch is marked as failed (#1323).
 - Audiobook covers load when the Audiobookshelf server and API key come only from `AUDIOBOOKSHELF_URL` and `AUDIOBOOKSHELF_API_KEY`. The audiobook pages and the audiobook sync used only the admin settings for covers. While Audiobookshelf is turned off, soundspan does not request covers from it. Saved covers and covers of linked servers still load.

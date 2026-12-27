@@ -8,7 +8,6 @@ import { EnvFileSyncSkippedError, writeEnvFile } from "../utils/envWriter";
 import { invalidateSystemSettingsCache } from "../utils/systemSettings";
 import { encrypt, decrypt } from "../utils/encryption";
 import { ENCRYPTED_SETTINGS_COLUMNS } from "../utils/encryptedColumns";
-import { BRAND_NAME, BRAND_SLUG } from "../config/brand";
 import { getAdminConnectionReply } from "../services/adminConnectionTest";
 import {
     InvalidTidalTokenResponse,
@@ -34,6 +33,10 @@ import {
 } from "../services/tidalSharingSettings";
 import { testSoulseekCredentials } from "../services/soulseek/slskSession";
 import { testLastFmKey } from "../services/lastfmKeyTest";
+import {
+    isSendableSecret,
+    setUpLidarrWebhook,
+} from "../services/lidarr/lidarrWebhookSetup";
 import {
     connectionTests,
     connectionReplies,
@@ -62,8 +65,6 @@ function logConnectionFailure(provider: string, error: unknown) {
     return failure;
 }
 
-const WEBHOOK_NAME_ALIASES = [BRAND_NAME];
-const WEBHOOK_URL_ALIASES = [BRAND_SLUG];
 /** Shared validation message for admin outbound connection-test URLs. */
 const ADMIN_TEST_URL_ERROR = "Use a permitted HTTP(S) service URL";
 
@@ -89,7 +90,15 @@ const systemSettingsSchema = z.object({
     lidarrEnabled: z.boolean().optional(),
     lidarrUrl: z.string().url().optional().or(z.literal("")),
     lidarrApiKey: z.string().nullable().optional(),
-    lidarrWebhookSecret: z.string().nullable().optional(),
+    lidarrWebhookSecret: z
+        .string()
+        .trim()
+        .refine(
+            (secret) => secret === "" || isSendableSecret(secret),
+            "Use up to 1024 ASCII characters",
+        )
+        .nullable()
+        .optional(),
 
     // AI Services
     openaiEnabled: z.boolean().optional(),
@@ -255,6 +264,17 @@ function passwordChanged({ soulseekPassword }: SystemSettingsUpdate) {
     return soulseekPassword !== undefined && soulseekPassword !== "";
 }
 
+// An API client can send one Lidarr field alone. "" means no change. The setup
+// itself skips a Lidarr that is off or not complete.
+function affectsLidarrWebhook(data: SystemSettingsUpdate): boolean {
+    return [
+        data.lidarrEnabled,
+        data.lidarrUrl,
+        data.lidarrApiKey,
+        data.lidarrWebhookSecret,
+    ].some((value) => value !== undefined && value !== "");
+}
+
 function buildEnvironmentUpdate(
     data: SystemSettingsUpdate,
     effectiveSecret: EffectiveSecret,
@@ -304,7 +324,8 @@ function buildEnvironmentUpdate(
  *           System settings object with decrypted sensitive fields.
  *           TIDAL token material is never included; the boolean
  *           `tidalConnected` reports whether the admin download
- *           connection is established.
+ *           connection is established. The Lidarr webhook secret is
+ *           never included.
  *       401:
  *         description: Not authenticated
  *       403:
@@ -345,18 +366,20 @@ router.get("/", async (req, res) => {
         // Use safeDecrypt to handle corrupted encrypted values gracefully.
         // TIDAL tokens are never sent to the client — only a connection
         // flag; the tokens live solely server-side (see /tidal-auth flow).
+        // The webhook secret stays out too: the form sends back what it got,
+        // and an old null would clear a secret that a later save created.
         const {
             tidalAccessToken: storedTidalAccessToken,
             tidalRefreshToken: storedTidalRefreshToken,
             spotifyClientId: _storedSpotifyClientId,
             spotifyClientSecret: _storedSpotifyClientSecret,
             savePlaysAdminId: _savePlaysAdminId,
+            lidarrWebhookSecret: _lidarrWebhookSecret,
             ...clientSafeSettings
         } = settings;
         const decryptedSettings = {
             ...clientSafeSettings,
             lidarrApiKey: safeDecrypt(settings.lidarrApiKey),
-            lidarrWebhookSecret: safeDecrypt(settings.lidarrWebhookSecret),
             openaiApiKey: safeDecrypt(settings.openaiApiKey),
             fanartApiKey: safeDecrypt(settings.fanartApiKey),
             lastfmApiKey: safeDecrypt(settings.lastfmApiKey),
@@ -395,6 +418,7 @@ router.get("/", async (req, res) => {
  *               remain unchanged, and null clears them. TIDAL credentials are
  *               managed only through the TIDAL authentication endpoints.
  *             properties:
+ *               lidarrWebhookSecret: { type: string, nullable: true, writeOnly: true, description: Secret that Lidarr sends as x-webhook-secret. A save with Lidarr enabled creates one when none is stored }
  *               federationInstanceName: { type: string, nullable: true, maxLength: 100, description: Empty or whitespace-only values clear the name }
  *               tidalStreamingUseInstanceAccount: { type: boolean, description: Let all users stream with the TIDAL download account }
  *               saveTidalPlays: { type: boolean, description: Save finished TIDAL songs to the library }
@@ -474,153 +498,7 @@ router.post("/", async (req, res) => {
 
         await syncEnvironmentFile(data, effectiveSecret);
 
-        // Auto-configure Lidarr webhook if Lidarr is enabled
-        const effectiveLidarrApiKey = effectiveSecret("lidarrApiKey");
-        if (data.lidarrEnabled && data.lidarrUrl && effectiveLidarrApiKey) {
-            try {
-                logger.debug("[LIDARR] Auto-configuring webhook...");
-
-                const axios = (await import("axios")).default;
-                const lidarrUrl = data.lidarrUrl;
-                const apiKey = effectiveLidarrApiKey;
-
-                // In Docker, services communicate via service/network names.
-                const callbackHost = config.soundspanCallbackUrl;
-                const webhookUrl = `${callbackHost}/api/webhooks/lidarr`;
-
-                logger.debug(`   Webhook URL: ${webhookUrl}`);
-
-                // Check if webhook already exists by compatible name or URL patterns.
-                const notificationsResponse = await axios.get(
-                    `${lidarrUrl}/api/v1/notification`,
-                    {
-                        headers: { "X-Api-Key": apiKey },
-                        timeout: 10000,
-                    },
-                );
-
-                // Match current webhook names and URL aliases.
-                const existingWebhook = notificationsResponse.data.find(
-                    (n: any) => {
-                        if (n.implementation !== "Webhook") {
-                            return false;
-                        }
-
-                        const nameMatch = WEBHOOK_NAME_ALIASES.some(
-                            (candidate) =>
-                                typeof n.name === "string" &&
-                                n.name.toLowerCase() ===
-                                    candidate.toLowerCase(),
-                        );
-
-                        const urlValue = n.fields?.find(
-                            (f: any) => f.name === "url",
-                        )?.value;
-                        const urlMatch =
-                            typeof urlValue === "string" &&
-                            (urlValue.includes("webhooks/lidarr") ||
-                                WEBHOOK_URL_ALIASES.some((alias) =>
-                                    urlValue.includes(alias),
-                                ));
-
-                        return nameMatch || urlMatch;
-                    },
-                );
-
-                if (existingWebhook) {
-                    const currentUrl = existingWebhook.fields?.find(
-                        (f: any) => f.name === "url",
-                    )?.value;
-                    logger.debug(
-                        `   Found existing webhook: "${existingWebhook.name}" with URL: ${currentUrl}`,
-                    );
-                    if (currentUrl !== webhookUrl) {
-                        logger.debug(
-                            `   URL needs updating from: ${currentUrl}`,
-                        );
-                        logger.debug(
-                            `   URL will be updated to: ${webhookUrl}`,
-                        );
-                    }
-                }
-
-                const webhookConfig = {
-                    onGrab: true,
-                    onReleaseImport: true,
-                    onAlbumDownload: true,
-                    onDownloadFailure: true,
-                    onImportFailure: true,
-                    onAlbumDelete: true,
-                    onRename: true,
-                    onHealthIssue: false,
-                    onApplicationUpdate: false,
-                    supportsOnGrab: true,
-                    supportsOnReleaseImport: true,
-                    supportsOnAlbumDownload: true,
-                    supportsOnDownloadFailure: true,
-                    supportsOnImportFailure: true,
-                    supportsOnAlbumDelete: true,
-                    supportsOnRename: true,
-                    supportsOnHealthIssue: true,
-                    supportsOnApplicationUpdate: true,
-                    includeHealthWarnings: false,
-                    name: BRAND_NAME,
-                    implementation: "Webhook",
-                    implementationName: "Webhook",
-                    configContract: "WebhookSettings",
-                    infoLink:
-                        "https://wiki.servarr.com/lidarr/supported#webhook",
-                    tags: [],
-                    fields: [
-                        { name: "url", value: webhookUrl },
-                        { name: "method", value: 1 }, // 1 = POST
-                        { name: "username", value: "" },
-                        { name: "password", value: "" },
-                    ],
-                };
-
-                if (existingWebhook) {
-                    // Update existing webhook
-                    await axios.put(
-                        `${lidarrUrl}/api/v1/notification/${existingWebhook.id}?forceSave=true`,
-                        { ...existingWebhook, ...webhookConfig },
-                        {
-                            headers: { "X-Api-Key": apiKey },
-                            timeout: 10000,
-                        },
-                    );
-                    logger.debug("   Webhook updated");
-                } else {
-                    // Create new webhook (use forceSave to skip test)
-                    await axios.post(
-                        `${lidarrUrl}/api/v1/notification?forceSave=true`,
-                        webhookConfig,
-                        {
-                            headers: { "X-Api-Key": apiKey },
-                            timeout: 10000,
-                        },
-                    );
-                    logger.debug("   Webhook created");
-                }
-
-                logger.debug("Lidarr webhook configured automatically\n");
-            } catch (webhookError: any) {
-                logger.error(
-                    "Failed to auto-configure webhook:",
-                    webhookError.message,
-                );
-                if (webhookError.response?.data) {
-                    logger.error(
-                        "   Lidarr error details:",
-                        JSON.stringify(webhookError.response.data, null, 2),
-                    );
-                }
-                logger.debug(
-                    " User can configure webhook manually in Lidarr UI\n",
-                );
-                // Don't fail the request if webhook config fails
-            }
-        }
+        if (affectsLidarrWebhook(data)) await setUpLidarrWebhook();
 
         res.json({
             success: true,

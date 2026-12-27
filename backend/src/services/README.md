@@ -238,6 +238,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/lidarr/lidarrReconciliation.ts` | Queue and downloaded-album reconciliation snapshots |
 | `backend/src/services/lidarr/lidarrReleaseGrab.ts` | Lidarr album monitoring, search, and edition fallback acquisition |
 | `backend/src/services/lidarr/lidarrTagService.ts` | Lidarr discovery-tag lifecycle and artist tagging |
+| `backend/src/services/lidarr/lidarrWebhookSetup.ts` | soundspan webhook in Lidarr and its secret |
 | `backend/src/services/listenerDiscovery/` | [Artist suggestions](#artist-suggestions) outside the library |
 | `backend/src/services/listenerTaste/` | Private artist and genre choices: storage, pickers, preview, and [recommendation hints](#listener-taste) |
 | `backend/src/services/listeningStatistics/index.ts` | Private play statistics for one listener, from one repeatable-read snapshot |
