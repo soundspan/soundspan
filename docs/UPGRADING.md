@@ -146,6 +146,22 @@ Anything not listed: drop-in.
 
 ---
 
+## Unreleased: the API documentation needs a sign-in
+
+**Who this affects:** everyone who opens `/api/docs` on a published image without
+signing in. On All-in-One (AIO), this page showed the full API description to every
+visitor.
+
+The page now asks for a sign-in, as `/api/docs.json` already did. Any user can read
+the description, not only administrators. Your API keys and apps work as before.
+
+- To read the page, sign in to the web app. Then open `/api/docs` at the same
+  address in the same browser.
+- To keep the page public, set `DOCS_PUBLIC=true` and recreate the container.
+
+If your browser reaches the backend at a different address than the web app, see
+[Webhook and Admin Security](CONFIGURATION_AND_SECURITY.md#webhook-and-admin-security).
+
 ## Unreleased: Docker Compose passes every documented setting
 
 **Who this affects:** everyone who uses `docker-compose.yml` or
@@ -174,7 +190,7 @@ containers:
 | `JWT_SECRET` (AIO) | Signs all users out once. It needs at least 32 characters, or the backend does not start. |
 | `SECURE_COOKIES=true` | Browsers then refuse the cookies for single sign-on, the queue dashboard and backup downloads on plain HTTP. |
 | `TRACK_REMOVAL_RETENTION_DAYS` | Removed songs are deleted for good after this number of days. With `0`, the next cleanup deletes them. |
-| `DOCS_PUBLIC=true` | Serves the raw API description without sign-in. |
+| `DOCS_PUBLIC=true` | Shows the API description without sign-in. |
 | `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` | Accepts Lidarr webhooks from anyone while no webhook secret is set. |
 | `CORS_ALLOW_ALL=true` (AIO) | Lets every website call the API while `ALLOWED_ORIGINS` is not set. It has no effect in the split stack. |
 | `RUN_DB_MIGRATIONS_ON_STARTUP=false` | The split-stack backend no longer updates the database at startup. |

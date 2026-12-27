@@ -10,6 +10,7 @@ import {
 import { DEVICE_ACCOUNT_KEY } from "../deviceLibrary/accountKey";
 import { isOfflineLibrary } from "../deviceLibrary/connection";
 
+// The API documentation page (backend/src/routes/apiDocs.ts) reads this key too.
 const AUTH_TOKEN_KEY = "auth_token";
 const REFRESH_TOKEN_KEY = "refresh_token";
 const PLAYBACK_DEVICE_ID_KEY = "soundspan_playback_device_id";
