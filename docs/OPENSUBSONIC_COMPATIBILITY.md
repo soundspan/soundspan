@@ -67,8 +67,8 @@ request URL (so they cannot reach URL-based logging).
 
 `replayGain` gains are computed against the server's configurable
 `LOUDNESS_TARGET_LUFS` (default `-18` LUFS, the ReplayGain 2 reference).
-Tracks the analyzer has not measured yet omit the object until the background
-measurement reaches them. Peaks are linear true-peak amplitudes.
+A song omits the gain and peak of its track or album until the background
+measurement reaches them, and omits the object when it has neither. Peaks are linear true-peak amplitudes.
 
 ## Implemented Endpoint Surface
 
@@ -77,6 +77,7 @@ Tier A foundation and browse/search/media:
 - `ping`, `getLicense`, `getOpenSubsonicExtensions`, `tokenInfo`, `getMusicFolders`, `getIndexes`
 - `getArtists`, `getArtist`, `getArtistInfo`, `getArtistInfo2`, `getAlbum`, `getAlbumInfo`, `getAlbumInfo2`, `getSong`, `getTopSongs`, `getSimilarSongs`, `getSimilarSongs2`, `getMusicDirectory`, `getAlbumList`, `getAlbumList2`, `getGenres`, `getSongsByGenre`, `getRandomSongs`, `search`, `search2`, `search3`
 - `stream`, `download`, `getCoverArt`, `getLyrics`, `getLyricsBySongId`
+- `getPodcasts`, `getNewestPodcasts`
 
 Tier B mutation/readiness:
 
@@ -87,6 +88,14 @@ Tier B mutation/readiness:
 - `getScanStatus`, `startScan`
 - `scrobble`, `getNowPlaying`
 - `getStarred`, `getStarred2`, `star`, `unstar`, `setRating`
+
+`getPlaylists` returns the playlists of the authenticated user and the public
+playlists of all other users. `owner` is the user who made the playlist.
+Everyone can open a public playlist with `getPlaylist` and load its cover with
+`getCoverArt`. Only the owner can change or delete it. For anyone else,
+`createPlaylist` with a `playlistId`, `updatePlaylist` and `deletePlaylist`
+return error 50. `getPlaylist` returns error 70 for a private playlist of
+another user.
 
 `getPlaylists` omits generated radio-station playlists. Direct `getPlaylist`
 access by ID remains available for compatible clients.
@@ -102,10 +111,12 @@ artist, playlist, and state responses include peer-owned tracks. `stream` and
 requests; complete responses may be served from the consumer transcode cache.
 `getCoverArt` falls back to the peer cover proxy when local cover metadata is
 absent. Before sending headers, `stream` can use a local twin or a mapped
-track from an enabled provider if the peer is offline. TIDAL requires a
-connected account. YouTube Music supports public playback. If no source is
-available, the peer error is `0` (`GENERIC`) with the message
-`Federation peer is offline`. Embedded-file lyrics remain
+track from an enabled provider if the peer is offline. TIDAL requires the
+listener's own connected account or the
+[shared TIDAL account](INTEGRATIONS.md#share-one-tidal-account). YouTube Music
+supports public playback. If no source is available, the peer error is `0`
+(`GENERIC`) with the message `Federation peer is offline`. `download` has no
+such fallback: it returns error 70 when the peer is offline. Embedded-file lyrics remain
 local-only, while federated tracks may use metadata-based LRCLIB lookup.
 
 Alias support:
@@ -250,14 +261,21 @@ Promote a deferred gap to in-scope when at least one of these is true:
 
 - `star` / `unstar` support `albumId` and `artistId` via track-like projection (all matching library tracks are starred/unstarred), not separate album/artist favorite tables.
 - `getStarred`/`getStarred2` `artist` and `album` arrays are derived from liked-track projection state.
+- `getAlbumList` / `getAlbumList2` with `type=starred` return the same albums as `getStarred2`, the most recent star first, and honor `size` and `offset`.
+- `getAlbumList` / `getAlbumList2` with `type=highest` sort by the play count of the authenticated user, like `type=frequent`. Ratings have no effect.
+- `getAlbumList` / `getAlbumList2` with `type=random` shuffle the first 500 albums in ID order. In a larger library, the other albums never appear.
+- Playlists contain only the songs that Subsonic clients can use: library songs and songs of linked servers. TIDAL, YouTube Music and removed songs are left out of `entry`, `songCount` and `duration`.
+- `updatePlaylist` reads `songIndexToRemove` as a position in the `entry` list of `getPlaylist`. All indexes of one call refer to the list before the call. An index past the end is ignored. Hidden songs are never removed by index and keep their order. `songIdToAdd` skips songs that the playlist already has.
+- `updatePlaylist` ignores `comment` and `public`.
+- `createPlaylist` with a `playlistId` and at least one `songId` replaces all items of the playlist, including the hidden ones.
 - `getNowPlaying` reports only the authenticated user's active playback state, not global multi-user now-playing.
 - Song payloads include the authenticated user's latest `played` timestamp for that track, and album payloads include the latest `played` timestamp across that album's tracks. Both fields are omitted when no matching play exists.
 - Song payloads also include `starred`, `userRating`, and `playCount` from authenticated-user state. `bitRate` is derived from stored byte size and duration because the scanner does not persist bitrate. These optional fields are omitted when their source state or derivation is unavailable. Album `starred` and `playCount` values are projections across the album's visible tracks.
 - Remaining optional song fields not currently projected include `path`, `sortName`, `mediaType`, and `averageRating`.
-- Classic `getPlayQueue`/`savePlayQueue` use the legacy playback-state device bucket (`deviceId=legacy`). `getPlayQueue.current` is the current protocol song ID, and `savePlayQueue.current` resolves a protocol or raw song ID to its first submitted queue position. A bare in-range integer remains accepted as this server's legacy index form when it does not match a submitted song ID.
-- `getPlayQueueByIndex` returns a `playQueueByIndex` envelope whose `currentIndex` is 0-based into the returned `entry` list. `savePlayQueueByIndex` reads the required `currentIndex` parameter for a non-empty queue and returns Subsonic error 10 when it is missing, negative, non-integral, or outside the submitted `id` list. Calls without `id` clear the queue and omit `currentIndex`. The optional device-bucket `index` still maps `0` to `deviceId=legacy` and `N` to `deviceId=legacy-N`.
+- Classic `getPlayQueue`/`savePlayQueue` use the legacy playback-state device bucket (`deviceId=legacy`). They also accept the optional device-bucket `index` of the index-based calls. `getPlayQueue.current` is the current protocol song ID, and `savePlayQueue.current` resolves a protocol or raw song ID to its first submitted queue position. A bare in-range integer remains accepted as this server's legacy index form when it does not match a submitted song ID.
+- `getPlayQueueByIndex` returns a `playQueueByIndex` envelope whose `currentIndex` is 0-based into the returned `entry` list. `savePlayQueueByIndex` reads the required `currentIndex` parameter for a non-empty queue and returns Subsonic error 10 when it is missing, negative, non-integral, or outside the submitted `id` list. Calls without `id` clear the queue and omit `currentIndex`. The optional device-bucket `index` maps `0` to `deviceId=legacy` and `N` to `deviceId=legacy-N`, up to `100`.
 - Queue reads return their required queue object when no playback state exists, with `entry=[]`, `position=0`, the authenticated `username`, the empty snapshot's current server time as the ISO `changed` timestamp, and `changedBy=soundspan`. Empty classic queues omit `current`, and empty index-based queues omit the conditionally required `currentIndex`. Populated responses use the state's ISO `changed` timestamp and the same ownership metadata because playback state does not persist a client name. Reads resolve persisted current state against the unfiltered queue before projecting visible entries. Classic reads omit `current` when that track was filtered. Index-based reads select the nearest following surviving entry, or index `0` when none follows. Both forms reset `position` to `0` when the persisted current track was filtered.
-- `getBookmarks`/`createBookmark`/`deleteBookmark` persist per-user bookmark state keyed by track id, with bookmark positions stored in seconds and returned in protocol milliseconds. For podcast episodes they read and write the podcast progress of the web player instead: see [Podcast episodes](#podcast-episodes).
+- `getBookmarks`/`createBookmark`/`deleteBookmark` persist per-user bookmark state keyed by track id, with bookmark positions stored in seconds and returned in protocol milliseconds. `createBookmark` ignores `comment`. For podcast episodes they read and write the podcast progress of the web player instead: see [Podcast episodes](#podcast-episodes).
 - `startScan` is compatibility-throttled with a cooldown window; repeated requests during cooldown return current scan status and do not enqueue new scan jobs.
 - `getIndexes` honors `musicFolderId` filtering and `ifModifiedSince` no-change semantics.
 - `getArtists` honors `musicFolderId` filtering.
@@ -265,8 +283,8 @@ Promote a deferred gap to in-scope when at least one of these is true:
 - `search`/`search2`/`search3` pass through large offset values without a hard `10000` clamp so client pagination can complete on very large libraries.
 - Song/album protocol payloads project `genre` from library metadata (prefer `userGenres`, then `genres`), and genre-filtered song responses (`getSongsByGenre`, `getRandomSongs` with `genre`) force explicit `genre` values in each returned song item. `getSongsByGenre` uses a day-stable order so offset pages remain coherent throughout the day.
 - `getRandomSongs` uses artist-diversity weighted sampling with a top-up to the requested size before returning its flat shuffled song list.
-- `getTopSongs` deterministically falls back to case-insensitive artist-name lookup when ID-path lookup misses, including artist names containing hyphens.
-- `getSimilarSongs` uses artist-to-similar-artist graph data; `getSimilarSongs2` merges similar-artist tracks with genre and same-artist fallback sources to avoid empty responses when similarity metadata is sparse.
+- `getTopSongs` deterministically falls back to case-insensitive artist-name lookup when ID-path lookup misses, including artist names containing hyphens. It ignores `count` and returns up to 50 songs, ordered by the plays of all users.
+- `getSimilarSongs` accepts only artist IDs, and `getSimilarSongs2` accepts only song IDs. Any other ID type returns error 70. `getSimilarSongs` uses artist-to-similar-artist graph data; `getSimilarSongs2` merges similar-artist tracks with genre and same-artist fallback sources to avoid empty responses when similarity metadata is sparse.
 - `getLyrics` resolves by best-match library track (artist/title query), then returns plain lyrics or synced lyrics flattened to plain text lines.
 - Auth middleware supports `u/p`, `u/t/s`, and `apiKey`; bearer-token style OpenSubsonic auth variants remain unsupported.
 - `getAlbumInfo2` `notes` currently use mapped library metadata (album title fallback) because soundspan does not maintain dedicated album notes fields.
@@ -386,7 +404,7 @@ Spec coverage snapshot (current):
 
 Decision basis:
 
-- We are currently staying on Subsonic/OpenSubsonic feature implementation.
+- `/rest` follows the Subsonic and OpenSubsonic APIs.
 - Project objective is broad third-party client compatibility for soundspan's music-server use case.
 - This does **not** require implementing every historical Subsonic domain (chat, jukebox, podcast management, videos, admin user provisioning) to deliver project value.
 

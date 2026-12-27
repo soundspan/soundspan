@@ -46,18 +46,18 @@ Verdict legend:
 | Password auth (`p`) | Yes | Expected | Expected | Expected | Expected | Expected |
 | API-key auth | Yes (extension) | Expected | Client N/A | Client N/A | Client N/A | Client N/A |
 | Browse (ID3: artists/albums/songs) | Yes | Verified¹ | Expected | Expected | Expected | Expected |
-| Browse (folder: `getMusicDirectory`) | Yes | Expected | Expected | Expected | Expected | Expected |
+| Browse (folder: `getMusicDirectory`) | Yes | Verified¹ | Expected | Expected | Expected | Expected |
 | Search (`search2`/`search3`, empty-query full sync) | Yes | Verified¹ | Expected | Verified¹ | Expected | Expected |
 | Stream with Range/seek | Yes | Expected | Expected | Expected | Expected | Expected |
-| Transcoding (`maxBitRate`) | Yes (192/320 tiers) | Expected | Expected | Expected | Expected | Expected |
+| Transcoding (`maxBitRate`) | Yes (MP3 at 128, 192 or 320 kbps)⁸ | Expected | Expected | Expected | Expected | Expected |
 | Seek in transcoded stream (`timeOffset`) | Yes (transcode tiers; raw ignores offset) | Expected | Client N/A | Client N/A | Client N/A | Client N/A |
-| Playlists (full CRUD) | Yes | Verified¹ | Expected | Expected | Expected | Expected |
+| Playlists (full CRUD) | Yes⁹ | Verified¹ | Expected | Expected | Expected | Expected |
 | Star / unstar / rating | Yes² (star state, 1-5 ratings, and play counts appear on every song payload) | Verified¹ | Expected | Expected | Expected | Expected |
-| Play-queue sync | Yes³ | Expected | Expected | Expected | Expected | Expected |
+| Play-queue sync | Yes³ | Verified¹ | Expected | Expected | Expected | Expected |
 | Indexed play queue (`…ByIndex`) | Yes (advertised, `currentIndex` contract) | Expected | Client N/A | Client N/A | Client N/A | Client N/A |
 | Bookmarks | Yes | Expected | Client N/A | Expected | Expected | Expected |
 | Lyrics (plain, `getLyrics`) | Yes | Client N/A⁵ | Expected | Expected | Expected | Client N/A |
-| Synced lyrics (`getLyricsBySongId`) | Yes (extension) | Expected | Expected | Client N/A | Client N/A | Client N/A |
+| Synced lyrics (`getLyricsBySongId`) | Yes (extension) | Verified¹ | Expected | Client N/A | Client N/A | Client N/A |
 | ReplayGain over the API | Yes (extension, song objects) | Expected | Expected | Client N/A⁶ | Client N/A | Client N/A⁶ |
 | Last-played dates (`songPlayedDate`/`albumPlayedDate`) | Yes (per-user `played` on songs and albums) | Expected | Client N/A | Client N/A | Client N/A | Client N/A |
 | Offline cache / downloads (`download`) | Yes | Expected | Expected | Expected | Expected | Expected |
@@ -75,6 +75,8 @@ Notes:
 5. Symfonium prefers the structured `getLyricsBySongId` extension when advertised.
 6. DSub2000 and play:Sub apply gain from file tags on cached audio rather than the OpenSubsonic `replayGain` API fields.
 7. Subscribe, unsubscribe and refresh in soundspan. How positions sync depends on the client: see [Podcasts](#podcasts).
+8. A `maxBitRate` below 192 selects 128 kbps, 192 to 319 selects 192 kbps, and 320 or more selects 320 kbps. A file that is already at or below the selected bitrate is sent unchanged. Without `maxBitRate`, or with `format=raw`, the client gets the original file.
+9. Clients see the library and linked-server songs of a playlist. TIDAL and YouTube Music songs stay in the playlist, but only soundspan shows them. Public playlists of other users open read-only.
 
 Client capability columns are compiled from each client's documentation, changelogs, and release notes at the versions listed; re-check them when a client ships a major release.
 

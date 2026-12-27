@@ -33,6 +33,39 @@ import {
 } from "./shared";
 import { loadSongsByGenrePageIds } from "./genreSongPaging";
 
+/** Loads the visible albums of one page and keeps the order of the IDs. */
+async function loadAlbumListPage(
+    albumIds: string[],
+): Promise<AlbumListRecord[]> {
+    if (albumIds.length === 0) return [];
+    const albums = await prisma.album.findMany({
+        where: { ...LIBRARY_ALBUM_WHERE, id: { in: albumIds } },
+        select: albumListSelect,
+    });
+    const albumById = new Map(albums.map((album) => [album.id, album]));
+    return albumIds.flatMap((albumId) => albumById.get(albumId) ?? []);
+}
+
+/** Selects the likes that make a song, and so its album, starred. */
+function starredTrackWhere(userId: string): Prisma.LikedTrackWhereInput {
+    return { userId, track: LIBRARY_TRACK_WHERE };
+}
+
+/** Pages the albums with a liked song, the most recent like first. */
+async function loadStarredAlbumPageIds(
+    userId: string,
+    offset: number,
+    size: number,
+): Promise<string[]> {
+    const likes = await prisma.likedTrack.findMany({
+        where: starredTrackWhere(userId),
+        orderBy: [{ likedAt: "desc" }, { track: { albumId: "asc" } }],
+        select: { track: { select: { albumId: true } } },
+    });
+    const albumIds = new Set(likes.map((like) => like.track.albumId));
+    return Array.from(albumIds).slice(offset, offset + size);
+}
+
 async function handleGetAlbumListLike(
     req: Request,
     res: Response,
@@ -77,7 +110,9 @@ async function handleGetAlbumListLike(
             ReadonlyMap<string, SongEnrichment> | undefined;
 
         if (type === "starred") {
-            albums = [];
+            albums = await loadAlbumListPage(
+                await loadStarredAlbumPageIds(req.user!.id, offset, size),
+            );
         } else if (type === "random") {
             const candidates = await prisma.album.findMany({
                 where: LIBRARY_ALBUM_WHERE,
@@ -134,28 +169,9 @@ async function handleGetAlbumListLike(
                 })
                 .map(([albumId]) => albumId);
 
-            const pagedAlbumIds = sortedAlbumIds.slice(offset, offset + size);
-
-            if (pagedAlbumIds.length > 0) {
-                const fetchedAlbums = await prisma.album.findMany({
-                    where: {
-                        id: {
-                            in: pagedAlbumIds,
-                        },
-                        ...LIBRARY_ALBUM_WHERE,
-                    },
-                    select: albumListSelect,
-                });
-
-                const albumById = new Map(
-                    fetchedAlbums.map((album) => [album.id, album]),
-                );
-                albums = pagedAlbumIds
-                    .map((albumId) => albumById.get(albumId))
-                    .filter((album): album is AlbumListRecord =>
-                        Boolean(album),
-                    );
-            }
+            albums = await loadAlbumListPage(
+                sortedAlbumIds.slice(offset, offset + size),
+            );
         } else {
             const where: Prisma.AlbumWhereInput = {
                 ...LIBRARY_ALBUM_WHERE,
@@ -593,15 +609,7 @@ async function buildStarredPayload(userId: string): Promise<{
     song: StarredSongEntry[];
 }> {
     const likedTracks = await prisma.likedTrack.findMany({
-        where: {
-            userId,
-            track: {
-                ...LIBRARY_TRACK_WHERE,
-                album: {
-                    location: SUBSONIC_ALBUM_LOCATION_WHERE,
-                },
-            },
-        },
+        where: starredTrackWhere(userId),
         orderBy: {
             likedAt: "desc",
         },
