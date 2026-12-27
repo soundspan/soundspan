@@ -1,9 +1,8 @@
 import axios, { AxiosInstance } from "axios";
 import { Readable } from "stream";
 import { z } from "zod";
-import { config } from "../config";
 import { logger } from "../utils/logger";
-import { getSystemSettings } from "../utils/systemSettings";
+import { resolveAudiobookshelfCredentials } from "./audiobookshelfCredentials";
 import {
     buildAudiobookStreamMap,
     resolveAudiobookRange,
@@ -574,70 +573,21 @@ class AudiobookshelfService {
     private async ensureInitialized() {
         if (this.initialized && this.client) return;
 
-        try {
-            // Try to get from database first
-            const settings = await getSystemSettings();
+        const resolved = await resolveAudiobookshelfCredentials();
+        if (!resolved.ok) throw new Error(resolved.reason);
 
-            // Check if Audiobookshelf is explicitly disabled
-            if (settings && settings.audiobookshelfEnabled === false) {
-                throw new Error("Audiobookshelf is disabled in settings");
-            }
-
-            if (
-                settings?.audiobookshelfEnabled &&
-                settings?.audiobookshelfUrl &&
-                settings?.audiobookshelfApiKey
-            ) {
-                this.baseUrl = settings.audiobookshelfUrl.replace(/\/$/, ""); // Remove trailing slash
-                this.apiKey = settings.audiobookshelfApiKey;
-                this.client = axios.create({
-                    baseURL: this.baseUrl as string,
-                    headers: {
-                        Authorization: `Bearer ${this.apiKey}`,
-                    },
-                    timeout: 30000, // 30 seconds for remote server
-                });
-                logger.debug("Audiobookshelf configured from database");
-                this.initialized = true;
-                return;
-            }
-        } catch (error: any) {
-            if (error.message === "Audiobookshelf is disabled in settings") {
-                throw error;
-            }
-            if (config.secretsDbOnly) {
-                throw new Error(
-                    "SECRETS_DB_ONLY: system settings unreadable; Audiobookshelf credentials unavailable (no .env fallback)",
-                );
-            }
-            logger.debug(
-                "  Could not load Audiobookshelf from database, checking .env",
-            );
-        }
-
-        if (config.secretsDbOnly) {
-            throw new Error(
-                "SECRETS_DB_ONLY requires Audiobookshelf credentials in system settings",
-            );
-        }
-
-        // Fallback to env-based configuration via the config boundary.
-        const envConfig = config.audiobookshelf;
-        if (envConfig) {
-            this.baseUrl = envConfig.url.replace(/\/$/, "");
-            this.apiKey = envConfig.apiKey;
-            this.client = axios.create({
-                baseURL: this.baseUrl,
-                headers: {
-                    Authorization: `Bearer ${this.apiKey}`,
-                },
-                timeout: 30000, // 30 seconds for remote server
-            });
-            logger.debug("Audiobookshelf configured from .env");
-            this.initialized = true;
-        } else {
-            throw new Error("Audiobookshelf not configured");
-        }
+        const { baseUrl, apiKey, source } = resolved.credentials;
+        this.baseUrl = baseUrl;
+        this.apiKey = apiKey;
+        this.client = axios.create({
+            baseURL: baseUrl,
+            headers: {
+                Authorization: `Bearer ${apiKey}`,
+            },
+            timeout: 30000, // 30 seconds for remote server
+        });
+        logger.debug(`Audiobookshelf configured from ${source}`);
+        this.initialized = true;
     }
 
     /**

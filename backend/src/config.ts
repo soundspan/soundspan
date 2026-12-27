@@ -1019,15 +1019,6 @@ export const config = {
         return url && apiKey ? { url, apiKey } : undefined;
     },
 
-    get audiobookshelfEnv(): { url: string; apiKey: string } {
-        return {
-            url: process.env.AUDIOBOOKSHELF_URL || "",
-            apiKey: secretsDbOnly
-                ? ""
-                : process.env.AUDIOBOOKSHELF_API_KEY || "",
-        };
-    },
-
     // YouTube Music region hint for browse/discovery proxies.
     ytmusicRegion: process.env.YTMUSIC_REGION || "US",
 
