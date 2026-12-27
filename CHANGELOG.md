@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Radio starts faster in large libraries.** Mood, decade and all-songs radio, and workout radio for analyzed songs, pick songs through an index instead of a random sort of all matches. The picks use the same method as `Shuffle` and discovery radio (#1308).
 - **Newer base for the images.** The All-in-One, backend and frontend images use Debian 13 and Node.js 26. The audio analyzer and the All-in-One image run Python 3.14, NumPy 2 and Essentia 2.1b6.dev1438. Existing analysis and vibe data stay valid, and nothing is analyzed again. The All-in-One image also moves from Redis 7.0 to 8.0. Read [how to go back to an earlier version](docs/UPGRADING.md#unreleased-debian-13-images) before you downgrade it.
 - `GET /api/system-settings` does not return `lidarrWebhookSecret` anymore.
+- **The API documentation needs a sign-in.** In production, `/api/docs` showed the full API description to every visitor. It now asks for a sign-in to the web app, like `/api/docs.json`. Any user can read it. Set `DOCS_PUBLIC=true` to keep it public. See [the upgrade notes](docs/UPGRADING.md#unreleased-the-api-documentation-needs-a-sign-in) (#1324).
 
 ### Fixed
 
@@ -46,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Albums imported by Lidarr show up without its webhook.** When the webhook did not arrive, soundspan marked the download as completed but did not scan the library. With `Auto sync library` off, the album stayed missing. The download check, which runs every 2 minutes, now also requests the scan. An import that arrives about 15 minutes after the download started no longer counts as failed (#1323).
 - **Discover Weekly no longer waits for one slow album.** This applies to `DISCOVERY_MODE=legacy`. After 30 minutes, soundspan builds the playlist from the albums that it has. When no album arrives within 60 minutes, or a batch is still open after 2 hours, the batch is marked as failed (#1323).
 - Audiobook covers load when the Audiobookshelf server and API key come only from `AUDIOBOOKSHELF_URL` and `AUDIOBOOKSHELF_API_KEY`. The audiobook pages and the audiobook sync used only the admin settings for covers. While Audiobookshelf is turned off, soundspan does not request covers from it. Saved covers and covers of linked servers still load.
+- The backend image has its API description and vibe vocabulary again. `/api/docs` and `/api/docs.json` listed no endpoints, and vibe text search ran without the vocabulary that improves its matches. The API description of every install also includes the Discover endpoints (#1324).
 
 ## [2.10.0] - 2026-12-26
 

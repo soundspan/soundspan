@@ -45,8 +45,11 @@
  * /api/docs.json:
  *   get:
  *     summary: Return generated OpenAPI JSON.
+ *     description: Needs a sign-in in production unless DOCS_PUBLIC=true. The page at /api/docs loads this document.
  *     responses:
  *       "200":
  *         description: OpenAPI document returned.
+ *       "401":
+ *         description: Not authenticated
  */
 export {};

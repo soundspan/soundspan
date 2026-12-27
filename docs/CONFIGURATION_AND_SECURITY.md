@@ -281,7 +281,10 @@ treat a linked peer as trusted and limit admin access accordingly.
 
 - Lidarr webhook signatures are supported and should be configured
 - Bull Board (`/api/admin/queues`) requires authenticated admin access: a bearer token, an API key, or the path-scoped dashboard cookie minted from the Admin page
-- Swagger docs: the UI at `/api/docs` is always accessible; the raw spec at `/api/docs.json` requires auth in production unless `DOCS_PUBLIC=true`
+- API documentation: in production, the API description needs a sign-in unless `DOCS_PUBLIC=true`. Any user can read it, not only administrators.
+    - `/api/docs.json` accepts a bearer token or an API key.
+    - The page at `/api/docs` loads the description from `/api/docs.json` with the token of the web app in the same browser. Sign in to the web app first. Then open the page at the address of the web app, including the port. The frontend forwards `/api` to the backend, so this also works when the API has its own address. Without a sign-in, the page opens but shows only a request to sign in.
+    - At the separate address of an API or at the port of the backend, the page cannot use the sign-in of the web app. Use the address of the web app, or request `/api/docs.json` with an API key.
 
 ## Optional VPN Notes
 

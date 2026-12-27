@@ -70,6 +70,7 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/admin.ts`              | `/api/admin`                                                                                          |
 | `backend/src/routes/adminLibraryHealthPurge.ts` | Library-health purge handler; not a router                                                       |
 | `backend/src/routes/analysis.ts`           | `/api/analysis`                                                                                       |
+| `backend/src/routes/apiDocs.ts`            | `/api/docs` and `/api/docs.json`. Exports a mount function, not a router                              |
 | `backend/src/routes/apiKeys.ts`            | `/api/api-keys`                                                                                       |
 | `backend/src/routes/artistDiscovery.ts` | Albums and similar artists of an artist outside the library; not a router |
 | `backend/src/routes/artistRouteName.ts`    | Shared artist route-name helper; not a router                                                         |

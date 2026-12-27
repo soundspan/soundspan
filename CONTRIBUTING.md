@@ -94,7 +94,7 @@ Find the rows that match your change. Run the quick checks while you work and th
 | `packages/media-metadata-contract/` | `npm run verify:contract` | The contract, backend and frontend checks |
 | An environment variable | `node scripts/ci/check-env-docs.mjs` | The checks of the code that reads it |
 | The Helm chart | `npm run verify:helm` | `npm run verify:helm` |
-| A Dockerfile | `node --test scripts/ci/dockerfile-hygiene.test.mjs` | Build the image that you changed |
+| A Dockerfile | `node --test scripts/ci/dockerfile-hygiene.test.mjs` | Build the image that you changed. For a backend image, also run [`backend-runtime-files.sh`](docs/TESTING.md#enforced-ratchets) |
 | npm dependencies or overrides | `npm run check:override-staleness` | The checks of the package that you changed |
 
 For every change to code, also run `npm run verify:gates` before you push. It covers formatting, file and function size, and most of the checks in [When a check fails](#when-a-check-fails).

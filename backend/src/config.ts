@@ -741,7 +741,7 @@ export const config = {
         providerName: process.env.OIDC_PROVIDER_NAME || "SSO",
     },
 
-    // Raw OpenAPI JSON spec is public in production only when DOCS_PUBLIC=true.
+    // The API description is public in production only when DOCS_PUBLIC=true.
     docsPublic: isEnvFlagEnabled(process.env.DOCS_PUBLIC),
 
     // Prometheus metrics fail closed unless a bearer token is configured.

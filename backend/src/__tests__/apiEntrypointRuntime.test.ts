@@ -572,8 +572,10 @@ describe("api entrypoint runtime behavior", () => {
         expect(mocks.startPersistLoop).toHaveBeenCalledTimes(1);
         expect(mocks.createBullBoard).toHaveBeenCalledTimes(1);
         expect(mocks.BullAdapter).toHaveBeenCalledTimes(12);
+        // Outside production the API description needs no sign-in.
         expect(mocks.app.get).toHaveBeenCalledWith(
             "/api/docs.json",
+            "api-limiter",
             expect.any(Function),
         );
         expect(process.on).toHaveBeenCalled();
@@ -758,6 +760,12 @@ describe("api entrypoint runtime behavior", () => {
         // its expected limiter fails this test. Router-level auth for the
         // routers themselves is asserted by their per-router authz tests.
         const expectedMounts: Record<string, unknown[]> = {
+            // The page has no description. Its data comes from /api/docs.json.
+            "/api/docs": [
+                "api-limiter",
+                "swagger-serve-middleware",
+                "swagger-setup-middleware",
+            ],
             "/api/restore": [route("../routes/restore")],
             "/api/backup": [route("../routes/backup")],
             "/api/auth/login": ["auth-limiter"],
@@ -907,7 +915,7 @@ describe("api entrypoint runtime behavior", () => {
 
         // Completeness: any new path-prefixed mount must be added to the
         // contract table above so its auth/limiter posture is reviewed.
-        const knownUnlisted = new Set(["/api/docs", "/api/admin/queues"]);
+        const knownUnlisted = new Set(["/api/admin/queues"]);
         const mountedPaths = mocks.app.use.mock.calls
             .map((args: unknown[]) => args[0])
             .filter(
@@ -1676,39 +1684,39 @@ describe("api entrypoint runtime behavior", () => {
         expect(setTimeoutSpy).toHaveBeenCalledTimes(9);
     });
 
-    it("requires auth middleware for API docs in production without DOCS_PUBLIC", async () => {
-        process.env = {
-            ...originalEnv,
-            BACKEND_PROCESS_ROLE: "api",
-        };
+    it.each([
+        { docsPublic: false, needsSignIn: true },
+        { docsPublic: true, needsSignIn: false },
+    ])(
+        "guards the API description in production when docsPublic is $docsPublic",
+        async ({ docsPublic, needsSignIn }) => {
+            process.env = {
+                ...originalEnv,
+                BACKEND_PROCESS_ROLE: "api",
+            };
+            jest.spyOn(global, "setInterval").mockImplementation(
+                () => 1 as unknown as NodeJS.Timeout,
+            );
+            process.exit = jest.fn() as any;
 
-        const setIntervalSpy = jest
-            .spyOn(global, "setInterval")
-            .mockImplementation(() => 1 as unknown as NodeJS.Timeout);
-        process.exit = jest.fn() as any;
+            const mocks = setupApiEntrypointMocks({
+                configOverrides: { nodeEnv: "production", docsPublic },
+            });
 
-        const mocks = setupApiEntrypointMocks({
-            configOverrides: {
-                nodeEnv: "production",
-            },
-        });
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            require("../index");
+            await flushPromises();
 
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        require("../index");
-        await flushPromises();
-
-        const docsEndpoint = mocks.app.use.mock.calls.find(
-            (args) => args[0] === "/api/docs",
-        );
-        const docsJsonEndpoint = mocks.app.get.mock.calls.find(
-            (args) => args[0] === "/api/docs.json",
-        );
-
-        expect(docsEndpoint?.[1]).toBe("swagger-serve-middleware");
-        expect(docsJsonEndpoint?.[1]).toBe(mocks.requireAuth);
-        expect(docsEndpoint?.length).toBeGreaterThan(2);
-        expect(setIntervalSpy).toHaveBeenCalled();
-    });
+            const description = mocks.app.get.mock.calls.find(
+                (args) => args[0] === "/api/docs.json",
+            );
+            expect(description?.slice(1)).toEqual([
+                "api-limiter",
+                ...(needsSignIn ? [mocks.requireAuth] : []),
+                expect.any(Function),
+            ]);
+        },
+    );
 
     it("hashes and updates admin password when ADMIN_RESET_PASSWORD is set", async () => {
         process.env = {

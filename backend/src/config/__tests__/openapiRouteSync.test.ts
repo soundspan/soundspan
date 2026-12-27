@@ -22,6 +22,7 @@ describe("openapi route sync", () => {
             "/api/api-keys/{id}",
             "/api/auth/login",
             "/api/auth/me",
+            "/api/discover/current",
             "/api/library/scan",
             "/api/lyrics/{trackId}",
             "/api/mixes",

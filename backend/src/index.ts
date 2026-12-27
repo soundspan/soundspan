@@ -65,6 +65,7 @@ import listenTogetherRoutes from "./routes/listenTogether";
 import backupRoutes from "./routes/backup";
 import restoreRoutes from "./routes/restore";
 import subsonicRoutes from "./routes/subsonic";
+import { mountApiDocs } from "./routes/apiDocs";
 import {
     setupListenTogetherSocket,
     stopListenTogetherSocketIntake,
@@ -80,7 +81,7 @@ import type { Socket } from "net";
 import { restrictCorsPreflight } from "./middleware/corsPreflight";
 import { errorHandler } from "./middleware/errorHandler";
 import { createFeatureDisabledHandler } from "./utils/featureGate";
-import { requireAuth, requireQueueDashboardAccess } from "./middleware/auth";
+import { requireQueueDashboardAccess } from "./middleware/auth";
 import { createDependencyReadinessTracker } from "./utils/dependencyReadiness";
 import { isSecretsDbOnlyEnabled } from "./config/secretsPolicy";
 import {
@@ -91,9 +92,7 @@ import {
     lyricsLimiter,
     shareLinkLimiter,
 } from "./middleware/rateLimiter";
-import swaggerUi from "swagger-ui-express";
-import { swaggerSpec } from "./config/swagger";
-import { BRAND_API_DOCS_TITLE, BRAND_NAME } from "./config/brand";
+import { BRAND_NAME } from "./config/brand";
 import {
     httpMetricsMiddleware,
     initializeFederationMetrics,
@@ -431,25 +430,10 @@ app.use(
     subsonicRoutes,
 );
 
-// Swagger API Documentation
-// The UI itself is always accessible so HTML/CSS/JS assets load correctly.
-// The raw JSON spec requires auth in production unless DOCS_PUBLIC=true.
-// Actual API calls from "Try it out" are protected by each endpoint's own auth.
-const specMiddleware =
-    config.nodeEnv === "production" && !config.docsPublic ? [requireAuth] : [];
-
-app.use(
-    "/api/docs",
-    swaggerUi.serve,
-    swaggerUi.setup(swaggerSpec, {
-        customCss: ".swagger-ui .topbar { display: none }",
-        customSiteTitle: BRAND_API_DOCS_TITLE,
-    }),
-);
-
-// Serve raw OpenAPI spec (auth-gated in production)
-app.get("/api/docs.json", ...specMiddleware, (req, res) => {
-    res.json(swaggerSpec);
+// API documentation. In production the description needs a sign-in unless
+// DOCS_PUBLIC=true. "Try it out" calls use each endpoint's own auth.
+mountApiDocs(app, {
+    requireSignIn: config.nodeEnv === "production" && !config.docsPublic,
 });
 
 // Error handler
