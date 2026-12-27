@@ -295,8 +295,9 @@ the variable that the backend reads. A server URL and API key that are both save
 in the admin settings come first. Audiobooks also need **Enable Audiobookshelf**
 there.
 
-`config.deezerApiKey` has no effect. soundspan uses the public Deezer API, which
-needs no key.
+`config.deezerApiKey` is deprecated and has no effect. soundspan uses the public
+Deezer API, which needs no key. Remove it from your values: a later chart version
+can remove it, and the install notes remind you while it is set.
 
 #### Pod security
 
