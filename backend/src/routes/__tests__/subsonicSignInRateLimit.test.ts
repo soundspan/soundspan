@@ -4,8 +4,10 @@ process.env.SETTINGS_ENCRYPTION_KEY =
 
 import http, { type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { createHash } from "node:crypto";
 import express, { type Request, type Response } from "express";
 import request from "supertest";
+import { encrypt } from "../../utils/encryption";
 
 const findUser = jest.fn();
 const findApiKey = jest.fn();
@@ -30,8 +32,9 @@ jest.mock("bcrypt", () => ({
     default: { compare: (...args: unknown[]) => comparePassword(...args) },
 }));
 
+const runDummyBcrypt = jest.fn();
 jest.mock("../../utils/dummyCredential", () => ({
-    runDummyBcrypt: jest.fn().mockResolvedValue(undefined),
+    runDummyBcrypt: () => runDummyBcrypt(),
 }));
 
 // An unavailable Redis selects the in-process fallback of the real store.
@@ -179,6 +182,7 @@ describe("Subsonic sign-in rate limit", () => {
             }),
         );
         findApiKey.mockResolvedValue(null);
+        runDummyBcrypt.mockResolvedValue(undefined);
         comparePassword.mockImplementation(
             async (provided: string) => provided === "correct-password",
         );
@@ -349,22 +353,54 @@ describe("Subsonic sign-in rate limit", () => {
         );
     });
 
-    it("does not confirm a right guess that finishes after the limit", async () => {
-        let finishCheck = (_matches: boolean): void => undefined;
-        const checkStarted = new Promise<void>((started) => {
-            comparePassword.mockImplementationOnce(() => {
-                started();
-                return new Promise<boolean>((resolve) => {
-                    finishCheck = resolve;
-                });
+    it("does not answer a right token before earlier guesses have failed", async () => {
+        const secret = "subsonic-secret";
+        const salt = "salt";
+        const token = createHash("md5")
+            .update(secret + salt)
+            .digest("hex");
+        findUser.mockResolvedValue({
+            id: "user-1",
+            username: "alice",
+            role: "user",
+            passwordHash: null,
+            subsonicPassword: encrypt(secret),
+        });
+        // A wrong token costs a hash that a right token does not need.
+        let finishHashes = (): void => undefined;
+        const hashes = new Promise<void>((resolve) => {
+            finishHashes = resolve;
+        });
+        let started = 0;
+        const allStarted = new Promise<void>((resolve) => {
+            runDummyBcrypt.mockImplementation(() => {
+                started += 1;
+                if (started === ACCOUNT_LIMIT) resolve();
+                return hashes;
             });
         });
-        const lateGuess = signIn(rightPassword);
-        await checkStarted;
-        await failSignIns(ACCOUNT_LIMIT, wrongPassword);
+        const wrongGuesses = Array.from({ length: ACCOUNT_LIMIT }, () =>
+            signIn({ u: "alice", t: "bad", s: salt }),
+        );
+        await allStarted;
 
-        finishCheck(true);
+        const rightGuess = signIn({ u: "alice", t: token, s: salt });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        finishHashes();
 
-        expect((await lateGuess).error?.code).toBe(BLOCKED);
+        const failures = await Promise.all(wrongGuesses);
+        expect(
+            failures.every(({ error }) => error?.code === WRONG_CREDENTIALS),
+        ).toBe(true);
+        expect((await rightGuess).error?.code).toBe(BLOCKED);
+    });
+
+    it("keeps separate budgets for long usernames", async () => {
+        const start = "u".repeat(200);
+        await failSignIns(ACCOUNT_LIMIT, { u: `${start}1`, p: "wrong" });
+
+        const other = await signIn({ ...rightPassword, u: `${start}2` });
+
+        expect(other.status).toBe("ok");
     });
 });

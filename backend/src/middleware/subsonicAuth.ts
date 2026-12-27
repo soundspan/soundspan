@@ -14,11 +14,7 @@ import {
     sendSubsonicError,
     SubsonicErrorCode,
 } from "../utils/subsonicResponse";
-import {
-    isSignInBlocked,
-    recordSignInFailure,
-    sendSignInBlocked,
-} from "./subsonicSignInLimit";
+import { sendSignInBlocked, settleSignIn } from "./subsonicSignInLimit";
 
 export { subsonicRateLimiter } from "./subsonicSignInLimit";
 
@@ -447,19 +443,15 @@ export async function requireSubsonicAuth(
         sendAuthFailure(res, validationFailure, format, callback);
         return;
     }
-    const result = input.hasApiKeyAuth
-        ? await resolveApiKeyAuth(input)
-        : await resolveUserAuth(input);
-    // Many guesses can pass the limiter together, before any of them fails.
-    // Check again, so that a late answer does not confirm a right guess.
-    const blocked =
-        "failure" in result
-            ? await recordSignInFailure(req)
-            : await isSignInBlocked(req);
-    if (blocked) {
+    const authentication = input.hasApiKeyAuth
+        ? resolveApiKeyAuth(input)
+        : resolveUserAuth(input);
+    const failed = authentication.then((result) => "failure" in result);
+    if (await settleSignIn(req, failed)) {
         sendSignInBlocked(req, res);
         return;
     }
+    const result = await authentication;
     if ("failure" in result) {
         sendAuthFailure(res, result.failure, format, callback);
         return;

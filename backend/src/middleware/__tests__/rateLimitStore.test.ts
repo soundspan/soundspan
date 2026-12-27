@@ -202,9 +202,42 @@ describe("Redis rate-limit store", () => {
             "the memory fallback",
             () => ({ isReady: false, sendCommand: jest.fn() }),
         ],
-    ])("reads a counter in %s without counting a hit", async (_name, client) => {
+    ])(
+        "reads a counter in %s without counting a hit",
+        async (_name, client) => {
+            const { store } = createRedisRateLimitOptions("auth", {
+                client: client(),
+                fallback: "memory",
+                logger: createMockLogger().root,
+            });
+            store.init?.({
+                windowMs: 60_000,
+                limit: 2,
+            } as ExpressRateLimitOptions);
+
+            await expect(store.get("client-1")).resolves.toBeUndefined();
+            const { resetTime } = await store.increment("client-1");
+
+            for (let read = 0; read < 2; read += 1) {
+                const counter = await store.get("client-1");
+                expect(counter?.totalHits).toBe(1);
+                expect(counter?.resetTime).toBeInstanceOf(Date);
+                expect(counter!.resetTime!.getTime()).toBeLessThanOrEqual(
+                    resetTime!.getTime() + 1_000,
+                );
+            }
+        },
+    );
+
+    it("reads fallback hits while Redis accepts reads but no writes", async () => {
         const { store } = createRedisRateLimitOptions("auth", {
-            client: client(),
+            client: {
+                isReady: true,
+                sendCommand: async (args) => {
+                    if (args.length === 4) return [0, 0];
+                    throw new Error("MISCONF Redis cannot write");
+                },
+            },
             fallback: "memory",
             logger: createMockLogger().root,
         });
@@ -213,17 +246,11 @@ describe("Redis rate-limit store", () => {
             limit: 2,
         } as ExpressRateLimitOptions);
 
-        await expect(store.get("client-1")).resolves.toBeUndefined();
-        const { resetTime } = await store.increment("client-1");
+        await store.increment("client-1");
 
-        for (let read = 0; read < 2; read += 1) {
-            const counter = await store.get("client-1");
-            expect(counter?.totalHits).toBe(1);
-            expect(counter?.resetTime).toBeInstanceOf(Date);
-            expect(counter!.resetTime!.getTime()).toBeLessThanOrEqual(
-                resetTime!.getTime() + 1_000,
-            );
-        }
+        await expect(store.get("client-1")).resolves.toMatchObject({
+            totalHits: 1,
+        });
     });
 
     it("does not read fallback hits from outside the window", async () => {

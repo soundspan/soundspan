@@ -216,7 +216,8 @@ Two limits apply to failed sign-ins on `/rest` in a 15-minute window:
 | Per IP address and account | 30 | Stops password guessing for one account |
 | Per IP address | 150 | Stops one address from trying many accounts |
 
-- An account is a username or an API key.
+- An account is a username or an API key. IPv6 addresses in the same `/56`
+  network count as one address.
 - Only a wrong username, password, token or API key counts. Other errors, such
   as "not found" or a missing parameter, do not count. Playback that the
   listener stops does not count either.

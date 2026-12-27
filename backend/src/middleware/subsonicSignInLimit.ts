@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Request, RequestHandler, Response } from "express";
 import {
     ipKeyGenerator,
@@ -28,8 +29,6 @@ const ACCOUNT_FAILURE_LIMIT = 30;
 // Bounds one address that tries many accounts. Four accounts whose apps still
 // use an old password leave attempts for everyone else in the household.
 const ADDRESS_FAILURE_LIMIT = 150;
-// A form POST can carry a username of up to 1 MB. Do not store that in Redis.
-const MAX_USERNAME_KEY_LENGTH = 128;
 const BLOCKED_MESSAGE =
     "Too many failed sign-in attempts. Try again in 15 minutes.";
 
@@ -113,12 +112,16 @@ function addressKey(req: Request): string {
     return ipKeyGenerator(req.ip || "");
 }
 
-/** An API key names its own account, so a username next to it is ignored. */
+/**
+ * An API key names its own account, so a username next to it is ignored. The
+ * username is hashed because a form POST can carry one of up to 1 MB.
+ */
 function accountKey(req: Request): string {
     const apiKey = readQueryString(req, "apiKey");
+    const username = readQueryString(req, "u");
     const account = apiKey
         ? `key:${hashApiKey(apiKey)}`
-        : `user:${readQueryString(req, "u").slice(0, MAX_USERNAME_KEY_LENGTH)}`;
+        : `user:${createHash("sha256").update(username).digest("hex")}`;
     return `${addressKey(req)}:${account}`;
 }
 
@@ -139,8 +142,7 @@ export const subsonicRateLimiter: RequestHandler[] = [
     accountLimit.rejectBlocked,
 ];
 
-/** Reports whether the address or the account of a request is blocked. */
-export async function isSignInBlocked(req: Request): Promise<boolean> {
+async function isSignInBlocked(req: Request): Promise<boolean> {
     const reached = await Promise.all([
         addressLimit.isReached(req),
         accountLimit.isReached(req),
@@ -153,9 +155,40 @@ export async function isSignInBlocked(req: Request): Promise<boolean> {
  * Failures beyond the account limit do not count against the address, so that
  * one app with an old password cannot block the other accounts there.
  */
-export async function recordSignInFailure(req: Request): Promise<boolean> {
+async function recordSignInFailure(req: Request): Promise<boolean> {
     if (await accountLimit.recordFailure(req)) return true;
     return addressLimit.recordFailure(req);
+}
+
+/** The latest unanswered sign-in of each address in this process. */
+const latestSignIns = new Map<string, Promise<unknown>>();
+
+/**
+ * Counts a sign-in if it failed, and resolves to true when the client must be
+ * told that it is blocked instead of the result.
+ *
+ * Many guesses can pass the mounted limiter together, before any of them has
+ * failed. Checks run at the same time, but each one is settled only after the
+ * earlier ones from its address. A right guess, which can take less time than
+ * a wrong one, therefore does not get its answer before their failures count.
+ */
+export async function settleSignIn(
+    req: Request,
+    failed: Promise<boolean>,
+): Promise<boolean> {
+    const address = addressKey(req);
+    const earlier = latestSignIns.get(address);
+    const settled = Promise.allSettled([failed, earlier]).then(async () =>
+        (await failed) ? recordSignInFailure(req) : isSignInBlocked(req),
+    );
+    latestSignIns.set(address, settled);
+    try {
+        return await settled;
+    } finally {
+        if (latestSignIns.get(address) === settled) {
+            latestSignIns.delete(address);
+        }
+    }
 }
 
 /**

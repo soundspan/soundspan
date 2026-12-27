@@ -326,12 +326,16 @@ class RedisRateLimitStore implements ReadableRateLimitStore {
         }
     }
 
-    /** Reads a counter without counting a hit. */
+    /**
+     * Reads a counter without counting a hit. Redis can answer reads while it
+     * rejects writes, so hits that only the fallback holds count as well.
+     */
     async get(key: string): Promise<ClientRateLimitInfo | undefined> {
         if (this.windowMs === null) {
             throw new Error("Redis rate-limit store was not initialized");
         }
         const prefixedKey = this.prefixKey(key);
+        const local = this.memoryStore?.read(prefixedKey, this.windowMs);
         try {
             const reply = await this.execute([
                 "EVAL",
@@ -339,12 +343,13 @@ class RedisRateLimitStore implements ReadableRateLimitStore {
                 "1",
                 prefixedKey,
             ]);
-            const counter = parseCounterReply(reply, 0);
-            return counter.totalHits > 0 ? counter : undefined;
+            const shared = parseCounterReply(reply, 0);
+            if (shared.totalHits > (local?.totalHits ?? 0)) return shared;
+            return local;
         } catch (error) {
             if (!this.memoryStore) throw error;
             this.reportFailure(error);
-            return this.memoryStore.read(prefixedKey, this.windowMs);
+            return local;
         }
     }
 
