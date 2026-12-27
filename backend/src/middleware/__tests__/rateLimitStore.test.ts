@@ -23,7 +23,8 @@ class FakeRedis implements RateLimitRedisClient {
     async sendCommand(args: readonly string[]): Promise<unknown> {
         const command = args[0]?.toUpperCase();
         if (command === "EVAL") {
-            return this.increment(args);
+            // The read script has no window argument.
+            return args.length === 4 ? this.read(args) : this.increment(args);
         }
         if (command === "DECR") {
             return this.decrement(args[1]);
@@ -32,6 +33,12 @@ class FakeRedis implements RateLimitRedisClient {
             return this.keys.delete(this.requireKey(args[1])) ? 1 : 0;
         }
         throw new Error(`Unsupported fake Redis command: ${command}`);
+    }
+
+    private read(args: readonly string[]): [number, number] {
+        const current = this.keys.get(this.requireKey(args[3]));
+        const ttlMs = (current?.expiresAt ?? 0) - Date.now();
+        return current && ttlMs > 0 ? [current.count, ttlMs] : [0, 0];
     }
 
     private increment(args: readonly string[]): [number, number] {
@@ -187,6 +194,87 @@ describe("Redis rate-limit store", () => {
         await expect(store.increment("client-1")).resolves.toMatchObject({
             totalHits: 1,
         });
+    });
+
+    it.each([
+        ["Redis", () => new FakeRedis()],
+        [
+            "the memory fallback",
+            () => ({ isReady: false, sendCommand: jest.fn() }),
+        ],
+    ])(
+        "reads a counter in %s without counting a hit",
+        async (_name, client) => {
+            const { store } = createRedisRateLimitOptions("auth", {
+                client: client(),
+                fallback: "memory",
+                logger: createMockLogger().root,
+            });
+            store.init?.({
+                windowMs: 60_000,
+                limit: 2,
+            } as ExpressRateLimitOptions);
+
+            await expect(store.get("client-1")).resolves.toBeUndefined();
+            const { resetTime } = await store.increment("client-1");
+
+            for (let read = 0; read < 2; read += 1) {
+                const counter = await store.get("client-1");
+                expect(counter?.totalHits).toBe(1);
+                expect(counter?.resetTime).toBeInstanceOf(Date);
+                expect(counter!.resetTime!.getTime()).toBeLessThanOrEqual(
+                    resetTime!.getTime() + 1_000,
+                );
+            }
+        },
+    );
+
+    it("adds fallback hits while Redis accepts reads but no writes", async () => {
+        let sharedHits = 0;
+        const { store } = createRedisRateLimitOptions("auth", {
+            client: {
+                isReady: true,
+                sendCommand: async (args) => {
+                    if (args.length === 4) return [sharedHits, 30_000];
+                    throw new Error("MISCONF Redis cannot write");
+                },
+            },
+            fallback: "memory",
+            logger: createMockLogger().root,
+        });
+        store.init?.({
+            windowMs: 60_000,
+            limit: 2,
+        } as ExpressRateLimitOptions);
+
+        await store.increment("client-1");
+
+        await expect(store.get("client-1")).resolves.toMatchObject({
+            totalHits: 1,
+        });
+        sharedHits = 29;
+        await expect(store.get("client-1")).resolves.toMatchObject({
+            totalHits: 30,
+        });
+    });
+
+    it("does not read fallback hits from outside the window", async () => {
+        let currentTime = 1_000;
+        const { store } = createRedisRateLimitOptions("auth", {
+            client: { isReady: false, sendCommand: jest.fn() },
+            fallback: "memory",
+            logger: createMockLogger().root,
+            now: () => currentTime,
+        });
+        store.init?.({
+            windowMs: 60_000,
+            limit: 2,
+        } as ExpressRateLimitOptions);
+
+        await store.increment("client-1");
+        currentTime += 60_000;
+
+        await expect(store.get("client-1")).resolves.toBeUndefined();
     });
 
     it("enforces one combined budget across separate app instances", async () => {
