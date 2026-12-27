@@ -46,6 +46,7 @@ const MIXED_LAYOUT = [
     "removed-1",
     "song-c",
     "tidal-2",
+    "peer-duplicate-1",
     "song-d",
     "yt-2",
 ];
@@ -75,6 +76,30 @@ async function seedCatalog(): Promise<void> {
             fileSize: 1_000,
             removedAt: id === "removed-1" ? new Date() : null,
         })),
+    });
+    await prisma.federationPeer.create({
+        data: {
+            id: "peer",
+            name: "Peer",
+            direction: "CONSUMER",
+            createdById: "owner",
+        },
+    });
+    // A linked-server copy of a local song never shows next to the original.
+    await prisma.track.create({
+        data: {
+            id: "peer-duplicate-1",
+            albumId: "album",
+            title: "song-a",
+            trackNo: 1,
+            duration: TRACK_DURATION,
+            fileModified: new Date("2026-08-25T00:00:00.000Z"),
+            fileSize: 1_000,
+            origin: "FEDERATED",
+            peerId: "peer",
+            remoteId: "remote-song-a",
+            dedupOfTrackId: "song-a",
+        },
     });
     const remote = { artist: "Artist", album: "Album", duration: 100 };
     await prisma.trackTidal.createMany({
@@ -200,6 +225,7 @@ describeWithPostgres("Subsonic playlist song indexes", () => {
             "song-b",
             "removed-1",
             "tidal-2",
+            "peer-duplicate-1",
             "yt-2",
         ]);
     });
