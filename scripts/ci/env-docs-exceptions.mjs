@@ -1,7 +1,7 @@
 /**
  * Deliberate gaps that check-env-docs.mjs accepts, each with its reason.
  *
- * A surface is the text that the check prints after "missing or fixed in". Remove an
+ * A surface is the text that the check prints after "not settable in". Remove an
  * entry when the check reports it as unused.
  */
 
@@ -16,35 +16,38 @@ const YTMUSIC = "docker-compose.yml:ytmusic-streamer";
 const ANALYZER = "docker-compose.yml:audio-analyzer";
 const DCLAP = "docker-compose.yml:vibe-provider-dclap";
 
+/** The surface of a container where Compose sets a value of its own. */
+const fixed = (container) => `${container} (fixed)`;
+
 export const EXCEPTIONS = Object.freeze([
     {
         reason: "Compose fixes the path in the container and mounts the host folder there.",
-        surfaces: [BACKEND, WORKER, TIDAL, YTMUSIC, ANALYZER, DCLAP],
+        surfaces: [BACKEND, WORKER, TIDAL, YTMUSIC, ANALYZER, DCLAP].map(fixed),
         names: ["MUSIC_PATH"],
     },
     {
         reason: "Compose fixes the address of its own database and Redis. DATABASE_URL selects an external database.",
-        surfaces: [BACKEND, WORKER, ANALYZER],
+        surfaces: [BACKEND, WORKER, ANALYZER].map(fixed),
         names: ["POSTGRES_HOST", "POSTGRES_PORT", "REDIS_URL"],
     },
     {
         reason: "Compose fixes the port that it publishes and the folder that it mounts as a volume.",
-        surfaces: [BACKEND],
+        surfaces: [BACKEND].map(fixed),
         names: ["PORT", "TRANSCODE_CACHE_PATH"],
     },
     {
         reason: "Compose fixes the folder that it mounts as a volume.",
-        surfaces: [TIDAL],
+        surfaces: [TIDAL].map(fixed),
         names: ["TIDDL_PATH"],
     },
     {
         reason: "Compose fixes the folder that it mounts as a volume.",
-        surfaces: [YTMUSIC],
+        surfaces: [YTMUSIC].map(fixed),
         names: ["DATA_PATH"],
     },
     {
         reason: "This service is always the worker.",
-        surfaces: [WORKER],
+        surfaces: [WORKER].map(fixed),
         names: ["BACKEND_PROCESS_ROLE"],
     },
     {
@@ -207,5 +210,10 @@ export const EXCEPTIONS = Object.freeze([
         reason: "A local variable of the All-in-One and frontend start scripts, set from STREAMING_ENGINE_MODE.",
         surfaces: [DOCS, AIO, FRONTEND],
         names: ["ENGINE_MODE"],
+    },
+    {
+        reason: "The provider ignores it and only logs a warning, because the embedding contract fixes the limit.",
+        surfaces: [DOCS, DCLAP, AIO],
+        names: ["DCLAP_MAX_AUDIO_SECONDS"],
     },
 ]);

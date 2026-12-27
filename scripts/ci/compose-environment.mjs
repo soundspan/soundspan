@@ -84,8 +84,8 @@ function isDirectEntry(parent, indent) {
  * Parse a Compose file.
  *
  * `services` maps each service to its `environment` and its build arguments,
- * `args`. Both map a name to true when the host can set it, and to false when
- * the file fixes its value. `hostNames` holds every name that the file takes from
+ * `args`. Both map a name to the host variables that can set it. The list is
+ * empty when the file fixes the value. `hostNames` holds every name that the file takes from
  * the host, by interpolation or by a null-form entry. Comments count for neither.
  */
 export function parseComposeEnvironment(source) {
@@ -101,9 +101,10 @@ export function parseComposeEnvironment(source) {
             if (!isDirectEntry(parents.at(-1), line.indent)) continue;
             const entry = parseEntry(line.text);
             if (entry === null) continue;
-            const isFromHost =
-                entry.isNull || interpolatedNames(entry.value).length > 0;
-            services.get(parents[1].key)[block].set(entry.name, isFromHost);
+            const sources = entry.isNull
+                ? [entry.name]
+                : interpolatedNames(entry.value);
+            services.get(parents[1].key)[block].set(entry.name, sources);
             if (entry.isNull) hostNames.add(entry.name);
             continue;
         }

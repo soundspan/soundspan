@@ -93,6 +93,7 @@ test("collects reads through helpers, constants, injected environments and scrip
             'LIMIT_NAME = "CONSTANT_LIMIT"',
             "MAXIMUM = env_int(LIMIT_NAME, 10)",
             "FLAG = parse(os.getenv(_FLAG_NAME))",
+            'IS_SET = "PRESENCE_FLAG" in os.environ',
         ].join("\n"),
     });
 
@@ -105,6 +106,7 @@ test("collects reads through helpers, constants, injected environments and scrip
             HELPER_FLOAT: ["services/ytmusic-streamer/stream.py:2"],
             HELPER_INT: ["services/ytmusic-streamer/stream.py:1"],
             INJECTED: ["frontend/proxyTimeout.js:2"],
+            PRESENCE_FLAG: ["services/ytmusic-streamer/stream.py:8"],
             PROXY_LIMIT_MS: ["frontend/proxyTimeout.js:1"],
             SHARED_LEVEL: ["services/common/logging.py:1"],
             STARTUP_ATTEMPTS: ["backend/docker-entrypoint.sh:1"],
@@ -158,23 +160,23 @@ test("parses the variables of each service and ignores comments", () => {
         ),
         {
             api: {
-                args: { BUILD_ARG: true },
+                args: { BUILD_ARG: ["BUILD_ARG"] },
                 environment: {
-                    ESCAPED: false,
-                    EXPLICIT_NULL: true,
-                    FIXED: false,
-                    NULL_FORM: true,
-                    QUOTED: true,
-                    RENAMED: true,
+                    ESCAPED: [],
+                    EXPLICIT_NULL: ["EXPLICIT_NULL"],
+                    FIXED: [],
+                    NULL_FORM: ["NULL_FORM"],
+                    QUOTED: ["INSIDE", "NESTED"],
+                    RENAMED: ["HOST_NAME"],
                 },
             },
             sidecar: {
                 args: {},
                 environment: {
-                    LIST_NULL: true,
-                    LIST_QUOTED: true,
-                    LIST_QUOTED_NULL: true,
-                    LIST_VALUE: true,
+                    LIST_NULL: ["LIST_NULL"],
+                    LIST_QUOTED: ["LIST_SECRET"],
+                    LIST_QUOTED_NULL: ["LIST_QUOTED_NULL"],
+                    LIST_VALUE: ["LIST_HOST"],
                 },
             },
         },
@@ -312,22 +314,27 @@ test("reports the one container and the documentation that a variable misses", (
     }
 });
 
-test("rejects a value that Compose fixes for one container", () => {
+test("tells a fixed value and a wrong host variable from a missing one", () => {
     const root = createFixture({
         ".env.example": "# RETENTION=90\n",
         "backend/src/config.ts": "process.env.RETENTION;",
         "docs/ENVIRONMENT_VARIABLES.md": "`RETENTION`\n",
         ...composeFixture({
             aio: "      - RETENTION\n",
-            backend: "      RETENTION:\n",
-            worker: "      RETENTION: 90\n",
+            backend: "      RETENTION: 90\n",
+            worker: "      RETENTION: ${OTHER_RETENTION:-90}\n",
         }),
     });
 
     try {
         assert.deepEqual(
             findEnvDocGaps(root).map((gap) => gap.missingSurfaces),
-            [["docker-compose.yml:backend-worker"]],
+            [
+                [
+                    "docker-compose.yml:backend (fixed)",
+                    "docker-compose.yml:backend-worker (set from OTHER_RETENTION)",
+                ],
+            ],
         );
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
@@ -370,13 +377,13 @@ test("requires a browser setting as a build argument, not at run time", () => {
 
 test("rejects an .env.example name that Compose sets from another variable", () => {
     const root = createFixture({
-        ".env.example": "# WORKERS=2\n# HOST_WORKERS=2\n",
-        "docs/ENVIRONMENT_VARIABLES.md": "`audio-analyzer:WORKERS`\n",
+        ".env.example": "# NUM_WORKERS=2\n# AUDIO_ANALYSIS_WORKERS=2\n",
+        "docs/ENVIRONMENT_VARIABLES.md": "`audio-analyzer:NUM_WORKERS`\n",
         "docker-compose.yml":
-            "services:\n  audio-analyzer:\n    environment:\n      WORKERS: ${HOST_WORKERS:-2}\n",
+            "services:\n  audio-analyzer:\n    environment:\n      NUM_WORKERS: ${AUDIO_ANALYSIS_WORKERS:-2}\n",
         "docker-compose.aio.yml":
-            "services:\n  soundspan:\n    environment:\n      - WORKERS=${HOST_WORKERS:-2}\n",
-        "services/audio-analyzer/analyzer.py": 'env_int("WORKERS", 2)',
+            "services:\n  soundspan:\n    environment:\n      - NUM_WORKERS=${AUDIO_ANALYSIS_WORKERS:-2}\n",
+        "services/audio-analyzer/analyzer.py": 'env_int("NUM_WORKERS", 2)',
     });
 
     try {
@@ -384,7 +391,7 @@ test("rejects an .env.example name that Compose sets from another variable", () 
             {
                 locations: [".env.example:1"],
                 missingSurfaces: ["Compose host variables"],
-                name: "WORKERS",
+                name: "NUM_WORKERS",
             },
         ]);
     } finally {
@@ -450,7 +457,7 @@ test("formats an actionable failure and names unused exceptions", () => {
     assert.deepEqual(formatEnvDocsReport(result, 4), {
         stderr: [
             "Environment-variable documentation guardrail failed:",
-            "NEW_GAP: read at backend/src/config.ts:7; missing or fixed in docs/ENVIRONMENT_VARIABLES.md",
+            "NEW_GAP: read at backend/src/config.ts:7; not settable in docs/ENVIRONMENT_VARIABLES.md",
         ],
         stdout: ["Exceptions without a gap, to remove:", "FIXED @ worker"],
     });

@@ -96,6 +96,21 @@ const READERS = Object.freeze([
     },
 ]);
 
+// Container names that Compose sets from differently named host variables.
+const HOST_ALIASES = Object.freeze({
+    BATCH_SIZE: ["AUDIO_ANALYSIS_BATCH_SIZE"],
+    BRPOP_TIMEOUT: ["AUDIO_BRPOP_TIMEOUT"],
+    DCLAP_IMAGE_VERSION: ["VERSION"],
+    DEBUG: ["YTMUSIC_DEBUG"],
+    MODEL_IDLE_TIMEOUT: [
+        "AUDIO_MODEL_IDLE_TIMEOUT",
+        "DCLAP_MODEL_IDLE_TIMEOUT",
+    ],
+    NUM_WORKERS: ["AUDIO_ANALYSIS_WORKERS"],
+    SLEEP_INTERVAL: ["AUDIO_ANALYSIS_INTERVAL"],
+    THREADS_PER_WORKER: ["AUDIO_ANALYSIS_THREADS_PER_WORKER"],
+});
+
 const EXCLUDED_NAMES = new Set([
     "CI", // CI runners inject their execution marker.
     "HOME", // The operating system supplies the process home directory.
@@ -223,6 +238,7 @@ function pythonIndirectReads(source) {
 function pythonEnvReads(source) {
     const direct = matchNames(source, [
         /\bos\.environ\s*\[\s*["'](?<name>[A-Z][A-Z0-9_]*)["']\s*\](?!\s*=(?!=))/g,
+        /["'](?<name>[A-Z][A-Z0-9_]*)["']\s+(?:not\s+)?in\s+os\.environ\b/g,
         /\b(?:os\.environ|environment)\.get\s*\(\s*["'](?<name>[A-Z][A-Z0-9_]*)["']/g,
         /\bos\.getenv\s*\(\s*["'](?<name>[A-Z][A-Z0-9_]*)["']/g,
         /\b(?:env_int|env_float|get_blocking_socket_timeout)\s*\(\s*["'](?<name>[A-Z][A-Z0-9_]*)["']/g,
@@ -319,11 +335,21 @@ function variablesByContainer(composeFiles) {
     );
 }
 
-/** The frontend build inlines NEXT_PUBLIC_ names, so these are build arguments. */
-function receives(blocks, name) {
-    if (blocks === undefined) return false;
+/**
+ * Say how a container misses a variable, or return null when the host can set it.
+ * The frontend build inlines NEXT_PUBLIC_ names, so these are build arguments.
+ */
+function containerGap(container, blocks, name) {
     const isBuildTime = name.startsWith("NEXT_PUBLIC_");
-    return (isBuildTime ? blocks.args : blocks.environment).get(name) === true;
+    const sources = (isBuildTime ? blocks?.args : blocks?.environment)?.get(
+        name,
+    );
+    if (sources === undefined) return container;
+    if (sources.length === 0) return `${container} (fixed)`;
+    const isOwn = [name, ...(HOST_ALIASES[name] ?? [])].some((source) =>
+        sources.includes(source),
+    );
+    return isOwn ? null : `${container} (set from ${sources.join(", ")})`;
 }
 
 /** Settings offered by .env.example that no Compose file takes from the host. */
@@ -353,9 +379,11 @@ export function findEnvDocGaps(repoRoot, reads = collectEnvReads(repoRoot)) {
         locations,
         missingSurfaces: [
             ...(isDocumented(docs, name) ? [] : [DOCS_SURFACE]),
-            ...containersReading(locations).filter(
-                (container) => !receives(provided.get(container), name),
-            ),
+            ...containersReading(locations)
+                .map((container) =>
+                    containerGap(container, provided.get(container), name),
+                )
+                .filter((gap) => gap !== null),
         ],
         name,
     }));
@@ -403,7 +431,7 @@ export function analyzeEnvDocs(gaps, exceptions = EXCEPTIONS) {
 }
 
 function gapLine(gap) {
-    return `${gap.name}: read at ${gap.locations.join(", ")}; missing or fixed in ${gap.missingSurfaces.join(", ")}`;
+    return `${gap.name}: read at ${gap.locations.join(", ")}; not settable in ${gap.missingSurfaces.join(", ")}`;
 }
 
 /** Turn a result into the lines for stdout and stderr. */

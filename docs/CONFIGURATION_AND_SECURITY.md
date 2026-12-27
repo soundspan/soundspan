@@ -63,7 +63,7 @@ For Listen Together, the frontend proxies `/socket.io/listen-together` to backen
 If you bypass frontend proxying intentionally, your edge proxy/tunnel must route `/socket.io/listen-together` to backend `:3006`.
 `LISTEN_TOGETHER_ALLOW_POLLING=false` is recommended for HA deployments; only enable polling when sticky sessions are guaranteed end-to-end.
 Polling is not a fallback for the web app: it tries WebSocket first and does not change to polling when WebSocket fails. A network that blocks WebSocket blocks Listen Together with either setting.
-The browser needs its own switch to list polling as a transport. In the split stack, set `NEXT_PUBLIC_LISTEN_TOGETHER_ALLOW_POLLING=true` in `.env` and run `docker compose build frontend`. If you build the image yourself, pass it as a build argument of `frontend/Dockerfile`. Pre-published frontend images and the All-in-One image always use WebSocket only.
+The browser has its own switch, which makes it test the connection with polling. Turn it on only together with `LISTEN_TOGETHER_ALLOW_POLLING=true` on the backend. Otherwise that test fails and Listen Together stops working. In the split stack, set `NEXT_PUBLIC_LISTEN_TOGETHER_ALLOW_POLLING=true` in `.env` and run `docker compose build frontend`. If you build the image yourself, pass it as a build argument of `frontend/Dockerfile`. Pre-published frontend images and the All-in-One image always use WebSocket only.
 
 For multi-replica backend/frontend deployments, configure Redis as a highly available endpoint.
 A single Redis pod is a runtime SPOF for sessions, queues, and realtime coordination.
