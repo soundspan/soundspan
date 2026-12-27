@@ -773,9 +773,13 @@ function mockRadioPoolSample(...ids: string[]) {
         .mockResolvedValueOnce([]);
 }
 
-function expectRadioPoolSample(take: number) {
+/** Expect a pool of `take` ids. `filter` tells pools of one size apart. */
+function expectRadioPoolSample(take: number, filter: object = {}) {
     expect(mockTrackFindMany).toHaveBeenCalledWith(
         expect.objectContaining({
+            where: expect.objectContaining({
+                AND: expect.arrayContaining([expect.objectContaining(filter)]),
+            }),
             select: { id: true },
             orderBy: { random: "asc" },
             take,

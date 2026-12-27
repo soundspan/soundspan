@@ -21,14 +21,15 @@ function functionName(node) {
     return assigned ? node.parent.name.text : undefined;
 }
 
-function importsPg(node) {
-    const target = ts.isImportDeclaration(node)
-        ? node.moduleSpecifier
-        : ts.isCallExpression(node) &&
-          (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-              node.expression.getText() === "require") &&
-          node.arguments[0];
-    return Boolean(target) && target.text === "pg";
+function moduleName(node) {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+        return node.moduleSpecifier?.text;
+    if (ts.isExternalModuleReference(node)) return node.expression.text;
+    const loads =
+        ts.isCallExpression(node) &&
+        (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+            node.expression.getText() === "require");
+    return loads ? node.arguments[0]?.text : undefined;
 }
 
 function lineOf(source, node) {
@@ -44,7 +45,7 @@ export function findRawSql(file, text) {
         const { node, owner: outer } = pending.pop();
         if (isTypeSyntax(node)) continue;
         const owner = functionName(node) ?? outer;
-        const method = importsPg(node) ? "pg" : rawSqlMethod(node);
+        const method = moduleName(node) === "pg" ? "pg" : rawSqlMethod(node);
         if (method) found.push({ owner, method, line: lineOf(source, node) });
         ts.forEachChild(node, (child) => {
             pending.push({ node: child, owner });

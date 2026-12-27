@@ -72,6 +72,11 @@ const HIDDEN_SONGS: SongSeed[] = [
     album: { ...song.album, originalYear: 1995, genres: ["indie rock"] },
 })) as SongSeed[];
 
+const SAME_GENRE = Array.from(
+    { length: 15 },
+    (_unused, index) => `same-genre-${index}`,
+);
+
 const VISIBLE_SONGS: SongSeed[] = [
     { id: "high", track: HIGH },
     { id: "low", track: LOW },
@@ -90,7 +95,7 @@ const VISIBLE_SONGS: SongSeed[] = [
     { id: "jazz-album", album: { genres: ["jazz"] } },
     { id: "workout-genre", genre: "Techno" },
     { id: "source", album: { genres: ["Lo_Fi"] } },
-    { id: "same-genre", genre: "lo_fi" },
+    ...SAME_GENRE.map((id) => ({ id, genre: "lo_fi" })),
     { id: "wildcard-genre", genre: "LoXFi" },
     { id: "seed", artistGenres: ["lo_fi"] },
     { id: "seed-match", artistGenres: ["Deep Lo_Fi Beats"] },
@@ -128,7 +133,12 @@ async function seedSong(song: SongSeed): Promise<void> {
     await prisma.trackGenre.create({
         data: {
             track: { connect: { id } },
-            genre: { create: { name: song.genre } },
+            genre: {
+                connectOrCreate: {
+                    where: { name: song.genre },
+                    create: { name: song.genre },
+                },
+            },
         },
     });
 }
@@ -147,6 +157,24 @@ async function seedLibrary(): Promise<void> {
     for (const song of [...VISIBLE_SONGS, ...HIDDEN_SONGS]) {
         await seedSong(song);
     }
+}
+
+/**
+ * Count the steps back in the stored sample order. The sampler follows that
+ * order, so an unshuffled result steps back at most once, where it wraps. A
+ * shuffle of 15 songs does so with a chance of about 1 in 40 million.
+ */
+async function stepsBack(ids: string[]): Promise<number> {
+    const stored = await prisma.track.findMany({
+        orderBy: { random: "asc" },
+        select: { id: true },
+    });
+    const positions = ids.map((id) =>
+        stored.findIndex((track) => track.id === id),
+    );
+    return positions.filter(
+        (position, index) => index > 0 && position < positions[index - 1],
+    ).length;
 }
 
 async function radio(type: string, value?: string, limit = 100) {
@@ -207,33 +235,19 @@ describeWithPostgres("radio pool PostgreSQL behavior", () => {
         expect((await radio(type, value)).sort()).toEqual(expected);
     });
 
-    it("prefers songs of the same genre when a source has no features", async () => {
-        await expect(radio("vibe", "source", 1)).resolves.toEqual([
-            "same-genre",
-        ]);
+    it("starts a vibe queue with shuffled songs of the same genre", async () => {
+        const queue = await radio("vibe", "source", SAME_GENRE.length);
+        expect([...queue].sort()).toEqual([...SAME_GENRE].sort());
+        await expect(stepsBack(queue)).resolves.toBeGreaterThan(1);
     });
 
-    it("fills a vibe queue with every other song once", async () => {
+    it("fills a vibe queue with every other song once, shuffled", async () => {
         const queue = await radio("vibe", "source");
-        expect(queue[0]).toBe("same-genre");
-        // The sampler follows one stored order, so an unshuffled queue would
-        // step back at most once, where the sample wraps.
-        const order = new Map(
-            (
-                await prisma.track.findMany({
-                    orderBy: { random: "asc" },
-                    select: { id: true },
-                })
-            ).map((track, index) => [track.id, index]),
-        );
-        const positions = queue.slice(1).map((id) => order.get(id) ?? -1);
-        const stepsBack = positions.filter(
-            (position, index) => position < (positions[index - 1] ?? -1),
-        );
-        expect(stepsBack.length).toBeGreaterThan(1);
-        expect([...queue].sort()).toEqual(
+        const filler = queue.slice(SAME_GENRE.length);
+        await expect(stepsBack(filler)).resolves.toBeGreaterThan(1);
+        expect([...filler].sort()).toEqual(
             VISIBLE_SONGS.map((song) => song.id)
-                .filter((id) => id !== "source")
+                .filter((id) => id !== "source" && !SAME_GENRE.includes(id))
                 .sort(),
         );
     });

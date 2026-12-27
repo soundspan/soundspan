@@ -53,11 +53,27 @@ function isAccess(parent) {
     );
 }
 
+/** Step over casts and parentheses, as in `client["name" as const]`. */
+function usedBy(node) {
+    let parent = node.parent;
+    for (let depth = 0; depth < 32; depth++) {
+        if (
+            !ts.isParenthesizedExpression(parent) &&
+            !ts.isAssertionExpression(parent) &&
+            !ts.isSatisfiesExpression(parent) &&
+            !ts.isNonNullExpression(parent)
+        )
+            return parent;
+        parent = parent.parent;
+    }
+    throw new Error("Excessive nesting around a raw SQL name");
+}
+
 /** Return the raw SQL method that a syntax node names, or null. */
 export function rawSqlMethod(node) {
     const named =
         ts.isIdentifier(node) ||
-        (ts.isStringLiteralLike(node) && isAccess(node.parent));
+        (ts.isStringLiteralLike(node) && isAccess(usedBy(node)));
     if (!named) return null;
     return /^\$(?:query|execute)Raw(?:Unsafe|Typed)?$/.test(node.text)
         ? node.text

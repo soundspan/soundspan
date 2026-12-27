@@ -63,6 +63,8 @@ test("rejects a list row that the code no longer needs", () => {
 test("finds computed access, destructuring and renamed methods", () => {
     for (const text of [
         "client['$executeRaw']`SQL`",
+        'client["$queryRawUnsafe" as const](sql)',
+        'client[("$queryRaw")]`SQL`',
         "const { $queryRaw: q } = client",
         "const q = client.$queryRawTyped",
         "client.$queryRaw<Row[]>`SQL`",
@@ -93,6 +95,8 @@ test("allows pg only in backup and restore", () => {
         'import { Client } from "pg";',
         'const { Client } = require("pg");',
         'const pg = await import("pg");',
+        'import pg = require("pg");',
+        'export { Client } from "pg";',
     ];
     for (const text of imports) {
         const outside = review({ [file]: code, "backend/src/a.ts": text });

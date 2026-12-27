@@ -531,11 +531,28 @@ describeWithPostgres("radio playlist PostgreSQL concurrency", () => {
         await expect(
             prisma.playlistItem.count({ where: { playlistId: PLAYLIST_ID } }),
         ).resolves.toBe(10);
-        // The limit ends with the transaction and does not stay on the pool.
-        const [{ lock_timeout: sessionTimeout }] = await prisma.$queryRaw<
-            Array<{ lock_timeout: string }>
-        >`SHOW lock_timeout`;
-        expect(sessionTimeout).toBe("0");
+    });
+
+    it("does not leave its lock timeout on a pooled connection", async () => {
+        await seedPlaylist(10);
+        mockSelectLibraryRadioStationTracks.mockResolvedValue({
+            tracks: tracks("replacement-1", 10),
+        });
+        await regenerateRadioPlaylist(USER_ID, PLAYLIST_ID);
+        // Overlapping reads visit every open connection of the pool.
+        const settings = await Promise.all(
+            Array.from(
+                { length: 20 },
+                () =>
+                    prisma.$queryRaw<Array<{ value: string }>>`
+                        SELECT current_setting('lock_timeout') AS value,
+                               pg_sleep(0.05)::text AS wait
+                    `,
+            ),
+        );
+        expect(new Set(settings.map(([row]) => row.value))).toEqual(
+            new Set(["0"]),
+        );
     });
 
     it("serializes radio regeneration behind an ordinary edit without deadlock or 500", async () => {

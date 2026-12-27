@@ -723,7 +723,7 @@ describe("library catalog list runtime coverage", () => {
             "w2",
             "w3",
         ]);
-        expectRadioPoolSample(12);
+        expectRadioPoolSample(12, { analysisStatus: "completed" });
         expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[0], 6);
         expectNoUnboundedIdPoolFetch();
     });
@@ -1284,7 +1284,7 @@ describe("library catalog list runtime coverage", () => {
                 take: 400,
             }),
         );
-        expectRadioPoolSample(55);
+        expectRadioPoolSample(55, { trackGenres: expect.any(Object) });
         expectRadioPoolSample(50);
     });
 
@@ -1333,7 +1333,7 @@ describe("library catalog list runtime coverage", () => {
         await radioHandler(decadeReq, decadeRes);
         expect(decadeRes.statusCode).toBe(200);
         expect(decadeRes.body.tracks[0].id).toBe("dec-1");
-        expectRadioPoolSample(4);
+        expectRadioPoolSample(4, { album: { OR: expect.any(Array) } });
 
         mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "genre-1" }]);
         mockTrackFindMany
