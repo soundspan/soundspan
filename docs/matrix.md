@@ -80,7 +80,7 @@ Name Length Limits
 ├────────────────────────────┼───────────┼──────────────────────────────────────┤
 │ Listen Together group name │ 80 chars  │ backend/src/routes/listenTogether.ts │
 ├────────────────────────────┼───────────┼──────────────────────────────────────┤
-│ Username                   │ 50 chars  │ backend/src/routes/onboarding.ts     │
+│ Username (first-run setup) │ 50 chars  │ backend/src/routes/onboarding.ts     │
 └────────────────────────────┴───────────┴──────────────────────────────────────┘
 ```
 
@@ -101,14 +101,14 @@ Pagination Defaults / Maximums
 │ Recently added albums │ —       │ 20 (hard) │ backend/src/routes/library/            │
 │                       │         │           │ maintenance.ts                        │
 ├───────────────────────┼─────────┼───────────┼───────────────────────────────────────┤
-│ Music search          │ 20      │ 100       │ backend/src/routes/search.ts:18-37    │
+│ Music search          │ 20      │ 100       │ backend/src/routes/search.ts          │
 ├───────────────────────┼─────────┼───────────┼───────────────────────────────────────┤
-│ Podcast search        │ 20      │ 100       │ backend/src/routes/search.ts:18-37    │
+│ Podcast search        │ 20      │ 100       │ backend/src/routes/search.ts          │
 ├───────────────────────┼─────────┼───────────┼───────────────────────────────────────┤
-│ Search offset         │ 0       │ 10,000    │ backend/src/routes/search.ts:36       │
+│ Search offset         │ 0       │ 10,000    │ backend/src/routes/search.ts          │
 │ (type-scoped)         │         │           │                                       │
 ├───────────────────────┼─────────┼───────────┼───────────────────────────────────────┤
-│ Similar artists       │ 6       │ 50        │ backend/src/routes/search.ts:682-690  │
+│ Similar artists       │ 6       │ 50        │ backend/src/routes/search.ts          │
 ├───────────────────────┼─────────┼───────────┼───────────────────────────────────────┤
 │ Vibe search           │ 20      │ 100       │ backend/src/routes/vibe.ts            │
 └───────────────────────┴─────────┴───────────┴───────────────────────────────────────┘
@@ -120,9 +120,9 @@ Radio / Generated Content
 ┌───────────────────────────┬─────────────────────────┬───────────────────────────────────────────────┐
 │           What            │          Limit          │                     Where                     │
 ├───────────────────────────┼─────────────────────────┼───────────────────────────────────────────────┤
-│ Radio tracks (standard)   │ 100 max, 50 default     │ backend/src/routes/library/radio.ts:199-208   │
+│ Radio tracks (standard)   │ 100 max, 50 default     │ backend/src/routes/library/radio.ts           │
 ├───────────────────────────┼─────────────────────────┼───────────────────────────────────────────────┤
-│ Radio tracks (liked type) │ 10,000 max              │ backend/src/routes/library/radio.ts:199-208   │
+│ Radio tracks (liked type) │ 10,000 max              │ backend/src/routes/library/radio.ts           │
 ├───────────────────────────┼─────────────────────────┼───────────────────────────────────────────────┤
 │ Radio scalar candidates   │ 4,000                   │ backend/src/services/libraryRadioCache.ts:21  │
 ├───────────────────────────┼─────────────────────────┼───────────────────────────────────────────────┤
@@ -183,5 +183,7 @@ Other
 └───────────────────────┴───────────────────────────────┴────────────────────────────────────────┘
 ```
 
-The notable "silent" limit is the 100-track playback queue persistence — if a user has more than 100 tracks queued and refreshes the page, only
-the first 100 survive. Playlists and liked tracks are effectively unbounded.
+The server saves a window of up to 100 entries of the playback queue. It starts up
+to 10 entries before the current song. The browser keeps the full queue, so a reload
+on the same device normally restores it. A queue that comes from the server has only
+the window. Playlists and liked tracks have no cap.

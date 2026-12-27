@@ -124,4 +124,4 @@ awm verify --project soundspan --receipt-id <receipt-id> --phase review --file-c
 
 That verify check executes `scripts/awm-feature-plan-validate.py` with the active receipt and plan context.
 
-For plans in the feature schema, it fails when required metadata, stage grouping, hierarchy links, or leaf-task acceptance criteria are missing. For non-feature plans, the script exits cleanly and the gate is not selected.
+For plans in the feature schema, it fails when required metadata, stage grouping, hierarchy links, the `verify:tests` task, or leaf-task acceptance criteria are missing. AWM selects the check by the changed paths, so it also runs for other plans. It passes for them.
