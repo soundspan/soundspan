@@ -1172,7 +1172,7 @@ describe("config module coordination and worker settings", () => {
         expect(config.subsonicTraceLogs).toBe(true);
         expect(config.soundspanCallbackUrl).toBe("http://soundspan-api:3006");
         expect(config.fanart.apiKey).toBe("fanart-fixture");
-        expect(config.audiobookshelfEnv).toEqual({
+        expect(config.audiobookshelf).toEqual({
             url: "http://audiobookshelf:13378",
             apiKey: "audiobookshelf-fixture",
         });
@@ -1223,7 +1223,7 @@ describe("config module coordination and worker settings", () => {
         expect(config.subsonicTraceLogs).toBe(false);
         expect(config.soundspanCallbackUrl).toBe("http://backend:3006");
         expect(config.fanart.apiKey).toBeUndefined();
-        expect(config.audiobookshelfEnv).toEqual({ url: "", apiKey: "" });
+        expect(config.audiobookshelf).toBeUndefined();
         expect(config.playlistLogDir).toBeUndefined();
         expect(config.workers).toEqual({
             moodBucketClaimTtlMs: 120_000,
