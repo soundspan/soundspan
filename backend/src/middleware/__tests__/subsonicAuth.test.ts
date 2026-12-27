@@ -8,32 +8,8 @@ import { NextFunction, Request, Response } from "express";
 import { createHash } from "crypto";
 import { hashApiKey } from "../../utils/apiKeyHash";
 
-type RateLimitOptions = {
-    keyGenerator: (req: Request) => string;
-};
-
-const mockRateLimit = jest.fn((options: RateLimitOptions) => {
-    const middleware = jest.fn();
-    (middleware as any).__options = options;
-    return middleware;
-});
-
-const mockIpKeyGenerator = jest.fn((ip: string) => `ip:${ip}`);
-const mockCreateRedisRateLimitOptions = jest.fn(
-    (_name: string, options?: { fallback?: "memory" | "open" }) => ({
-        store: "redis-shared-store",
-        fallback: options?.fallback,
-    }),
-);
-
-jest.mock("express-rate-limit", () => ({
-    __esModule: true,
-    rateLimit: mockRateLimit,
-    ipKeyGenerator: mockIpKeyGenerator,
-}));
-
-jest.mock("../rateLimitStore", () => ({
-    createRedisRateLimitOptions: mockCreateRedisRateLimitOptions,
+jest.mock("../../utils/redis", () => ({
+    redisClient: { isReady: false, sendCommand: jest.fn() },
 }));
 
 jest.mock("../../utils/db", () => ({
@@ -82,7 +58,7 @@ import { prisma } from "../../utils/db";
 import { decrypt } from "../../utils/encryption";
 import { runDummyBcrypt } from "../../utils/dummyCredential";
 import { sendSubsonicError } from "../../utils/subsonicResponse";
-import { requireSubsonicAuth, subsonicRateLimiter } from "../subsonicAuth";
+import { requireSubsonicAuth } from "../subsonicAuth";
 
 function buildReq(query: Record<string, string>): Request {
     return { query } as unknown as Request;
@@ -917,29 +893,6 @@ describe("requireSubsonicAuth", () => {
         );
         expect(mockRunDummyBcrypt).toHaveBeenCalledTimes(1);
         expect(next).not.toHaveBeenCalled();
-    });
-
-    it("builds rate-limit keys from normalized IP and optional username", () => {
-        const keyGenerator = (subsonicRateLimiter as any).__options
-            .keyGenerator as (req: Request) => string;
-
-        const withUsername = keyGenerator({
-            ip: "127.0.0.1",
-            query: { u: "alice" },
-        } as unknown as Request);
-        const withoutUsername = keyGenerator({
-            ip: undefined,
-            query: { u: 123 },
-        } as unknown as Request);
-
-        expect(mockIpKeyGenerator).toHaveBeenNthCalledWith(1, "127.0.0.1");
-        expect(mockIpKeyGenerator).toHaveBeenNthCalledWith(2, "");
-        expect(withUsername).toBe("subsonic:ip:127.0.0.1:alice");
-        expect(withoutUsername).toBe("subsonic:ip::");
-        expect((subsonicRateLimiter as any).__options.store).toBe(
-            "redis-shared-store",
-        );
-        expect((subsonicRateLimiter as any).__options.fallback).toBe("memory");
     });
 
     it("rejects when apiKey and password/token auth are both provided", async () => {

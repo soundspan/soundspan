@@ -373,19 +373,7 @@ export async function handleGetAlbum(
         );
         const songs = album.tracks.map((track) =>
             formatSongForSubsonic(
-                {
-                    ...track,
-                    album: {
-                        id: album.id,
-                        title: album.title,
-                        year: album.year,
-                        coverUrl: album.coverUrl,
-                        location: album.location,
-                        genres: album.genres,
-                        userGenres: album.userGenres,
-                        artist: album.artist,
-                    },
-                },
+                { ...track, album },
                 playedAtByTrackId.get(track.id),
             ),
         );
@@ -957,19 +945,7 @@ async function getAlbumMusicDirectory(
         name: album.title,
         child: album.tracks.map((track) =>
             formatSongForSubsonic(
-                {
-                    ...track,
-                    album: {
-                        id: album.id,
-                        title: album.title,
-                        year: album.year,
-                        coverUrl: album.coverUrl,
-                        location: album.location,
-                        genres: album.genres,
-                        userGenres: album.userGenres,
-                        artist: album.artist,
-                    },
-                },
+                { ...track, album },
                 playedAtByTrackId.get(track.id),
             ),
         ),

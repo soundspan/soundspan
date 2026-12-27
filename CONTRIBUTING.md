@@ -203,7 +203,7 @@ Enforcement jobs do not set `continue-on-error`. A failure in any of these jobs 
 - Frontend Typecheck
 - Python Quality
 - Enforcement Gates
-- Enforcement Gates Build runs `npm run verify:contract`, the [federation SQL check](docs/TESTING.md#federation-sql), the [changed-function check](docs/TESTING.md#changed-functions), OpenAPI route synchronization and repository-wide formatting checks
+- Enforcement Gates Build runs `npm run verify:contract`, the [raw SQL check](docs/TESTING.md#raw-sql), the [federation SQL check](docs/TESTING.md#federation-sql), the [changed-function check](docs/TESTING.md#changed-functions), OpenAPI route synchronization and repository-wide formatting checks
 
 Frontend Quality Visibility always blocks pull requests. It runs lint, a production build, unit tests, component tests and the required Chromium journeys. On pushes and manual runs, it follows the visibility setting.
 
@@ -219,7 +219,7 @@ Branch protection, not this workflow, decides which checks must pass before a me
 
 When the gate is on, the Backend Tests + Coverage job fails if any coverage total is below its floor. These repository variables control the gate:
 
-- `CI_ENFORCE_TEST_GATE`: the gate is on when the variable is unset or `true`. Any other value turns the gate off, and the job only reports coverage.
+- `CI_ENFORCE_TEST_GATE`: the gate is on when the variable is unset or `true` (upper or lower case). Any other value turns the gate off, and the job only reports coverage.
 - `COVERAGE_LINE_MIN`, `COVERAGE_BRANCH_MIN`, `COVERAGE_FUNCTION_MIN`, `COVERAGE_STATEMENT_MIN`: these override the floors that the workflow sets.
 
 ### Backend coverage artifacts
@@ -257,9 +257,9 @@ awm verify --project soundspan --phase review --file-changed <path>
 awm health --project soundspan --include-details
 ```
 
-For backend or `packages/media-metadata-contract/` changes, `awm verify` remains receipt-scoped and targeted. The full backend `build` + `test:coverage` gate is promoted through the runnable review step below before `done`.
+For backend or `packages/media-metadata-contract/` changes, `awm verify` remains receipt-scoped and targeted. It does not run the full backend build or coverage. Run `npm --prefix backend run build` and `npm run verify:backend` yourself before you open a pull request.
 
-When the active receipt matches a repo-defined review gate, also run:
+When the active receipt matches a repo-defined review gate, also start the cross-model review. It reads the changes and runs no build or tests:
 
 ```bash
 awm review --run --project soundspan --receipt-id <receipt-id>

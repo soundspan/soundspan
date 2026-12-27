@@ -106,15 +106,18 @@ assert_deployment_env_secret_ref() {
   local env_name="$2"
   local secret_name="$3"
   local manifest_file="$4"
+  local secret_key="${5:-$env_name}"
 
-  if ! DEPLOYMENT_NAME="$deployment_name" ENV_NAME="$env_name" SECRET_NAME="$secret_name" perl -0777 -ne '
+  if ! DEPLOYMENT_NAME="$deployment_name" ENV_NAME="$env_name" SECRET_NAME="$secret_name" SECRET_KEY="$secret_key" perl -0777 -ne '
       for my $doc (split /^---/m, $_) {
           next unless $doc =~ /kind:\s*Deployment/;
           next unless $doc =~ /^  name: \Q$ENV{DEPLOYMENT_NAME}\E$/m;
-          exit 0 if $doc =~ /name:\s+\Q$ENV{ENV_NAME}\E\s+valueFrom:\s+secretKeyRef:\s+name:\s+\Q$ENV{SECRET_NAME}\E\s+key:\s+\Q$ENV{ENV_NAME}\E\s+optional:\s+true/s;
+          my @keys = $doc =~ /name:\s+\Q$ENV{ENV_NAME}\E\b/sg;
+          exit 0 if scalar @keys == 1
+              && $doc =~ /name:\s+\Q$ENV{ENV_NAME}\E\s+valueFrom:\s+secretKeyRef:\s+name:\s+\Q$ENV{SECRET_NAME}\E\s+key:\s+\Q$ENV{SECRET_KEY}\E\s+optional:\s+true/s;
       }
       exit 1' "$manifest_file"; then
-    echo "[ERROR] ${deployment_name} missing ${env_name} reference to ${secret_name}" >&2
+    echo "[ERROR] ${deployment_name} missing unique ${env_name} reference to ${secret_name}/${secret_key}" >&2
     exit 1
   fi
 }
@@ -134,6 +137,32 @@ assert_deployment_termination_grace() {
     echo "[ERROR] ${deployment_name} missing terminationGracePeriodSeconds=${expected_seconds}" >&2
     exit 1
   fi
+}
+
+# Render the Audiobookshelf settings in both modes, then run one assertion on
+# every workload that runs backend code.
+# Usage: check_audiobookshelf_env <assertion> <assertion args...> -- <helm args...>
+check_audiobookshelf_env() {
+  local assertion="$1"
+  shift
+  local assertion_args=()
+  while [[ "$1" != "--" ]]; do
+    assertion_args+=("$1")
+    shift
+  done
+  shift
+
+  helm template "$RELEASE_NAME" "$CHART_PATH" \
+    --set-string config.audiobookshelfUrl=http://abs.example "$@" \
+    >"$tmp_audiobookshelf"
+  "$assertion" "$RELEASE_NAME" "${assertion_args[@]}"
+  helm template "$RELEASE_NAME" "$CHART_PATH" \
+    --set deploymentMode=individual \
+    --set backendWorker.enabled=true \
+    --set-string config.audiobookshelfUrl=http://abs.example "$@" \
+    >"$tmp_audiobookshelf"
+  "$assertion" "${RELEASE_NAME}-backend" "${assertion_args[@]}"
+  "$assertion" "${RELEASE_NAME}-backend-worker" "${assertion_args[@]}"
 }
 
 assert_template_rejected() {
@@ -228,10 +257,17 @@ tmp_acoustid_value="$(mktemp)"
 tmp_acoustid_existing="$(mktemp)"
 tmp_requests_cooldown="$(mktemp)"
 tmp_requests_daily_cap="$(mktemp)"
-trap 'rm -f "$tmp_aio" "$tmp_aio_sidecars" "$tmp_aio_rotated_secrets" "$tmp_aio_secret_overrides" "$tmp_aio_oidc" "$tmp_aio_digests" "$tmp_aio_reserved_labels" "$tmp_individual_ha" "$tmp_individual_component_database" "$tmp_individual_external_database" "$tmp_individual_digests" "$tmp_individual_reserved_labels" "$tmp_individual_oidc" "$tmp_individual_notes" "$tmp_global_env" "$tmp_sidecars" "$tmp_dclap_default" "$tmp_dclap_aio" "$tmp_dclap_enabled" "$tmp_dclap_override" "$tmp_dclap_scaled" "$tmp_secret" "$tmp_secret_explicit" "$tmp_secret_existing" "$tmp_frontend_uid" "$tmp_metrics" "$tmp_acoustid_value" "$tmp_acoustid_existing" "$tmp_requests_cooldown" "$tmp_requests_daily_cap"' EXIT
+tmp_audiobookshelf="$(mktemp)"
+trap 'rm -f "$tmp_aio" "$tmp_aio_sidecars" "$tmp_aio_rotated_secrets" "$tmp_aio_secret_overrides" "$tmp_aio_oidc" "$tmp_aio_digests" "$tmp_aio_reserved_labels" "$tmp_individual_ha" "$tmp_individual_component_database" "$tmp_individual_external_database" "$tmp_individual_digests" "$tmp_individual_reserved_labels" "$tmp_individual_oidc" "$tmp_individual_notes" "$tmp_global_env" "$tmp_sidecars" "$tmp_dclap_default" "$tmp_dclap_aio" "$tmp_dclap_enabled" "$tmp_dclap_override" "$tmp_dclap_scaled" "$tmp_secret" "$tmp_secret_explicit" "$tmp_secret_existing" "$tmp_frontend_uid" "$tmp_metrics" "$tmp_acoustid_value" "$tmp_acoustid_existing" "$tmp_requests_cooldown" "$tmp_requests_daily_cap" "$tmp_audiobookshelf"' EXIT
 
 echo "[CHECK] helm lint (${CHART_PATH})"
 helm lint "$CHART_PATH"
+
+echo "[CHECK] render the documented install and values examples"
+node "${BASH_SOURCE[0]%/*}/ci/helm-doc-examples.mjs" \
+  "$CHART_PATH" \
+  "${CHART_PATH}/README.md" \
+  "${BASH_SOURCE[0]%/*}/../docs/KUBERNETES.md"
 
 echo "[CHECK] render default AIO mode"
 helm template "$RELEASE_NAME" "$CHART_PATH" >"$tmp_aio"
@@ -280,6 +316,39 @@ if line_match '^kind: ServiceMonitor$' "$tmp_aio"; then
   echo "[ERROR] ServiceMonitor must be disabled by default" >&2
   exit 1
 fi
+
+echo "[CHECK] pass config.audiobookshelfToken to the backend as AUDIOBOOKSHELF_API_KEY"
+check_audiobookshelf_env assert_deployment_env_secret_ref \
+  AUDIOBOOKSHELF_API_KEY "$RELEASE_NAME" "$tmp_audiobookshelf" AUDIOBOOKSHELF_TOKEN -- \
+  --set-string config.audiobookshelfToken=abs-key
+if ! line_match '^  AUDIOBOOKSHELF_TOKEN: "abs-key"$' "$tmp_audiobookshelf"; then
+  echo "[ERROR] chart Secret missing the AUDIOBOOKSHELF_TOKEN value" >&2
+  exit 1
+fi
+# Env values can refer to the variable as $(AUDIOBOOKSHELF_TOKEN).
+check_audiobookshelf_env assert_deployment_env_secret_ref \
+  AUDIOBOOKSHELF_TOKEN "$RELEASE_NAME" "$tmp_audiobookshelf" -- \
+  --set-string config.audiobookshelfToken=abs-key
+check_audiobookshelf_env assert_deployment_env_secret_ref \
+  AUDIOBOOKSHELF_API_KEY external-secret "$tmp_audiobookshelf" AUDIOBOOKSHELF_TOKEN -- \
+  --set secrets.existingSecret=external-secret \
+  --set secrets.apiKeysInExistingSecret=true
+check_audiobookshelf_env assert_deployment_env_value \
+  AUDIOBOOKSHELF_API_KEY abs-key "$tmp_audiobookshelf" -- \
+  --set secrets.existingSecret=external-secret \
+  --set-string config.audiobookshelfToken=abs-key
+check_audiobookshelf_env assert_deployment_env_value \
+  AUDIOBOOKSHELF_API_KEY env-key "$tmp_audiobookshelf" -- \
+  --set-string config.audiobookshelfToken=abs-key \
+  --set-string aio.env.AUDIOBOOKSHELF_API_KEY=env-key \
+  --set-string backend.env.AUDIOBOOKSHELF_API_KEY=env-key \
+  --set-string backendWorker.env.AUDIOBOOKSHELF_API_KEY=env-key
+# Without a token, an empty value would override a key that comes from envFrom.
+check_audiobookshelf_env assert_deployment_env_absent \
+  AUDIOBOOKSHELF_API_KEY "$tmp_audiobookshelf" --
+check_audiobookshelf_env assert_deployment_env_absent \
+  AUDIOBOOKSHELF_API_KEY "$tmp_audiobookshelf" -- \
+  --set secrets.existingSecret=external-secret
 
 echo "[CHECK] render request denial cooldown config and env overrides"
 helm template "$RELEASE_NAME" "$CHART_PATH" \

@@ -106,6 +106,7 @@ jest.mock("../../utils/db", () => ({
         dislikedEntity: {
             findMany: jest.fn(),
         },
+        trackEmbedding: { count: jest.fn() },
         $queryRaw: jest.fn(),
     },
 }));
@@ -119,7 +120,7 @@ jest.mock("../../services/hybridSimilarity", () => ({
 // The track-embedding service routes its ANN sites through the F14 helper,
 // which applies ivfflat.probes in a transaction. Mock it at that boundary so
 // these tests still assert route BEHAVIOUR on canned neighbour rows. Plain
-// embedding lookups and status counts use the mocked prisma.$queryRaw boundary.
+// embedding lookups use the mocked prisma.$queryRaw boundary.
 jest.mock("../../utils/annQuery", () => ({
     runAnnQuery: jest.fn(),
 }));
@@ -500,7 +501,7 @@ describe("vibe search transport compatibility", () => {
 
     it("handles vibe status route success and error branches", async () => {
         mockTrackCount.mockResolvedValueOnce(10);
-        mockQueryRaw.mockResolvedValueOnce([{ count: BigInt(4) }]);
+        (prisma.trackEmbedding.count as jest.Mock).mockResolvedValueOnce(4);
 
         const req = { user: { id: "user-1" } } as any;
         const res = createRes();

@@ -761,7 +761,6 @@ describe("api entrypoint runtime behavior", () => {
             "/api/restore": [route("../routes/restore")],
             "/api/backup": [route("../routes/backup")],
             "/api/auth/login": ["auth-limiter"],
-            "/api/auth/register": ["auth-limiter"],
             "/api/auth/refresh": ["refresh-limiter"],
             "/api/auth": [route("../routes/auth")],
             "/api/onboarding/register": ["auth-limiter"],
@@ -932,10 +931,28 @@ describe("api entrypoint runtime behavior", () => {
         );
         expect(queuesCall).toBeDefined();
         expect(queuesCall!.slice(1)).toEqual([
-            "admin-surface-limiter",
             mocks.requireQueueDashboardAccess,
             "bull-router",
         ]);
+
+        // A request passes every mount whose prefix covers its path. The same
+        // limiter on two of them would count that request twice.
+        const limiterMounts = mocks.app.use.mock.calls.flatMap(
+            ([prefix, ...chain]: unknown[]) =>
+                chain
+                    .filter((entry) => String(entry).endsWith("-limiter"))
+                    .map((limiter) => ({ prefix: String(prefix), limiter })),
+        );
+        const countedTwice = limiterMounts.filter(
+            (outer: (typeof limiterMounts)[number], index: number) =>
+                limiterMounts.some(
+                    (inner: (typeof limiterMounts)[number], other: number) =>
+                        other !== index &&
+                        inner.limiter === outer.limiter &&
+                        `${inner.prefix}/`.startsWith(`${outer.prefix}/`),
+                ),
+        );
+        expect(countedTwice).toEqual([]);
     });
 
     it("applies safe path and cache-control exclusions in compression filter", async () => {
