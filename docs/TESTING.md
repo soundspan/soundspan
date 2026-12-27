@@ -483,6 +483,11 @@ untested change. They are not a target.
 - `openapiRouteSync.test.ts` keeps documented OpenAPI paths under their mounted
   namespaces, rejects known phantom unprefixed paths, and checks that the API
   version matches the backend package version.
+- `scripts/ci/backend-runtime-files.sh IMAGE BACKEND_DIRECTORY` checks that a
+  built image has a complete API description and the vibe vocabulary. Image
+  Builds runs it on the backend, worker and All-in-One images before it adds
+  their tags. Use `/app` for the split images and `/app/backend` for the
+  All-in-One image.
 - `npm run format:check` applies Prettier checks to the contract, backend,
   frontend, root scripts, and root JSON. `ruff format --check services/` is the
   corresponding blocking Python format check.

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The backend image has its API description and vibe vocabulary again. `/api/docs` and `/api/docs.json` listed no endpoints, and vibe text search ran without the vocabulary that improves its matches. The API description of every install also includes the Discover endpoints (#1324).
 - Audiobook covers in the library follow the same rules as audiobook sync and playback to select the Audiobookshelf server and API key. With an API key from `AUDIOBOOKSHELF_API_KEY` and no key in the admin settings, soundspan sent that key to the server URL in the admin settings, which is `http://localhost:13378` by default. These covers are also no longer requested while Audiobookshelf is turned off.
 
 ## [2.10.0] - 2026-12-26

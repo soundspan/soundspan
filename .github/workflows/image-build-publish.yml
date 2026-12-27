@@ -57,6 +57,10 @@ on:
             smoke_user:
                 type: string
                 default: ""
+            backend_directory:
+                description: "Backend directory in the image. Its runtime files are checked"
+                type: string
+                default: ""
             smoke_startup:
                 description: "Start the image and wait until it is healthy"
                 type: boolean
@@ -204,6 +208,13 @@ jobs:
                   fi
                   docker run --rm "${USER_ARGS[@]}" --entrypoint "${COMMAND[0]}" "${IMAGE}" \
                     "${COMMAND[1]}" "${SMOKE_IMPORT}"
+
+            - name: Backend runtime file check
+              if: ${{ inputs.backend_directory != '' }}
+              env:
+                  IMAGE: ${{ steps.image-meta.outputs.image_repo }}@${{ steps.build.outputs.digest }}
+                  BACKEND_DIRECTORY: ${{ inputs.backend_directory }}
+              run: ./scripts/ci/backend-runtime-files.sh "${IMAGE}" "${BACKEND_DIRECTORY}"
 
             - name: Startup smoke test
               if: ${{ inputs.smoke_startup }}

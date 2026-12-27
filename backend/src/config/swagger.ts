@@ -7,6 +7,7 @@ import {
     BRAND_SITE_URL,
 } from "./brand";
 import { resolveAppVersion } from "./appVersion";
+import { resolveOpenApiSources } from "./openApiSources";
 
 /** Operations that override the default bearer/API-key requirement. */
 export const ANONYMOUS_OPERATIONS = [
@@ -183,11 +184,7 @@ const options: swaggerJsdoc.Options = {
         },
         security: [{ bearerAuth: [] }, { apiKeyAuth: [] }],
     },
-    apis: [
-        "./src/routes/*.ts",
-        "./src/routes/auth/*.ts",
-        "./src/routes/library/*.ts",
-    ],
+    apis: resolveOpenApiSources(__filename),
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -44,8 +44,7 @@ describe("config/swagger", () => {
                 }),
                 apis: [
                     "./src/routes/*.ts",
-                    "./src/routes/auth/*.ts",
-                    "./src/routes/library/*.ts",
+                    "./src/routes/**/!(__tests__)/*.ts",
                 ],
             }),
         );

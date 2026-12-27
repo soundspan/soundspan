@@ -60,6 +60,7 @@ jobs:
                       include_hf_token: true
                       needs_node: true
                       include_frontend_build_args: true
+                      backend_directory: "/app/backend"
                       smoke_startup: true
                       smoke_services: "postgres redis backend frontend audio-analyzer vibe-provider-dclap"
                     - id: backend
@@ -68,6 +69,7 @@ jobs:
                       context: "./backend"
                       file: "./backend/Dockerfile"
                       target: "api-runtime"
+                      backend_directory: "/app"
                       build_contexts: "media-metadata-contract=./packages/media-metadata-contract"
                       smoke_runtime: "node"
                       smoke_import: "require('bcrypt'); require('@prisma/client'); require('node:child_process').execFileSync('ffmpeg', ['-version'])"
@@ -77,6 +79,7 @@ jobs:
                       context: "./backend"
                       file: "./backend/Dockerfile"
                       target: "worker-runtime"
+                      backend_directory: "/app"
                       build_contexts: "media-metadata-contract=./packages/media-metadata-contract"
                       smoke_runtime: "node"
                       smoke_import: "require('bcrypt'); require('@prisma/client'); require('node:child_process').execFileSync('ffmpeg', ['-version'])"
@@ -140,6 +143,7 @@ jobs:
             smoke_runtime: ${{ matrix.smoke_runtime || '' }}
             smoke_import: ${{ matrix.smoke_import || '' }}
             smoke_user: ${{ matrix.smoke_user || '' }}
+            backend_directory: ${{ matrix.backend_directory || '' }}
             smoke_startup: ${{ matrix.smoke_startup || false }}
             smoke_services: ${{ matrix.smoke_services || '' }}
         secrets:
