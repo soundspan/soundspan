@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Turning audio analysis off works in the All-in-One image.** With `AUDIO_ANALYSIS_ENABLED=false`, the container does not start the audio analyzer or the vibe provider. Before, the analyzer kept running and analyzed waiting songs. On every deployment, the switch now also stops the queueing of missing loudness measurements. Songs wait while analysis is off and are analyzed after you turn it on. See [hosts with little memory](docs/DEPLOYMENT.md#hosts-with-little-memory) (#1307).
+- The documentation no longer promises GPU acceleration. The published images do not contain the CUDA libraries, so analysis runs on the CPU, also with `--gpus all`. See [GPU support](docs/ADVANCED_ANALYSIS_AND_GPU.md#gpu-support) (#1307).
 - **Subsonic clients remove the song you selected.** In a playlist that also has TIDAL, YouTube Music or removed songs, a Subsonic client could delete a different song. It now removes the song at the position that the client shows, and the hidden songs stay in place (#1305).
 - **Public playlists open in Subsonic clients.** They show their real owner and their cover, and only the owner can change them. Before, clients listed them as your own and could not open them. `songCount` in `getPlaylists` no longer counts songs that the client cannot see (#1305).
 - Subsonic album lists return starred albums. `type=starred` in `getAlbumList` and `getAlbumList2` was always empty (#1305).
