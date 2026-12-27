@@ -555,7 +555,7 @@ Technical admin configuration and security notes are in [`CONFIGURATION_AND_SECU
 
 Federation lets two soundspan servers share their music libraries. Sharing is read-only: a connected server can browse and stream your library, but it can never change it.
 
-> **Warning:** You always share the whole local library. That includes all music files and audiobooks of your server, and the feed address of every podcast that any user of your server has ever subscribed to. You cannot leave out an album, an audiobook or a podcast. A private podcast address can contain a personal access key. Connect only to servers whose admin you trust.
+> **Warning:** You always share the whole local library. That includes all its albums, all audiobooks, and the feed address of every podcast that any user of your server has ever subscribed to. You cannot leave out an album, an audiobook or a podcast. A private podcast address can contain a personal access key. Connect only to servers whose admin you trust.
 
 Every connection has two separate roles:
 

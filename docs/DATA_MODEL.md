@@ -441,7 +441,7 @@ play its song, a local copy always comes first, and the setting orders the rest.
 
 ```
 TrackTidal/TrackYtMusic
-  → artistResolutionService.resolveArtistForRemoteTrack → Artist (exact or similar name, or a new row with a temporary MBID)
+  → artistResolutionService.resolveArtistForRemoteTrack → Artist (exact or similar name, or a new row, usually with a temporary MBID)
   → albumResolutionService.resolveAlbumForRemoteTrack → Album (existing album, or a new row with location=REMOTE)
 ```
 

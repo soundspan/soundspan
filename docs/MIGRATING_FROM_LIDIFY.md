@@ -189,7 +189,7 @@ the root of the soundspan repository, in one terminal.
 2. Remove the values that do not fit soundspan. `DATABASE_URL` from the Lidify example file points at the wrong address, and soundspan would use it:
 
    ```bash
-   sed -i -E '/^(DATABASE_URL|REDIS_URL|VERSION|DOCKERHUB_USERNAME|INTERNAL_API_SECRET|POSTGRES_USER|POSTGRES_PASSWORD|POSTGRES_DB)=/d' .env
+   sed -i -E '/^[[:space:]]*(export[[:space:]]+)?(DATABASE_URL|REDIS_URL|VERSION|DOCKERHUB_USERNAME|INTERNAL_API_SECRET|POSTGRES_USER|POSTGRES_PASSWORD|POSTGRES_DB)[[:space:]]*=/d' .env
    ```
 
 3. Rename the callback address for Lidarr:

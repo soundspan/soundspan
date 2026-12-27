@@ -98,6 +98,12 @@ For local host-run development, use +1 ports to avoid collisions:
 docker compose -f docker-compose.local.yml up -d postgres-local redis-local
 ./scripts/dev-setup.sh
 
+# The script creates backend/.env with empty secrets. Fill in SESSION_SECRET,
+# SETTINGS_ENCRYPTION_KEY and INTERNAL_API_SECRET (openssl rand -base64 32), and
+# set MUSIC_PATH. Then install all packages and create the database tables:
+npm run setup
+(cd backend && npx prisma generate && DATABASE_URL=postgresql://soundspan:soundspan@localhost:5433/soundspan npm run db:migrate)
+
 # Start each server in its own terminal, from the repository root
 cd backend && PORT=3007 npm run dev
 cd frontend && PORT=3031 BACKEND_URL=http://127.0.0.1:3007 NEXT_PUBLIC_API_URL=http://127.0.0.1:3007 NEXT_PUBLIC_API_PATH_MODE=direct npm run dev

@@ -183,6 +183,7 @@ Other
 └───────────────────────┴───────────────────────────────┴────────────────────────────────────────┘
 ```
 
-The saved playback queue is a window of up to 100 entries. It starts up to 10
-entries before the current song. In a longer queue, the entries outside this window
-are gone after a page reload. Playlists and liked tracks have no cap.
+The server saves a window of up to 100 entries of the playback queue. It starts up
+to 10 entries before the current song. The browser keeps the full queue, so a reload
+on the same device normally restores it. A queue that comes from the server has only
+the window. Playlists and liked tracks have no cap.
