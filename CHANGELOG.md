@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Turning audio analysis off works in the All-in-One image.** With `AUDIO_ANALYSIS_ENABLED=false`, the container does not start the audio analyzer or the vibe provider. Before, the analyzer kept running and analyzed waiting songs. On every deployment, the switch now also stops the queueing of missing loudness measurements. Songs wait while analysis is off and are analyzed after you turn it on. See [hosts with little memory](docs/DEPLOYMENT.md#hosts-with-little-memory) (#1307).
 - The documentation no longer promises GPU acceleration. The published images do not contain the CUDA libraries, so analysis runs on the CPU, also with `--gpus all`. See [GPU support](docs/ADVANCED_ANALYSIS_AND_GPU.md#gpu-support) (#1307).
+- **Subsonic clients remove the song you selected.** In a playlist that also has TIDAL, YouTube Music or removed songs, a Subsonic client could delete a different song. It now removes the song at the position that the client shows, and the hidden songs stay in place (#1305).
+- **Public playlists open in Subsonic clients.** They show their real owner and their cover, and only the owner can change them. Before, clients listed them as your own and could not open them. `songCount` in `getPlaylists` no longer counts songs that the client cannot see (#1305).
+- Subsonic album lists return starred albums. `type=starred` in `getAlbumList` and `getAlbumList2` was always empty (#1305).
+- Songs from `getAlbum` and album folders in `getMusicDirectory` include `albumGain` and `albumPeak` when the album is measured (#1305).
+
+- **Failed Subsonic sign-ins are limited.** After 30 failed sign-ins in 15 minutes, soundspan blocks that account from that address. After 150, it blocks the address. Before, failures did not count, and an app that stopped 31 songs in 15 minutes could be locked out. Errors such as "not found" do not count. See [failed OpenSubsonic sign-ins](docs/CONFIGURATION_AND_SECURITY.md#failed-opensubsonic-sign-ins) (#1303).
+- **Failed registrations count once.** The limit is 40 failed attempts in 15 minutes, not 20. Requests to the queue dashboard also count once (#1303).
+- **No proxy warning from the metrics endpoint.** The default proxy setting no longer logs `ERR_ERL_PERMISSIVE_TRUST_PROXY` on a scrape (#1303).
+
+- Audiobook covers in the library follow the same rules as audiobook sync and playback to select the Audiobookshelf server and API key. With an API key from `AUDIOBOOKSHELF_API_KEY` and no key in the admin settings, soundspan sent that key to the server URL in the admin settings, which is `http://localhost:13378` by default. These covers are also no longer requested while Audiobookshelf is turned off.
 
 ## [2.10.0] - 2026-12-26
 

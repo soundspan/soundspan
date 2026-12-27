@@ -44,6 +44,7 @@ import {
     parseEntityIdOrNotFound,
     parseSyncedLyricsLines,
     PLAYLIST_TRACK_WHERE,
+    readablePlaylistWhere,
     resolveNativeCoverPath,
     SUBSONIC_ALBUM_LOCATION_WHERE,
     SUBSONIC_COVER_CACHE_CONTROL,
@@ -113,10 +114,7 @@ async function resolveCoverArtUrl(
 
     if (type === "playlist") {
         const playlist = await prisma.playlist.findFirst({
-            where: {
-                id: entityId,
-                userId,
-            },
+            where: readablePlaylistWhere(entityId, userId),
             select: {
                 items: {
                     where: {
@@ -194,10 +192,7 @@ async function resolveCoverArtUrl(
             },
         }),
         prisma.playlist.findFirst({
-            where: {
-                id: entityId,
-                userId,
-            },
+            where: readablePlaylistWhere(entityId, userId),
             select: {
                 items: {
                     where: {
