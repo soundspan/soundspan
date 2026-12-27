@@ -145,6 +145,47 @@ Anything not listed: drop-in.
 
 ---
 
+## Unreleased: Docker Compose passes every documented setting
+
+**Who this affects:** everyone who uses `docker-compose.yml` or
+`docker-compose.aio.yml` and has settings in a `.env` file or in the shell. With
+only the required secrets and paths set, nothing changes, except that the worker
+of the split stack can reach the TIDAL and YouTube Music services.
+
+Compose ignored about 40 documented settings, and the All-in-One (AIO) file
+ignored more. It now passes them on. **A value that had no effect can start to
+work after this upgrade.** Check your `.env` file before you recreate the
+containers:
+
+1. Print the names of your active settings, without their values:
+   `grep -oE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*[=:]' .env`
+   Also check the variables that your shell or your deployment tool sets.
+2. Delete or comment out every line without a value that you do not need. Some
+   settings reject an empty value and stop the service. Examples are
+   `TRACK_REMOVAL_RETENTION_DAYS=` and `YTMUSIC_SPOOL_MAX_BYTES=`.
+3. Check the settings in this table.
+
+| Setting in `.env` | What happens now |
+| --- | --- |
+| `ADMIN_RESET_PASSWORD` | Resets the admin password at every start. Remove it unless you want the reset. |
+| `TRUST_PROXY_HOPS` | Selects the client address for rate limits. Use the number of reverse proxies in front of soundspan, without the soundspan frontend. A number that is too low makes all users share one limit. |
+| `LOG_LEVEL` | Applies to the backend, to AIO and to the Python services, not only to the worker. Earlier copies of `.env.example` set `LOG_LEVEL=debug`, which writes many log lines. Remove the line for the default. |
+| `JWT_SECRET` (AIO) | Signs all users out once. It needs at least 32 characters, or the backend does not start. |
+| `SECURE_COOKIES=true` | Browsers then refuse the cookies for single sign-on, the queue dashboard and backup downloads on plain HTTP. |
+| `TRACK_REMOVAL_RETENTION_DAYS` | Removed songs are deleted for good after this number of days. With `0`, the next cleanup deletes them. |
+| `DOCS_PUBLIC=true` | Serves the raw API description without sign-in. |
+| `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` | Accepts Lidarr webhooks from anyone while no webhook secret is set. |
+| `CORS_ALLOW_ALL=true` (AIO) | Lets every website call the API while `ALLOWED_ORIGINS` is not set. It has no effect in the split stack. |
+| `RUN_DB_MIGRATIONS_ON_STARTUP=false` | The split-stack backend no longer updates the database at startup. |
+
+[Environment variables](ENVIRONMENT_VARIABLES.md) lists every setting with its
+default and its containers.
+
+**If you copied `.env.example` for the split stack:** an active `DATABASE_URL` that
+points at `localhost:5433` replaces the address of the bundled database. Delete that
+line. For AIO, delete `SOUNDSPAN_CALLBACK_URL=http://backend:3006`: that name does
+not exist there, so Lidarr cannot report finished downloads.
+
 ## Unreleased: Debian 13 images
 
 **Who this affects:** everyone who uses the published images. The upgrade needs no

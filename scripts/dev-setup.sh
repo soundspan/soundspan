@@ -14,8 +14,13 @@ if [ ! -f backend/.env ]; then
         exit 1
     fi
     cp .env.example backend/.env
-    # Backend dev uses 3007 in our local +1 port convention.
-    sed -i 's/^PORT=3030$/PORT=3007/' backend/.env
+    # The example keeps these lines commented out because Compose must not use
+    # them. Backend dev uses 3007 in our local +1 port convention.
+    sed -i \
+        -e 's/^# \(DATABASE_URL=\)/\1/' \
+        -e 's/^# \(REDIS_URL=\)/\1/' \
+        -e 's/^# PORT=3030$/PORT=3007/' \
+        backend/.env
     echo "⚠️  Please update backend/.env with your configuration"
 fi
 
