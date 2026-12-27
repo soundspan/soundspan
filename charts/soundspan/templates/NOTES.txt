@@ -6,8 +6,7 @@ Deployment mode: {{ .Values.deploymentMode }}
 
 {{- if eq .Values.deploymentMode "aio" }}
 
-All-in-One mode — backend, frontend, PostgreSQL, Redis, and audio analyzer
-are running inside a single container.
+All-in-One mode — all built-in services run inside a single container.
 {{- else }}
 
 Individual mode — each service runs in its own pod:

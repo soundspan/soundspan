@@ -321,6 +321,11 @@ export async function processLoudnessBackfill(
     job: Job<LoudnessBackfillJobData>,
 ): Promise<LoudnessBackfillResult> {
     const data = backfillJobDataSchema.parse(job.data);
+    if (!config.features.audioAnalysis) {
+        // No analyzer reads the queue. Free the lock of a sweep that was under way.
+        if (data.mode !== "repeat") await releaseSweep(data.sweepStartedAt);
+        return emptyResult();
+    }
     if (data.mode === "repeat") {
         await deferPeriodicSweep(job);
         return emptyResult(true);

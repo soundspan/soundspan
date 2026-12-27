@@ -24,7 +24,7 @@ completion:
           - "scripts/**"
           - "services/**"
     - key: review:cross-llm
-      summary: Cross-LLM review with promoted backend build and coverage gates
+      summary: Cross-LLM review of the changed files
       rerun_requires_new_fingerprint: true
       select:
         phases:

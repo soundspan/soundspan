@@ -4,13 +4,13 @@ Start-here guide for `frontend/features/audiobook`.
 
 ## Start Here
 
-1. Route entrypoints: `frontend/app/audiobooks/[id]/page.tsx` and `frontend/app/audiobooks/series/[name]/page.tsx`
+1. Route entrypoint: `frontend/app/audiobooks/[id]/page.tsx`. The list and series pages (`frontend/app/audiobooks/page.tsx`, `frontend/app/audiobooks/series/[name]/page.tsx`) do not import this domain
 2. Primary tests and route entrypoints for this domain are listed below.
 3. Targeted verification commands:
 - `npm --prefix backend test -- --runInBand src/routes/__tests__/audiobooksRuntime.test.ts src/routes/__tests__/audiobooksAdvancedRuntime.test.ts`
 - `npm --prefix backend test -- --runInBand src/services/__tests__/audiobookshelfService.test.ts`
 - `npm --prefix backend test -- --runInBand src/services/__tests__/audiobookSections.test.ts src/services/__tests__/audiobookCacheService.test.ts`
-- `npm --prefix frontend exec -- node --test --experimental-test-module-mocks --import tsx tests/component/chapterList.component.test.ts`
+- `(cd frontend && node --test --experimental-test-module-mocks --import tsx --import ./tests/componentTestEnv.ts tests/component/chapterList.component.test.ts)`
 
 ## Section Navigation
 

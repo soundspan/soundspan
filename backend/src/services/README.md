@@ -6,7 +6,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 
 1. API call entrypoints: `backend/src/routes/*.ts`.
 2. Service-focused tests: `backend/src/services/__tests__/` and nested `__tests__/` directories under service domains.
-3. Shared runtime helpers: `backend/src/utils/`, `backend/src/lib/`, and adjacent service modules.
+3. Shared runtime helpers: `backend/src/utils/` and adjacent service modules.
 
 ## Import and discovery retries
 
@@ -195,7 +195,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/federationEmbeddingSpace.ts` | Federation embedding-space identity and compatibility decisions |
 | `backend/src/services/federationEmbeddingSpaceHeader.ts` | Federation embedding-space response-header encoding and tolerant parsing |
 | `backend/src/services/federationPeers.ts` | Encrypted peer credentials, identity, and linking lifecycle |
-| `backend/src/services/federationPlaylistExport.ts` | Privacy-filtered host export of public, owner-opted-in playlists |
+| `backend/src/services/federationPlaylistExport.ts` | Host export of every public playlist to peers with `social:read`. Private playlists are never exported |
 | `backend/src/services/federationPeerPlaylists.ts` | Bounded on-demand peer playlist browse, resolution, follow, and copy orchestration |
 | `backend/src/services/federationStreamProxy.ts` | Backpressured consumer proxy for peer audio streams |
 | `backend/src/services/genericImportJobRunner.ts` | Core |

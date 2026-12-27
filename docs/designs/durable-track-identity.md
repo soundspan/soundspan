@@ -35,7 +35,7 @@ Federation (#451) amplifies this on both sides: a host reorganizing files floods
 
 ## Non-goals
 
-- AcoustID/Chromaprint fingerprinting in v1 — designed for, deferred (see Phase 4).
+- AcoustID/Chromaprint fingerprinting in the first three phases (see Phase 4).
 - Deduplicating distinct local files that contain the same audio. Two files remain two tracks.
 - Any federation-specific code. This feature is purely local; #451 builds on it.
 
@@ -126,7 +126,7 @@ The existing "empty directory" guard stays: when a scan finds zero audio files (
 | **1. Identity columns** | Schema migration; scanner reads `recordingMbid`/`isrc` from tags in the existing metadata pass; audio-hash computation for new/changed files; backfill worker populates audio hashes and tag identity keys for the existing library |
 | **2. Soft delete + revival** | `removedAt` migration; scanner marks instead of deletes; revival tiers on scan; exclusion audit across read surfaces; purge worker + retention config; Library Health surface |
 | **3. Move detection & replacement semantics** | Same-scan and cross-scan tier matching; replacement detection (same path, hash delta) with analysis/embedding/transcode re-queue |
-| **4 (deferred). Fingerprinting** | Opt-in AcoustID/Chromaprint (`fpcalc`) as a tier above tags for untagged libraries, via the analyzer-queue pattern — only if 1–3 prove insufficient |
+| **4. Fingerprinting** | Chromaprint (`fpcalc`) fingerprints from the audio analyzer, stored in `TrackFingerprint`. With an `ACOUSTID_API_KEY`, the AcoustID lookup adds MusicBrainz recording IDs |
 
 Phases 2 and 3 both depend on 1 but not on each other; 2 ships the "nothing is ever lost" guarantee, 3 ships the "identity follows the file" guarantee.
 

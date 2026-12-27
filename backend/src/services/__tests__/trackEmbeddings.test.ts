@@ -4,6 +4,7 @@ jest.mock("../../utils/db", () => ({
         $queryRaw: jest.fn(),
         $transaction: jest.fn(),
         track: { findMany: jest.fn(), updateMany: jest.fn() },
+        trackEmbedding: { count: jest.fn() },
         embeddingSpace: {
             findUnique: jest.fn(),
             updateMany: jest.fn(),
@@ -479,44 +480,30 @@ describe("findTracksByTextEmbedding", () => {
 });
 
 describe("embedding counts", () => {
-    it("binds the requested space when counting browsable embeddings", async () => {
-        mockQueryRaw.mockResolvedValue([{ count: BigInt(4) }]);
+    const mockCount = prisma.trackEmbedding.count as jest.Mock;
+
+    // embeddingCountsPostgres.integration.test.ts proves which tracks count.
+    it("counts in the requested space without reading the active one", async () => {
+        mockCount.mockResolvedValue(4);
 
         await expect(
             countEmbeddedBrowsableTracksInSpace("space-requested"),
         ).resolves.toBe(4);
 
-        const [query, ...values] = mockQueryRaw.mock.calls[0];
-        expect(query.join(" ")).toContain("FROM track_embeddings te");
-        expect(query.join(" ")).toContain("te.space_id =");
-        expect(values).toContain("space-requested");
+        expect(mockCount.mock.calls[0][0].where.spaceId).toBe(
+            "space-requested",
+        );
         expect(mockGetActiveSpace).not.toHaveBeenCalled();
     });
 
-    it("counts browsable embeddings in the active space", async () => {
-        mockQueryRaw.mockResolvedValue([{ count: BigInt(4) }]);
+    it.each([
+        ["browsable", countEmbeddedBrowsableTracks],
+        ["local", countEmbeddedLocalTracks],
+    ])("counts %s tracks in the active space", async (_name, count) => {
+        mockCount.mockResolvedValue(4);
 
-        await expect(countEmbeddedBrowsableTracks()).resolves.toBe(4);
+        await expect(count()).resolves.toBe(4);
 
-        expect(mockGetActiveSpace).toHaveBeenCalledTimes(1);
-        const [, ...values] = mockQueryRaw.mock.calls[0];
-        expect(values).toContain("space-active");
-    });
-
-    it("counts only local embeddings for analysis status", async () => {
-        mockQueryRaw.mockResolvedValue([{ count: BigInt(3) }]);
-
-        await expect(countEmbeddedLocalTracks()).resolves.toBe(3);
-
-        const query = mockQueryRaw.mock.calls[0][0];
-        expect(query.join(" ")).toContain("t.origin =");
-        expect(query.join(" ")).toContain("te.space_id =");
-    });
-
-    it("returns zero when a count query has no rows", async () => {
-        mockQueryRaw.mockResolvedValue([]);
-
-        await expect(countEmbeddedBrowsableTracks()).resolves.toBe(0);
-        await expect(countEmbeddedLocalTracks()).resolves.toBe(0);
+        expect(mockCount.mock.calls[0][0].where.spaceId).toBe("space-active");
     });
 });

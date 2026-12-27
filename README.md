@@ -36,7 +36,7 @@ soundspan is built for people who want streaming convenience without giving up o
 - OIDC/SSO login with explicit account linking and revocable app passwords for OpenSubsonic clients
 - Deezer previews plus Spotify/Deezer playlist import flows and provider track mapping APIs. [Playlist and Soulseek batches](docs/INTEGRATIONS.md#track-mapping-and-playlist-import-apis) accept up to 100,000 entries within provider and request limits.
 - [Album downloads](docs/USAGE_GUIDE.md#album-downloads) with separate stop and dismiss controls in Activity. Soulseek batches keep successful results when another track fails.
-- [Soulseek searches](docs/INTEGRATIONS.md#soulseek) share a connection. Album batches share four search slots per process, separate from interactive searches.
+- [Soulseek searches](docs/INTEGRATIONS.md#soulseek) share a connection. Album batches share [64 search slots per process](docs/INTEGRATIONS.md#soulseek), separate from interactive searches.
 - OpenSubsonic-compatible `/rest` API surface for third-party client access, including subscribed podcasts with shared positions
 
 <a href="assets/screenshots/web-library.png"><img src="assets/screenshots/web-library.png" width="750" alt="Library view"/></a>
@@ -70,17 +70,7 @@ over container loopback. Its vendored artifacts total a few hundred MB.
 
 Audio analysis and vibe embeddings have independent completion states. A vibe embedding alone cannot complete a stalled audio analysis job.
 
-### Optional GPU mode for MusiCNN analysis
-
-```bash
-docker run -d \
-  --name soundspan \
-  --gpus all \
-  -p 3030:3030 \
-  -v /path/to/your/music:/music \
-  -v soundspan_data:/data \
-  ghcr.io/soundspan/soundspan:latest
-```
+Analysis runs on the CPU. The images [cannot use a GPU](docs/ADVANCED_ANALYSIS_AND_GPU.md#gpu-support). If your host has little memory, [turn analysis off](docs/DEPLOYMENT.md#hosts-with-little-memory).
 
 For deployment variants, release channels, compose files, and updates, see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
@@ -96,7 +86,7 @@ For deployment variants, release channels, compose files, and updates, see [`doc
 - OIDC and SSO setup: [`docs/OIDC_SSO.md`](docs/OIDC_SSO.md)
 - Environment variables reference: [`docs/ENVIRONMENT_VARIABLES.md`](docs/ENVIRONMENT_VARIABLES.md)
 - Integration setup (Lidarr, Soulseek, YouTube Music, TIDAL, OpenSubsonic): [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md)
-- Vibe analysis and optional GPU acceleration: [`docs/ADVANCED_ANALYSIS_AND_GPU.md`](docs/ADVANCED_ANALYSIS_AND_GPU.md)
+- Audio analysis, vibe embeddings and GPU support: [`docs/ADVANCED_ANALYSIS_AND_GPU.md`](docs/ADVANCED_ANALYSIS_AND_GPU.md)
 - Kubernetes deployment: [`docs/KUBERNETES.md`](docs/KUBERNETES.md)
 - Reverse proxy and tunnel routing: [`docs/REVERSE_PROXY_AND_TUNNELS.md`](docs/REVERSE_PROXY_AND_TUNNELS.md)
 - OpenSubsonic compatibility contract: [`docs/OPENSUBSONIC_COMPATIBILITY.md`](docs/OPENSUBSONIC_COMPATIBILITY.md)

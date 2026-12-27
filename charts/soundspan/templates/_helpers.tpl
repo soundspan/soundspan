@@ -309,6 +309,23 @@ Usage:
 {{- end -}}
 {{- end }}
 
+{{/*
+Render AUDIOBOOKSHELF_API_KEY, the variable that the backend reads, from
+config.audiobookshelfToken. The Secret key stays AUDIOBOOKSHELF_TOKEN so that
+existing Secrets keep working. Render nothing without a token: an empty value
+would override an AUDIOBOOKSHELF_API_KEY that comes from envFrom. Render nothing
+if envMap has the variable: the workload renders its own env values.
+The workloads also keep the variable AUDIOBOOKSHELF_TOKEN, which soundspan does
+not read, because env values can refer to it as $(AUDIOBOOKSHELF_TOKEN).
+Usage: include "soundspan.audiobookshelfApiKeyEnv" (dict "ctx" $ "envMap" $backendEnv)
+*/}}
+{{- define "soundspan.audiobookshelfApiKeyEnv" -}}
+{{- $config := .ctx.Values.config -}}
+{{- $secrets := .ctx.Values.secrets -}}
+{{- $hasToken := or $config.audiobookshelfToken (and $secrets.existingSecret $secrets.apiKeysInExistingSecret) -}}
+{{- include "soundspan.optionalSecretEnv" (dict "ctx" .ctx "name" "AUDIOBOOKSHELF_API_KEY" "secretKey" "AUDIOBOOKSHELF_TOKEN" "value" $config.audiobookshelfToken "enabled" (and $config.audiobookshelfUrl $hasToken (not (hasKey .envMap "AUDIOBOOKSHELF_API_KEY")))) -}}
+{{- end }}
+
 {{/* Render OIDC configuration and its Secret-backed client credential. */}}
 {{- define "soundspan.oidcEnv" -}}
 {{- $ctx := .ctx -}}

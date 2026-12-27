@@ -378,6 +378,7 @@ describe("audiobooks route runtime", () => {
             coverUrl: "items/../../api/me",
         });
         getSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
@@ -428,6 +429,7 @@ describe("audiobooks route runtime", () => {
             coverUrl: "items/book-1/cover",
         });
         getSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
@@ -466,6 +468,7 @@ describe("audiobooks route runtime", () => {
             coverUrl: "items/book-1/cover",
         });
         getSystemSettings.mockResolvedValueOnce({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
