@@ -56,21 +56,31 @@ Open `http://localhost:3030` and create your account.
 The AIO image starts the MusicCNN analyzer and the CPU-first DCLAP ONNX provider
 by default. The backend sends text and audio vibe embedding work to DCLAP over
 container loopback. The provider vendors a few hundred MB of artifacts. Plan for up to 8 GiB of
-memory, or disable audio analysis on constrained hosts.
+memory. Both programs run on the CPU: the images [cannot use a GPU](ADVANCED_ANALYSIS_AND_GPU.md#gpu-support).
 
-### AIO with MusiCNN GPU acceleration (optional)
+### Hosts with little memory
 
-Requires NVIDIA Container Toolkit. See [`ADVANCED_ANALYSIS_AND_GPU.md`](ADVANCED_ANALYSIS_AND_GPU.md).
+Audio analysis needs the most memory. To turn it off, set
+`AUDIO_ANALYSIS_ENABLED=false`. The AIO container then does not start the analyzer or
+the DCLAP provider, and you can lower its memory limit:
 
 ```bash
 docker run -d \
   --name soundspan \
-  --gpus all \
+  --memory 2g \
+  -e AUDIO_ANALYSIS_ENABLED=false \
   -p 3030:3030 \
   -v /path/to/your/music:/music \
   -v soundspan_data:/data \
   ghcr.io/soundspan/soundspan:latest
 ```
+
+2 GiB is a starting point. A large library can need more, so check the memory use
+with `docker stats soundspan` during a library scan before you lower the limit further.
+
+While analysis is off, the Vibe Map and vibe search are not available. Songs that are not
+analyzed yet wait, and the analyzer adds no mood, tempo or loudness data to them. To analyze
+them, raise the memory limit and recreate the container without the variable.
 
 ## Compose File Matrix
 
@@ -94,10 +104,17 @@ Deployment defaults in compose files use canonical ports:
 For local host-run development, use +1 ports to avoid collisions:
 
 ```bash
+# PostgreSQL and Redis must run first. The setup script stops without them.
+docker compose -f docker-compose.local.yml up -d postgres-local redis-local
 ./scripts/dev-setup.sh
 
-# Manual startup after setup
-docker compose -f docker-compose.local.yml up -d postgres-local redis-local
+# The script creates backend/.env with empty secrets. Fill in SESSION_SECRET,
+# SETTINGS_ENCRYPTION_KEY and INTERNAL_API_SECRET (openssl rand -base64 32), and
+# set MUSIC_PATH. Then install all packages and create the database tables:
+npm run setup
+(cd backend && npx prisma generate && DATABASE_URL=postgresql://soundspan:soundspan@localhost:5433/soundspan npm run db:migrate)
+
+# Start each server in its own terminal, from the repository root
 cd backend && PORT=3007 npm run dev
 cd frontend && PORT=3031 BACKEND_URL=http://127.0.0.1:3007 NEXT_PUBLIC_API_URL=http://127.0.0.1:3007 NEXT_PUBLIC_API_PATH_MODE=direct npm run dev
 ```
@@ -149,7 +166,7 @@ BACKEND_PORT=0 docker compose -f docker-compose.yml -f docker-compose.override.h
 Notes:
 
 - `BACKEND_PORT=0` avoids fixed host-port collisions when scaling backend replicas on one Docker host.
-- Worker-required env var reference is documented in [`CONFIGURATION_AND_SECURITY.md`](ENVIRONMENT_VARIABLES.md).
+- Worker-required env var reference is documented in [`ENVIRONMENT_VARIABLES.md`](ENVIRONMENT_VARIABLES.md).
 - Keep `LISTEN_TOGETHER_REDIS_ADAPTER_ENABLED=true`, `LISTEN_TOGETHER_STATE_SYNC_ENABLED=true`, and `LISTEN_TOGETHER_STATE_STORE_ENABLED=true` for cross-replica Listen Together behavior.
 - Keep `LISTEN_TOGETHER_MUTATION_LOCK_ENABLED=true` for per-group playback/queue/ready write serialization across replicas.
 - Keep `LISTEN_TOGETHER_ALLOW_POLLING=false` (default) unless your load balancer guarantees sticky sessions.
@@ -406,6 +423,15 @@ images, rebuild locally, and restart the stack:
 docker compose build --pull && docker compose up -d
 ```
 
+**Warning:** This command does not touch `backend-worker`. If you run the worker,
+it keeps the old image. Add the profile to both parts:
+
+```bash
+docker compose --profile worker build --pull && docker compose --profile worker up -d
+```
+
+If you use override files, add the same `-f` options to every command.
+
 ## Maintainer Release Flow (Images + Helm Chart)
 
 Use semantic versions without a `v` prefix (example: `1.6.0`).
@@ -528,4 +554,4 @@ If startup logs show permission errors, `chown` the host path to the UID/GID sho
 - [Integrations Guide](INTEGRATIONS.md) — Lidarr, Audiobookshelf, Soulseek, YouTube Music, TIDAL setup
 - [Kubernetes Guide](KUBERNETES.md) — Helm and manual Kubernetes deployment
 - [Reverse Proxy and Tunnels](REVERSE_PROXY_AND_TUNNELS.md) — Edge routing for split deployments
-- [Advanced Analysis and GPU](ADVANCED_ANALYSIS_AND_GPU.md) — DCLAP vibe analysis and optional MusiCNN GPU acceleration
+- [Advanced Analysis and GPU](ADVANCED_ANALYSIS_AND_GPU.md) — Audio analysis, DCLAP vibe embeddings and GPU support

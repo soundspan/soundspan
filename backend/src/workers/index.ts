@@ -359,7 +359,8 @@ async function processDataIntegrityJob(): Promise<boolean> {
 async function processReconciliationJob(): Promise<boolean> {
     const claim = await runWithSchedulerClaim(
         "scheduler-claim:reconciliation-cycle",
-        10 * ONE_MINUTE_MS,
+        // Longer than the sum of the step limits in reconciliationCycle.ts.
+        12 * ONE_MINUTE_MS,
         "download reconciliation cycle",
         async () => {
             if (!(await reconciliationCircuitBreaker.tryAcquire())) {

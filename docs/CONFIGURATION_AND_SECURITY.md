@@ -61,8 +61,9 @@ For pre-published images, see reverse-proxy path routing guidance in [`REVERSE_P
 
 For Listen Together, the frontend proxies `/socket.io/listen-together` to backend by default in split deployments.
 If you bypass frontend proxying intentionally, your edge proxy/tunnel must route `/socket.io/listen-together` to backend `:3006`.
-`LISTEN_TOGETHER_ALLOW_POLLING=false` is recommended for HA deployments; only enable polling fallback when sticky sessions are guaranteed end-to-end.
-For pre-published frontend images, browser polling fallback also requires rebuilding with `NEXT_PUBLIC_LISTEN_TOGETHER_ALLOW_POLLING=true`.
+`LISTEN_TOGETHER_ALLOW_POLLING=false` is recommended for HA deployments; only enable polling when sticky sessions are guaranteed end-to-end.
+Polling is not a fallback for the web app: it tries WebSocket first and does not change to polling when WebSocket fails. A network that blocks WebSocket blocks Listen Together with either setting.
+The browser has its own switch, which makes it test the connection with polling. Turn it on only together with `LISTEN_TOGETHER_ALLOW_POLLING=true` on the backend. Otherwise that test fails and Listen Together stops working. In the split stack, set `NEXT_PUBLIC_LISTEN_TOGETHER_ALLOW_POLLING=true` in `.env` and run `docker compose build frontend`. If you build the image yourself, pass it as a build argument of `frontend/Dockerfile`. Pre-published frontend images and the All-in-One image always use WebSocket only.
 
 For multi-replica backend/frontend deployments, configure Redis as a highly available endpoint.
 A single Redis pod is a runtime SPOF for sessions, queues, and realtime coordination.
@@ -186,24 +187,57 @@ their own forwarding headers.
 
 Security-relevant counters use the existing `REDIS_URL` connection. This makes
 authentication and account-management, admin and invite-management, OIDC,
-OpenSubsonic authentication, share-link, webhook, federation, backup, and
-restore limits common
-to every backend replica and preserves them across backend restarts. Redis keys
-are separated by limiter name. A Redis command has a 250 ms deadline. If Redis
-is disconnected or a command fails or times out, credential-guarding limits
-fall back to an in-process sliding window of up to 10,000 keys and one million
-retained hit timestamps per limiter, while other
-Redis-backed limits remain availability-first and allow the request. The
+OpenSubsonic authentication, share-link, webhook, federation, metrics access,
+backup, and restore limits common to every backend replica and preserves them
+across backend restarts. The high-volume limits for library and audiobook
+streams and covers use Redis too. Redis keys are separated by limiter name. A
+Redis command has a 250 ms deadline. If Redis is disconnected or a command fails
+or times out, the admin, invite-management, and federation limits allow the
+request. All other Redis-backed limits fall back to an in-process sliding window
+of up to 10,000 keys and one million retained hit timestamps per limiter. The
 fallback is per backend process during an outage, so replicas enforce separate
 budgets until Redis recovers; each fallback decision emits a rate-limited
 warning.
 
-The general high-ceiling API limiter and high-volume playback, image, download,
-lyrics, and provider-request limiters remain per-process and in memory. They are
-hot-path safeguards against client bugs, accidental loops, bandwidth bursts,
-and upstream-provider overload. They are not the distributed abuse-control
-boundary, and avoiding Redis on those paths keeps their latency and Redis load
-bounded.
+The general high-ceiling API limiter and the playback-state, library metadata,
+external image, lyrics, catalog search, and YouTube Music limiters remain
+per-process and in memory. They are hot-path safeguards against client bugs,
+accidental loops, bandwidth bursts, and upstream-provider overload. They are not
+the distributed abuse-control boundary, and avoiding Redis on those paths keeps
+their latency and Redis load bounded. The general limiter allows 5,000 requests
+per minute for each IP address. Podcast streams and Soulseek search polling
+count against it.
+
+### Failed OpenSubsonic sign-ins
+
+Two limits apply to failed sign-ins on `/rest` in a 15-minute window:
+
+| Limit | Failed sign-ins | Purpose |
+| --- | --- | --- |
+| Per IP address and account | 30 | Stops password guessing for one account |
+| Per IP address | 150 | Stops one address from trying many accounts |
+
+- An account is a username or an API key. IPv6 addresses in the same `/56`
+  network count as one address.
+- Only a wrong username, password, token or API key counts. Other errors, such
+  as "not found" or a missing parameter, do not count. Playback that the
+  listener stops does not count either.
+- A blocked client gets HTTP 200 with a failed OpenSubsonic response, error code
+  `0`, the message `Too many failed sign-in attempts. Try again in 15 minutes.`
+  and usually a `Retry-After` header. The correct password is refused too until
+  the window ends.
+- Failures of a blocked account do not count against its address. One app with
+  an old password therefore does not block the other accounts there.
+- The backend logs `Subsonic sign-in limit reached` with the IP address when a
+  limit is reached.
+
+If all clients appear to come from one address, they share the limit of 150.
+Check that your reverse proxy sends `X-Forwarded-For`.
+
+> **Warning:** Address limits need a reverse proxy in front of soundspan and the
+> correct `TRUST_PROXY_HOPS`. Count only your reverse proxies, not the soundspan
+> frontend. A client that reaches the frontend port directly can send a forged
+> `X-Forwarded-For` and get a new budget for each address.
 
 ## OIDC and App-Password Security
 
@@ -232,7 +266,7 @@ The server may reuse an episode file across authorized listeners. HTTP responses
 
 - Instance links use dedicated `Authorization: Bearer` credentials. They do not reuse user JWTs or API keys and never establish a user identity on the host.
 - Host-issued credentials are random 32-byte tokens. The raw value is returned only when issued or rotated; the database stores an HMAC hash for verification without storing the raw token.
-- Each credential grants an explicit subset of `library:read`, `stream:read`, and `embeddings:read`. Embedding access also requires library access.
+- Each credential grants an explicit subset of `library:read`, `stream:read`, `embeddings:read`, and `social:read`. Embedding access and social access also require library access. A new credential gets `library:read`, `stream:read`, and `social:read` unless the administrator selects other scopes.
 - `library:read` includes the instance's complete subscribed podcast-feed catalog. Treat linked peers as trusted recipients of feed URLs and podcast metadata.
 - Revocation clears credential material and changes the peer to `REVOKED`. Deleting a peer also cascades its consumer-side mirrored catalog rows.
 - Consumer outbound tokens are encrypted at rest through the authenticated AES-256-GCM settings cipher backed by `SETTINGS_ENCRYPTION_KEY`. The `v2:` prefix marks the current cipher envelope. On startup, an idempotent backfill treats any non-null outbound token without that marker as legacy plaintext and encrypts it before the process becomes ready. Compare-and-set updates make concurrent API and worker starts safe; plaintext reader compatibility exists only during that rolling-startup window. API and admin responses exclude both outbound tokens and credential hashes.
@@ -251,11 +285,10 @@ treat a linked peer as trusted and limit admin access accordingly.
 
 ## Optional VPN Notes
 
-If using Mullvad VPN for Soulseek:
-
-- Put WireGuard config in `backend/mullvad/` (gitignored)
-- Never commit private keys
-- `*.conf` and `key.txt` are already ignored
+soundspan has no VPN client. To send Soulseek traffic through a VPN, route the
+backend container through a VPN container or configure the VPN on the host. If you
+run `backend-worker`, route it too, because it downloads albums. Never commit VPN
+keys.
 
 ## Generating Secrets
 

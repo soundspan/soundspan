@@ -158,6 +158,8 @@ import {
     visibleAlbumRelationWhere,
     expectBoundedRandomQuery,
     expectNoUnboundedIdPoolFetch,
+    expectRadioPoolSample,
+    mockRadioPoolSample,
 } from "./libraryRuntime.helpers";
 
 describe("library catalog list runtime coverage", () => {
@@ -653,7 +655,9 @@ describe("library catalog list runtime coverage", () => {
             expect.objectContaining({
                 take: 8,
                 where: expect.objectContaining({
-                    plays: { none: { userId: "user-1" } },
+                    AND: expect.arrayContaining([
+                        { plays: { none: { userId: "user-1" } } },
+                    ]),
                 }),
             }),
         );
@@ -690,9 +694,8 @@ describe("library catalog list runtime coverage", () => {
     });
 
     it("builds workout radio using audio, genre table, and album-genre fallback sources", async () => {
-        mockPrismaQueryRaw
-            .mockResolvedValueOnce([{ id: "w1" }])
-            .mockResolvedValueOnce([{ id: "w3" }]);
+        mockRadioPoolSample("w1");
+        mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "w3" }]);
         mockTrackFindMany
             .mockResolvedValueOnce([]) // GH #46 diversify: pool artist lookup
             .mockResolvedValueOnce([
@@ -720,8 +723,8 @@ describe("library catalog list runtime coverage", () => {
             "w2",
             "w3",
         ]);
-        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[0], 12);
-        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[1], 6);
+        expectRadioPoolSample(12, { analysisStatus: "completed" });
+        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[0], 6);
         expectNoUnboundedIdPoolFetch();
     });
 
@@ -1170,6 +1173,18 @@ describe("library catalog list runtime coverage", () => {
                     },
                 ];
             }
+            if (args.orderBy?.random) {
+                const sameGenre = args.where.AND.some(
+                    (filter: any) => filter.trackGenres,
+                );
+                if (!sameGenre)
+                    return Array.from({ length: args.take }, (_, index) => ({
+                        id: `rnd-d${index + 1}`,
+                    }));
+                return args.where.random.gte === undefined
+                    ? []
+                    : [{ id: "genre-c1" }];
+            }
             if (
                 args.where?.album?.artistId === "artist-source" &&
                 Array.isArray(args.where?.id?.notIn)
@@ -1200,13 +1215,6 @@ describe("library catalog list runtime coverage", () => {
             { toArtistId: "artist-sim-1", weight: 0.9 },
         ]);
         mockLoadVibeRadioCandidateIds.mockResolvedValueOnce(["an-1", "an-2"]);
-        mockPrismaQueryRaw
-            .mockResolvedValueOnce([{ id: "genre-c1" }])
-            .mockResolvedValueOnce(
-                Array.from({ length: 50 }, (_unused, index) => ({
-                    id: `rnd-d${index + 1}`,
-                })),
-            );
 
         const missingSourceReq = {
             query: { type: "vibe" },
@@ -1276,8 +1284,8 @@ describe("library catalog list runtime coverage", () => {
                 take: 400,
             }),
         );
-        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[0], 55);
-        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[1], 50);
+        expectRadioPoolSample(55, { trackGenres: expect.any(Object) });
+        expectRadioPoolSample(50);
     });
 
     it("covers favorites, decade, genre, mood, and all radio branches", async () => {
@@ -1313,7 +1321,7 @@ describe("library catalog list runtime coverage", () => {
         expect(fallbackFavoritesRes.body.tracks[0].id).toBe("rand-fav-1");
         expectNoUnboundedIdPoolFetch();
 
-        mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "dec-1" }]);
+        mockRadioPoolSample("dec-1");
         mockTrackFindMany
             .mockResolvedValueOnce([]) // GH #46 diversify: pool artist lookup
             .mockResolvedValueOnce([createRadioTrack("dec-1")]);
@@ -1325,7 +1333,7 @@ describe("library catalog list runtime coverage", () => {
         await radioHandler(decadeReq, decadeRes);
         expect(decadeRes.statusCode).toBe(200);
         expect(decadeRes.body.tracks[0].id).toBe("dec-1");
-        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[0], 4);
+        expectRadioPoolSample(4, { album: { OR: expect.any(Array) } });
 
         mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "genre-1" }]);
         mockTrackFindMany
@@ -1340,7 +1348,7 @@ describe("library catalog list runtime coverage", () => {
         expect(genreRes.statusCode).toBe(200);
         expect(genreRes.body.tracks[0].id).toBe("genre-1");
 
-        mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "mood-1" }]);
+        mockRadioPoolSample("mood-1");
         mockTrackFindMany
             .mockResolvedValueOnce([]) // GH #46 diversify: pool artist lookup
             .mockResolvedValueOnce([createRadioTrack("mood-1")]);
@@ -1352,9 +1360,12 @@ describe("library catalog list runtime coverage", () => {
         await radioHandler(moodReq, moodRes);
         expect(moodRes.statusCode).toBe(200);
         expect(moodRes.body.tracks[0].id).toBe("mood-1");
-        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[2], 4);
+        expectRadioPoolSample(4, {
+            analysisStatus: "completed",
+            OR: expect.any(Array),
+        });
 
-        mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "mood-2" }]);
+        mockRadioPoolSample("mood-2");
         mockTrackFindMany
             .mockResolvedValueOnce([]) // GH #46 diversify: pool artist lookup
             .mockResolvedValueOnce([createRadioTrack("mood-2")]);
@@ -1376,7 +1387,7 @@ describe("library catalog list runtime coverage", () => {
             ["instrumental", "mood-instrumental"],
         ];
         for (const [moodValue, trackId] of additionalMoodCases) {
-            mockPrismaQueryRaw.mockResolvedValueOnce([{ id: trackId }]);
+            mockRadioPoolSample(trackId);
             mockTrackFindMany
                 .mockResolvedValueOnce([]) // GH #46 diversify: pool artist lookup
                 .mockResolvedValueOnce([createRadioTrack(trackId)]);
@@ -1390,7 +1401,7 @@ describe("library catalog list runtime coverage", () => {
             expect(res.body.tracks[0].id).toBe(trackId);
         }
 
-        mockPrismaQueryRaw.mockResolvedValueOnce([]);
+        mockRadioPoolSample();
         const emptyAllReq = {
             query: { type: "all", limit: "5" },
             user: { id: "user-1" },
@@ -1399,12 +1410,7 @@ describe("library catalog list runtime coverage", () => {
         await radioHandler(emptyAllReq, emptyAllRes);
         expect(emptyAllRes.statusCode).toBe(200);
         expect(emptyAllRes.body).toEqual({ tracks: [] });
-        expectBoundedRandomQuery(
-            mockPrismaQueryRaw.mock.calls[
-                mockPrismaQueryRaw.mock.calls.length - 1
-            ],
-            20,
-        );
+        expectRadioPoolSample(20);
         expectNoUnboundedIdPoolFetch();
     });
 
@@ -1637,7 +1643,7 @@ describe("library catalog list runtime coverage", () => {
         expect(missingTrackRes.statusCode).toBe(404);
         expect(missingTrackRes.body).toEqual({ error: "Track not found" });
 
-        mockPrismaQueryRaw.mockRejectedValueOnce(new Error("radio explosion"));
+        mockTrackFindMany.mockRejectedValueOnce(new Error("radio explosion"));
         const errorReq = {
             query: { type: "all", limit: "2" },
             user: { id: "user-1" },

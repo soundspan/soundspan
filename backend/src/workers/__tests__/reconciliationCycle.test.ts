@@ -38,6 +38,9 @@ function createMocks() {
         queueCleaner: {
             reconcileWithLocalLibrary: jest.fn(async () => ({ reconciled: 0 })),
         },
+        discoverWeeklyService: {
+            checkStuckBatches: jest.fn(async () => 0),
+        },
     };
 }
 
@@ -52,6 +55,9 @@ function installMocks(mocks: ReturnType<typeof createMocks>): void {
     }));
     jest.doMock("../../jobs/queueCleaner", () => ({
         queueCleaner: mocks.queueCleaner,
+    }));
+    jest.doMock("../../services/discoverWeekly", () => ({
+        discoverWeeklyService: mocks.discoverWeeklyService,
     }));
 }
 
@@ -126,6 +132,7 @@ describe("runReconciliationCycle", () => {
         mocks.simpleDownloadManager.syncWithLidarrQueue.mockResolvedValueOnce({
             cancelled: 4,
         });
+        mocks.discoverWeeklyService.checkStuckBatches.mockResolvedValueOnce(5);
         installMocks(mocks);
         const { runReconciliationCycle } =
             await import("../reconciliationCycle");
@@ -138,16 +145,18 @@ describe("runReconciliationCycle", () => {
             ["reconcileWithLidarr", 120_000],
             ["reconcileWithLocalLibrary", 120_000],
             ["syncWithLidarrQueue", 120_000],
+            ["checkStuckBatches", 120_000],
         ]);
         expect(mocks.logger.debug.mock.calls).toEqual([
             ["Periodic cleanup: marked 1 stale download(s) as failed"],
             ["Periodic reconcile: 2 job(s) matched in Lidarr"],
             ["Periodic reconcile: 3 job(s) matched in local library"],
             ["Periodic sync: 4 job(s) synced with Lidarr queue"],
+            ["Periodic cleanup: closed 5 stuck discovery batch(es)"],
         ]);
     });
 
-    it("runs only the local step after a snapshot failure", async () => {
+    it("runs only the steps without Lidarr after a snapshot failure", async () => {
         const mocks = createMocks();
         const calls: Array<[SchedulerTimeoutOperation, number]> = [];
         const snapshotError = new Error("snapshot failed");
@@ -165,6 +174,7 @@ describe("runReconciliationCycle", () => {
         expect(calls).toEqual([
             ["getReconciliationSnapshot", 30_000],
             ["reconcileWithLocalLibrary", 120_000],
+            ["checkStuckBatches", 120_000],
         ]);
         expect(
             mocks.queueCleaner.reconcileWithLocalLibrary,
@@ -202,5 +212,8 @@ describe("runReconciliationCycle", () => {
             "Local reconciliation failed after snapshot failure",
             { error: localError },
         );
+        expect(
+            mocks.discoverWeeklyService.checkStuckBatches,
+        ).toHaveBeenCalledTimes(1);
     });
 });

@@ -294,9 +294,9 @@ app.use(requireNoPendingRestart);
 // Routes - All API routes prefixed with /api for clear separation from frontend
 app.use("/api/restore", restoreRoutes);
 app.use("/api/backup", backupRoutes);
-// Apply rate limiting to auth routes
+// Limits for login and token refresh. The other auth routes, including
+// registration, apply their own limiter in the router.
 app.use("/api/auth/login", authLimiter);
-app.use("/api/auth/register", authLimiter);
 app.use("/api/auth/refresh", refreshLimiter);
 app.use("/api/auth", authRoutes);
 // Registration mints the first admin account, so it uses the strict auth limiter;
@@ -614,9 +614,9 @@ async function mountQueueDashboard(): Promise<void> {
         serverAdapter,
     });
 
+    // The /api/admin mount has already applied adminSurfaceLimiter.
     app.use(
         "/api/admin/queues",
-        adminSurfaceLimiter,
         requireQueueDashboardAccess,
         serverAdapter.getRouter(),
     );

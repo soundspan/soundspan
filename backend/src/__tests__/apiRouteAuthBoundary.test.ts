@@ -67,6 +67,13 @@ jest.mock("express-rate-limit", () => {
     };
 });
 
+// Subsonic sign-ins count their failures outside the library. No budget here
+// either, because every route is probed from one address.
+jest.mock("../middleware/subsonicSignInLimit", () => ({
+    ...jest.requireActual("../middleware/subsonicSignInLimit"),
+    settleSignIn: async () => false,
+}));
+
 // Nonstandard mounts in src/index.ts. Other names use kebab case.
 const mounts: Record<string, string> = {
     subsonic: "/rest",

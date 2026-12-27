@@ -15,7 +15,7 @@ const findAlbum = jest.fn();
 const comparePassword = jest.fn();
 const runDummyBcrypt = jest.fn().mockResolvedValue(undefined);
 const traceLog = { warn: jest.fn() };
-const authLog = { debug: jest.fn() };
+const authLog = { debug: jest.fn(), warn: jest.fn() };
 
 jest.mock("../../utils/db", () => ({
     prisma: {
@@ -31,6 +31,10 @@ jest.mock("../../utils/db", () => ({
             update: jest.fn().mockResolvedValue({}),
         },
     },
+}));
+
+jest.mock("../../utils/redis", () => ({
+    redisClient: { isReady: false, sendCommand: jest.fn() },
 }));
 
 jest.mock("bcrypt", () => ({

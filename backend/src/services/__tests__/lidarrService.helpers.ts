@@ -1,10 +1,8 @@
 import {
     AcquisitionError,
     AcquisitionErrorType,
-    cleanStuckDownloads,
     getQueue,
     getQueueCount,
-    getRecentCompletedDownloads,
     isDownloadActive,
     lidarrService,
 } from "../lidarr";
@@ -105,10 +103,8 @@ function primeServiceWithClient(client: ReturnType<typeof createClientMock>) {
 export {
     AcquisitionError,
     AcquisitionErrorType,
-    cleanStuckDownloads,
     getQueue,
     getQueueCount,
-    getRecentCompletedDownloads,
     isDownloadActive,
     lidarrService,
     getSystemSettings,

@@ -101,13 +101,110 @@ services:
       - CATALOG_RETENTION_DAYS=${CATALOG_RETENTION_DAYS:-180}
       - FEDERATION_SYNC_INTERVAL_MINUTES=${FEDERATION_SYNC_INTERVAL_MINUTES:-15}
       # DCLAP provider routing, idle unloading, and ONNX CPU concurrency
-      - VIBE_PROVIDER_URL=${VIBE_PROVIDER_URL:-http://localhost:8092}
-      - MODEL_IDLE_TIMEOUT=${MODEL_IDLE_TIMEOUT:-300}
+      - VIBE_PROVIDER_URL=${VIBE_PROVIDER_URL:-http://localhost:${DCLAP_HTTP_PORT:-8092}}
+      # Idle limit for the analyzer and DCLAP models
+      - MODEL_IDLE_TIMEOUT=${MODEL_IDLE_TIMEOUT:-${AUDIO_MODEL_IDLE_TIMEOUT:-300}}
       - DCLAP_ONNX_INTRA_OP_THREADS=${DCLAP_ONNX_INTRA_OP_THREADS:-1}
       - DCLAP_MODEL_PATH=${DCLAP_MODEL_PATH:-/app/vibe-provider-dclap/models}
       - DCLAP_TOKENIZER_PATH=${DCLAP_TOKENIZER_PATH:-/app/vibe-provider-dclap/tokenizer}
       # MusicCNN queue socket timeout; runtime enforces at least BRPOP timeout + 5s
       - AUDIO_REDIS_SOCKET_TIMEOUT=${AUDIO_REDIS_SOCKET_TIMEOUT:-35}
+      # Host passthrough (null form: absent in the container unless set on the
+      # host, so the default of the image or the application applies). See
+      # docs/ENVIRONMENT_VARIABLES.md for each value.
+      # Authentication and secrets policy. ADMIN_RESET_PASSWORD resets the admin
+      # password on every start while it is set.
+      - ADMIN_RESET_PASSWORD
+      - JWT_SECRET
+      - SETTINGS_DECRYPT_FAIL_CLOSED
+      - SECRETS_DB_ONLY
+      # Reverse proxy, cookies, CORS and public surfaces
+      - TRUST_PROXY_HOPS
+      - SECURE_COOKIES
+      - ALLOWED_ORIGINS
+      - CORS_ALLOW_ALL
+      - DOCS_PUBLIC
+      - LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED
+      - PROXY_REQUEST_TIMEOUT_MS
+      - PROXY_IMPORT_PREVIEW_TIMEOUT_MS
+      # Integrations
+      - LIDARR_ENABLED
+      - LIDARR_URL
+      - LIDARR_API_KEY
+      - FANART_API_KEY
+      - OPENAI_API_KEY
+      - DEEZER_API_KEY
+      - AUDIOBOOKSHELF_URL
+      - AUDIOBOOKSHELF_API_KEY
+      - YTMUSIC_REGION
+      - TIDAL_SIDECAR_URL
+      - YTMUSIC_STREAMER_URL
+      # Transcoding and playlist generation
+      - TRANSCODE_CACHE_MAX_GB
+      - TRANSCODE_CONCURRENCY
+      - TRANSCODE_TIMEOUT_MS
+      - FFMPEG_PATH
+      - DISCOVERY_MODE
+      - GENERATION_ARTIST_WEIGHT_ALPHA
+      - GENERATION_ARTIST_SHARE_CEILING
+      # Background work, embedding migration and similarity search
+      - DISCOVER_PROCESSOR_LOCK_TTL_MS
+      - ENRICHMENT_CLAIM_TTL_MS
+      - MOOD_BUCKET_CLAIM_TTL_MS
+      - TRACK_RECONCILIATION_MAX_ROWS
+      - TRACK_RECONCILIATION_TIMEOUT_MS
+      - TRACK_REMOVAL_RETENTION_DAYS
+      - AUDIO_ANALYSIS_QUEUE_MAX_DEPTH
+      - VIBE_ANALYSIS_QUEUE_MAX_DEPTH
+      - ANALYSIS_QUEUE_RESERVATION_TTL_SECONDS
+      - VIBE_EMBED_CONCURRENCY
+      - VIBE_SPACE_CUTOVER_THRESHOLD
+      - VIBE_SPACE_RETIREMENT_GRACE_DAYS
+      - VIBE_SPACE_CUTOVER_ALLOW_FAILED
+      - LOUDNESS_BACKFILL_BATCH_SIZE
+      - VIBE_MAP_WORKER_MEMORY_MB
+      - IVFFLAT_PROBES
+      - SCHEDULER_CLAIM_SKIP_WARN_THRESHOLD
+      # Audio analyzer and DCLAP provider
+      - AUDIO_ANALYSIS_WORKERS
+      - AUDIO_ANALYSIS_THREADS_PER_WORKER
+      - AUDIO_ANALYSIS_BATCH_SIZE
+      - AUDIO_BRPOP_TIMEOUT
+      - MAX_ANALYZE_SECONDS
+      - MAX_FILE_SIZE_MB
+      - BATCH_ANALYSIS_TIMEOUT_SECONDS
+      - MAX_RETRIES
+      - STALE_PROCESSING_MINUTES
+      - DB_RECONCILE_MIN_INTERVAL_SECONDS
+      - DB_RECONCILE_MAX_INTERVAL_SECONDS
+      - DB_RECONCILE_BACKOFF_MULTIPLIER
+      - DCLAP_HTTP_PORT
+      - DCLAP_IMAGE_VERSION
+      # Listen Together and readiness
+      - LISTEN_TOGETHER_REDIS_ADAPTER_ENABLED
+      - LISTEN_TOGETHER_STATE_SYNC_ENABLED
+      - LISTEN_TOGETHER_STATE_SYNC_CHANNEL
+      - LISTEN_TOGETHER_STATE_STORE_ENABLED
+      - LISTEN_TOGETHER_STATE_STORE_TTL_SECONDS
+      - LISTEN_TOGETHER_STATE_STORE_KEY_PREFIX
+      - LISTEN_TOGETHER_MUTATION_LOCK_ENABLED
+      - LISTEN_TOGETHER_MUTATION_LOCK_TTL_MS
+      - LISTEN_TOGETHER_MUTATION_LOCK_RENEW_INTERVAL_MS
+      - LISTEN_TOGETHER_PUBLICATION_DEADLINE_MS
+      - LISTEN_TOGETHER_MUTATION_LOCK_PREFIX
+      - LISTEN_TOGETHER_RECONNECT_SLO_MS
+      - LISTEN_TOGETHER_ALLOW_POLLING
+      - READINESS_REQUIRE_DEPENDENCIES
+      - READINESS_DEPENDENCY_CHECK_INTERVAL_MS
+      - READINESS_DEPENDENCY_CHECK_TIMEOUT_MS
+      # Logs and diagnostics
+      - LOG_LEVEL
+      - PLAYLIST_LOG_DIR
+      - PODCAST_DEBUG
+      - DEBUG_WEBHOOKS
+      - STREAMING_TRACE_LOGS
+      - SUBSONIC_TRACE_LOGS
+      - PROXY_DEBUG_ERRORS
       # Lidarr webhook callback URL - how Lidarr reaches soundspan when downloads complete
       # Default uses host.docker.internal which works on most setups with extra_hosts below
       # Override if using custom Docker networks: e.g., http://192.168.0.20:3030

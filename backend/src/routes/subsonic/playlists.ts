@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { PlaylistItem, Prisma } from "@prisma/client";
 import { type Request, type Response } from "express";
 import { prisma } from "../../utils/db";
 import {
@@ -21,6 +21,7 @@ import {
     loadSongEnrichmentByTrackId,
     parseTrackIdsFromQueryValues,
     PLAYLIST_TRACK_WHERE,
+    readablePlaylistWhere,
     SONG_LOUDNESS_ALBUM_SELECT,
     SONG_LOUDNESS_TRACK_SELECT,
 } from "./shared";
@@ -29,6 +30,16 @@ type PlaylistMutationResult = "ok" | "trackNotFound";
 
 const PLAYLIST_TRANSACTION_MAX_WAIT_MS = 2_000;
 const PLAYLIST_TRANSACTION_TIMEOUT_MS = 15_000;
+
+/**
+ * The songs of a playlist that a Subsonic client can see, in client order.
+ * `songIndexToRemove` is a position in this list, so every read and every
+ * index lookup must use it. The order matches `reindexLockedPlaylistItems`.
+ */
+const CLIENT_PLAYLIST_ITEMS = {
+    where: { track: PLAYLIST_TRACK_WHERE },
+    orderBy: [{ sort: "asc" }, { id: "asc" }],
+} satisfies Pick<Prisma.PlaylistItemFindManyArgs, "where" | "orderBy">;
 
 async function getPlaylistDurations(
     playlists: Array<{ id: string; _count: { items: number } }>,
@@ -41,9 +52,8 @@ async function getPlaylistDurations(
     }
     const rows = await prisma.playlistItem.findMany({
         where: {
+            ...CLIENT_PLAYLIST_ITEMS.where,
             playlistId: { in: nonEmptyIds },
-            trackId: { not: null },
-            track: PLAYLIST_TRACK_WHERE,
         },
         select: {
             playlistId: true,
@@ -101,20 +111,10 @@ export async function handleGetPlaylists(
                 createdAt: "desc",
             },
             include: {
+                user: { select: { username: true } },
                 _count: {
                     select: {
-                        items: {
-                            where: {
-                                OR: [
-                                    { trackId: null },
-                                    {
-                                        track: {
-                                            ...PLAYLIST_TRACK_WHERE,
-                                        },
-                                    },
-                                ],
-                            },
-                        },
+                        items: { where: CLIENT_PLAYLIST_ITEMS.where },
                     },
                 },
             },
@@ -135,7 +135,7 @@ export async function handleGetPlaylists(
                         songCount: playlist._count.items,
                         duration: durations.get(playlist.id) ?? 0,
                         public: playlist.isPublic,
-                        owner: req.user!.username,
+                        owner: playlist.user.username,
                         created: playlist.createdAt.toISOString(),
                         changed: playlist.createdAt.toISOString(),
                         coverArt: coverFlags.has(playlist.id)
@@ -187,14 +187,11 @@ export async function handleGetPlaylist(
 
     try {
         const playlist = await prisma.playlist.findFirst({
-            where: {
-                id: playlistId,
-                userId: req.user!.id,
-            },
+            where: readablePlaylistWhere(playlistId, req.user!.id),
             include: {
+                user: { select: { username: true } },
                 items: {
-                    where: { track: PLAYLIST_TRACK_WHERE },
-                    orderBy: { sort: "asc" },
+                    ...CLIENT_PLAYLIST_ITEMS,
                     select: {
                         track: {
                             select: {
@@ -270,7 +267,7 @@ export async function handleGetPlaylist(
                     songCount: entries.length,
                     duration,
                     public: playlist.isPublic,
-                    owner: req.user!.username,
+                    owner: playlist.user.username,
                     created: playlist.createdAt.toISOString(),
                     changed: playlist.createdAt.toISOString(),
                     coverArt: hasCover
@@ -293,6 +290,69 @@ export async function handleGetPlaylist(
     }
 }
 
+type PlacedPlaylistItem = Omit<Prisma.PlaylistItemCreateManyInput, "sort">;
+
+/**
+ * Orders the list that a client saved together with the items it cannot see.
+ * A hidden item follows the nearest earlier song that the client kept, and
+ * stays at the start without one. If the client kept no song, all hidden items
+ * go to the end.
+ */
+function placeHiddenItems(
+    playlistId: string,
+    storedItems: PlaylistItem[],
+    clientItemIds: ReadonlySet<string>,
+    trackIds: string[],
+): PlacedPlaylistItem[] {
+    const savedTrackIds = new Set(trackIds);
+    const withoutKeptSong: PlaylistItem[] = [];
+    const afterKeptSong = new Map<string, PlaylistItem[]>();
+    let followers = withoutKeptSong;
+    for (const item of storedItems) {
+        if (item.trackId !== null && savedTrackIds.has(item.trackId)) {
+            followers = [];
+            afterKeptSong.set(item.trackId, followers);
+        } else if (!clientItemIds.has(item.id)) {
+            followers.push(item);
+        }
+    }
+    const savedList = trackIds.flatMap((trackId) => [
+        { playlistId, trackId },
+        ...(afterKeptSong.get(trackId) ?? []),
+    ]);
+    return afterKeptSong.size > 0
+        ? [...withoutKeptSong, ...savedList]
+        : [...savedList, ...withoutKeptSong];
+}
+
+/** Replaces the songs that a client can see and keeps the hidden items. */
+async function replaceClientPlaylistItems(
+    tx: Prisma.TransactionClient,
+    playlistId: string,
+    trackIds: string[],
+): Promise<void> {
+    const storedItems = await tx.playlistItem.findMany({
+        where: { playlistId },
+        orderBy: CLIENT_PLAYLIST_ITEMS.orderBy,
+    });
+    const clientItems = await tx.playlistItem.findMany({
+        where: { ...CLIENT_PLAYLIST_ITEMS.where, playlistId },
+        select: { id: true },
+    });
+    const placedItems = placeHiddenItems(
+        playlistId,
+        storedItems,
+        new Set(clientItems.map((item) => item.id)),
+        trackIds,
+    );
+    // Hidden items are written back with their own IDs, in one statement
+    // instead of one position update per item.
+    await tx.playlistItem.deleteMany({ where: { playlistId } });
+    await tx.playlistItem.createMany({
+        data: placedItems.map((item, sort) => ({ ...item, sort })),
+    });
+}
+
 async function replaceLockedPlaylistItems(
     tx: Prisma.TransactionClient,
     playlistId: string,
@@ -308,15 +368,7 @@ async function replaceLockedPlaylistItems(
         });
     }
     if (trackIds.length > 0) {
-        await tx.playlistItem.deleteMany({ where: { playlistId } });
-        await tx.playlistItem.createMany({
-            data: trackIds.map((trackId, sort) => ({
-                playlistId,
-                trackId,
-                sort,
-            })),
-            skipDuplicates: true,
-        });
+        await replaceClientPlaylistItems(tx, playlistId, trackIds);
     }
 }
 
@@ -443,13 +495,10 @@ export async function handleCreatePlaylist(
     }
 }
 
+/** Accepts whole numbers only: a partial match would remove another song. */
 function parseRemovalIndexes(rawIndexes: string[]): number[] {
     return Array.from(
-        new Set(
-            rawIndexes
-                .map((value) => Number.parseInt(value, 10))
-                .filter((value) => Number.isInteger(value) && value >= 0),
-        ),
+        new Set(rawIndexes.filter((value) => /^\d+$/.test(value)).map(Number)),
     );
 }
 
@@ -459,14 +508,14 @@ async function removeLockedPlaylistIndexes(
     rawIndexes: string[],
 ): Promise<boolean> {
     if (rawIndexes.length === 0) return false;
-    const currentItems = await tx.playlistItem.findMany({
-        where: { playlistId },
-        orderBy: { sort: "asc" },
+    const clientItems = await tx.playlistItem.findMany({
+        where: { ...CLIENT_PLAYLIST_ITEMS.where, playlistId },
+        orderBy: CLIENT_PLAYLIST_ITEMS.orderBy,
         select: { id: true },
     });
     const itemIds = parseRemovalIndexes(rawIndexes)
-        .filter((index) => index < currentItems.length)
-        .map((index) => currentItems[index].id);
+        .filter((index) => index < clientItems.length)
+        .map((index) => clientItems[index].id);
     if (itemIds.length === 0) return false;
     await tx.playlistItem.deleteMany({
         where: { id: { in: itemIds } },

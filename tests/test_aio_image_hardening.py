@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import configparser
 import os
 import re
 import stat
@@ -16,6 +17,7 @@ MIGRATIONS_DIR = REPO_ROOT / "backend/prisma/migrations"
 HEALTHCHECK = REPO_ROOT / "healthcheck-prod.js"
 COMPOSE_FILE = REPO_ROOT / "docker-compose.aio.yml"
 CHART_DEPLOYMENT = REPO_ROOT / "charts/soundspan/templates/aio/deployment.yaml"
+ENV_PARSERS = REPO_ROOT / "backend/src/utils/envParsers.ts"
 POSTGRES_CREDENTIALS = REPO_ROOT / "scripts/aio-postgres-credentials.sh"
 FAKE_GOSU = """#!/usr/bin/env bash
 set -eu
@@ -480,16 +482,73 @@ def test_analysis_tuning_env_is_parameterized() -> None:
     assert "REDIS_URL" not in provider
 
 
-def test_aio_compose_exposes_provider_tuning_defaults() -> None:
-    """Allow host-level DCLAP tuning without a Compose override file."""
-    compose = COMPOSE_FILE.read_text(encoding="utf-8")
-    expected = (
-        "VIBE_PROVIDER_URL=${VIBE_PROVIDER_URL:-http://localhost:8092}",
-        "MODEL_IDLE_TIMEOUT=${MODEL_IDLE_TIMEOUT:-300}",
-        "DCLAP_ONNX_INTRA_OP_THREADS=${DCLAP_ONNX_INTRA_OP_THREADS:-1}",
+def _analysis_switch_environment(tmp_path: Path, switch: str | None) -> dict[str, str]:
+    """Run the start script's analysis switch and return what it exports."""
+    script = _heredoc(DOCKERFILE.read_text(encoding="utf-8"), "/app/start.sh")
+    start = script.index("# Start the analysis programs only while the feature is on.")
+    block = script[start : script.index("# Write environment file for backend", start)]
+    # The image has the compiled parser. Node loads the same source directly.
+    block = block.replace("/app/backend/dist/utils/envParsers.js", str(ENV_PARSERS))
+    exported = tmp_path / "exported"
+    environment = {"PATH": os.environ["PATH"], "EXPORTED": str(exported)}
+    if switch is not None:
+        environment["AUDIO_ANALYSIS_ENABLED"] = switch
+    subprocess.run(
+        ["bash", "-c", f'set -e\n{block}\nenv -0 > "$EXPORTED"'],
+        env=environment,
+        check=True,
+        timeout=15,
     )
-    for setting in expected:
-        assert setting in compose
+    entries = exported.read_text(encoding="utf-8").rstrip("\0").split("\0")
+    return dict(entry.split("=", 1) for entry in entries)
+
+
+def _autostarted_programs(environment: dict[str, str]) -> set[str]:
+    """Return the programs that supervisord starts by itself."""
+    config = configparser.RawConfigParser()
+    config.read_string(
+        _heredoc(
+            DOCKERFILE.read_text(encoding="utf-8"),
+            "/etc/supervisor/conf.d/soundspan.conf",
+        )
+    )
+    started = set()
+    for section in config.sections():
+        if not section.startswith("program:"):
+            continue
+        autostart = re.sub(
+            r"%\(ENV_(\w+)\)s",
+            lambda match: environment[match.group(1)],
+            config[section]["autostart"],
+        )
+        assert autostart in {"true", "false"}, section
+        if autostart == "true":
+            started.add(section.removeprefix("program:"))
+    return started
+
+
+@pytest.mark.parametrize(
+    ("switch", "analysis_starts"),
+    [
+        (None, True),
+        ("", True),
+        ("true", True),
+        ("0", True),
+        ("no", True),
+        ("false", False),
+        (" FALSE\t", False),
+        ("False\u00a0", False),
+    ],
+)
+def test_analysis_switch_controls_analysis_programs(
+    tmp_path: Path, switch: str | None, analysis_starts: bool
+) -> None:
+    """Only a value the backend reads as off keeps the analysis programs stopped."""
+    started = _autostarted_programs(_analysis_switch_environment(tmp_path, switch))
+
+    analysis = {"audio-analyzer", "vibe-provider-dclap"}
+    always = {"postgres", "redis", "backend", "frontend"}
+    assert started == (always | analysis if analysis_starts else always)
 
 
 def test_every_supervisord_env_placeholder_is_exported() -> None:

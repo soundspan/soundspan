@@ -412,7 +412,6 @@ describe("subsonic Tier B handlers", () => {
                 { playlistId: "playlist-1", trackId: "track-9", sort: 0 },
                 { playlistId: "playlist-1", trackId: "track-10", sort: 1 },
             ],
-            skipDuplicates: true,
         });
         expect(mockSendSuccess).toHaveBeenCalledWith(
             expect.anything(),
@@ -1179,6 +1178,7 @@ describe("subsonic Tier B handlers", () => {
                 id: "playlist-1",
                 name: "Morning",
                 isPublic: true,
+                user: { username: "alice" },
                 createdAt: new Date("2026-01-01T00:00:00.000Z"),
                 _count: {
                     items: 2,
@@ -1188,6 +1188,7 @@ describe("subsonic Tier B handlers", () => {
                 id: "playlist-2",
                 name: "Quiet",
                 isPublic: false,
+                user: { username: "alice" },
                 createdAt: new Date("2026-01-02T00:00:00.000Z"),
                 _count: {
                     items: 0,
@@ -1195,7 +1196,7 @@ describe("subsonic Tier B handlers", () => {
             },
         ]);
         mockPlaylistItemFindMany.mockImplementation((args) => {
-            if (args.where.trackId) {
+            if (!args.distinct) {
                 return Promise.resolve([
                     {
                         playlistId: "playlist-1",
@@ -1237,15 +1238,10 @@ describe("subsonic Tier B handlers", () => {
                     select: {
                         items: {
                             where: {
-                                OR: [
-                                    { trackId: null },
-                                    {
-                                        track: {
-                                            removedAt: null,
-                                            AND: expect.any(Array),
-                                        },
-                                    },
-                                ],
+                                track: {
+                                    removedAt: null,
+                                    AND: expect.any(Array),
+                                },
                             },
                         },
                     },
@@ -1258,7 +1254,6 @@ describe("subsonic Tier B handlers", () => {
         expect(mockPlaylistItemFindMany).toHaveBeenCalledWith({
             where: {
                 playlistId: { in: ["playlist-1"] },
-                trackId: { not: null },
                 track: expect.objectContaining({
                     removedAt: null,
                     AND: expect.any(Array),
@@ -1305,6 +1300,7 @@ describe("subsonic Tier B handlers", () => {
             id: "playlist-1",
             name: "Morning",
             isPublic: true,
+            user: { username: "alice" },
             createdAt: new Date("2026-01-03T00:00:00.000Z"),
             items: [
                 {
