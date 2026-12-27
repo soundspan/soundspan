@@ -73,6 +73,21 @@ async function runLocalReconciliationStep(
     );
 }
 
+async function runStuckBatchStep(
+    requireTimed: RequireTimedOperation,
+): Promise<void> {
+    await runReconciliationStep(
+        requireTimed,
+        "checkStuckBatches",
+        async () => {
+            const { discoverWeeklyService } =
+                await import("../services/discoverWeekly");
+            return discoverWeeklyService.checkStuckBatches();
+        },
+        "Periodic cleanup: closed {count} stuck discovery batch(es)",
+    );
+}
+
 async function runSnapshotSteps(
     snapshot: ReconciliationSnapshot,
     requireTimed: RequireTimedOperation,
@@ -100,6 +115,7 @@ async function runSnapshotSteps(
                 .cancelled,
         "Periodic sync: {count} job(s) synced with Lidarr queue",
     );
+    await runStuckBatchStep(requireTimed);
 }
 
 /** Runs one download reconciliation cycle with scheduler-owned timeouts. */
@@ -111,14 +127,14 @@ export async function runReconciliationCycle(
     try {
         snapshot = await loadReconciliationSnapshot(scope, requireTimed);
     } catch (error) {
-        await runLocalReconciliationStep(requireTimed).catch(
-            (localError: unknown) => {
+        for (const step of [runLocalReconciliationStep, runStuckBatchStep]) {
+            await step(requireTimed).catch((localError: unknown) => {
                 log.error(
                     "Local reconciliation failed after snapshot failure",
                     { error: localError },
                 );
-            },
-        );
+            });
+        }
         throw error;
     }
     await runSnapshotSteps(snapshot, requireTimed);

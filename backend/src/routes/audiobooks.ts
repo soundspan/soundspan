@@ -12,10 +12,8 @@ import {
     streamingLimiter,
 } from "../middleware/rateLimiter";
 import { safeResolvePath } from "../utils/safeResolvePath";
-import {
-    buildSafeAudiobookCoverUrl,
-    safeCoverFilename,
-} from "../services/audiobookCoverProxy";
+import { safeCoverFilename } from "../services/audiobookCoverProxy";
+import { resolveAudiobookCoverSource } from "../services/audiobookCoverSource";
 import {
     MAX_EXTERNAL_IMAGE_BYTES,
     readResponseBodyWithByteCap,
@@ -708,23 +706,12 @@ async function fetchAudiobookshelfCover(
     id: string,
     coverUrl: string,
 ): Promise<globalThis.Response | null> {
-    const { getSystemSettings } = await import("../utils/systemSettings");
-    const settings = await getSystemSettings();
-    if (!settings?.audiobookshelfUrl || !settings.audiobookshelfApiKey) {
-        return null;
-    }
-    const baseUrl = settings.audiobookshelfUrl.replace(/\/$/, "");
-    const coverApiUrl = buildSafeAudiobookCoverUrl(coverUrl, baseUrl);
-    if (!coverApiUrl) {
-        logger.warn(
-            `[Audiobook Cover] Blocked unsafe cover path for ${id}: ${coverUrl}`,
-        );
-        return null;
-    }
+    const source = await resolveAudiobookCoverSource(id, coverUrl);
+    if (!source) return null;
     try {
-        return await fetch(coverApiUrl, {
+        return await fetch(source.url, {
             headers: {
-                Authorization: `Bearer ${settings.audiobookshelfApiKey}`,
+                Authorization: `Bearer ${source.apiKey}`,
             },
             signal: AbortSignal.timeout(15000),
         });

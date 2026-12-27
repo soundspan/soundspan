@@ -427,6 +427,9 @@ function mockReconciliation() {
     const queueCleaner = {
         reconcileWithLocalLibrary: jest.fn(async () => ({ reconciled: 0 })),
     };
+    const discoverWeeklyService = {
+        checkStuckBatches: jest.fn(async () => 0),
+    };
     const dataCacheService = {
         warmupCache: jest.fn(async () => undefined),
     };
@@ -450,6 +453,9 @@ function mockReconciliation() {
         simpleDownloadManager,
     }));
     jest.doMock("../../jobs/queueCleaner", () => ({ queueCleaner }));
+    jest.doMock("../../services/discoverWeekly", () => ({
+        discoverWeeklyService,
+    }));
     jest.doMock("../../services/lidarr", () => ({ lidarrService }));
     jest.doMock("../../services/dataCache", () => ({
         dataCacheService,

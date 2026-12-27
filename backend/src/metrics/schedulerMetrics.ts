@@ -16,6 +16,7 @@ export const SCHEDULER_TIMEOUT_OPERATIONS = [
     "reconcileWithLidarr",
     "reconcileWithLocalLibrary",
     "syncWithLidarrQueue",
+    "checkStuckBatches",
     "clearLidarrQueue",
     "warmupCache",
     "cleanupExpiredCache",
