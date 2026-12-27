@@ -28,6 +28,8 @@ The per-client compatibility matrix, connection quickstart, and extension roadma
 - Required protocol params: one auth mode, `v`, `c` (`u` required for password/token auth, optional for `apiKey`)
 - Response formats: JSON, XML, JSONP (`f` + optional `callback`)
 
+Failed sign-ins are limited per address and account, and per address. A blocked client gets HTTP 200 with error code `0`. See [failed OpenSubsonic sign-ins](CONFIGURATION_AND_SECURITY.md#failed-opensubsonic-sign-ins).
+
 Create app passwords under **Settings > Sign-in & Security**. Each generated secret starts with `ssap_`, is shown once, is limited to `/rest`, and can be revoked independently. Use the soundspan username with the app password. For token authentication, calculate `t` from the complete `ssap_` secret and the client-provided salt.
 
 ## Advertised OpenSubsonic Extensions
