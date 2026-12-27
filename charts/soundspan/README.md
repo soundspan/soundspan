@@ -33,16 +33,25 @@ helm install soundspan ./charts/soundspan \
 ```bash
 helm install soundspan ./charts/soundspan \
   --set deploymentMode=individual \
+  --set music.persistence.existingClaim=my-music-pvc \
   --set backend.replicas=2 \
+  --set backend.persistence.cache.type=emptyDir \
+  --set backend.persistence.logs.type=emptyDir \
   --set backendWorker.enabled=true \
   --set backendWorker.replicas=1
 ```
+
+The default cache and log volumes are `ReadWriteOnce`, so backend pods on
+different nodes cannot share them. `emptyDir` gives each pod its own cache and logs, which are lost when
+the pod is removed. For shared storage instead, see
+[Rollout Safety Controls](#rollout-safety-controls-individual-mode).
 
 ### Individual Mode HA Defaults (single toggle)
 
 ```bash
 helm install soundspan ./charts/soundspan \
   --set deploymentMode=individual \
+  --set music.persistence.existingClaim=my-music-pvc \
   --set haMode.enabled=true
 ```
 
@@ -120,6 +129,11 @@ Example:
 ```yaml
 backend:
   replicas: 2
+  persistence:
+    cache:
+      type: emptyDir
+    logs:
+      type: emptyDir
   pdb:
     enabled: true
     minAvailable: 1
@@ -198,7 +212,7 @@ In `deploymentMode: individual`, Listen Together websocket traffic must reach ba
 - Path: `/socket.io/listen-together` (Prefix)
 - Upstream: backend service (`:3006`)
 
-This chart now templates that route automatically in both Ingress and Gateway HTTPRoute manifests.
+The chart templates that route automatically in both Ingress and Gateway HTTPRoute manifests.
 
 If you put an external reverse proxy or Cloudflare Tunnel in front of your cluster, keep the same path split there too. See:
 
@@ -275,12 +289,28 @@ secrets:
   apiKeysInExistingSecret: true
 ```
 
+For Audiobookshelf, also set `config.audiobookshelfUrl`. The chart passes the
+Secret key `AUDIOBOOKSHELF_TOKEN` to the containers as `AUDIOBOOKSHELF_API_KEY`,
+the variable that the backend reads. A server URL and API key that are both saved
+in the admin settings come first. Audiobooks also need **Enable Audiobookshelf**
+there.
+
+`config.deezerApiKey` has no effect. soundspan uses the public Deezer API, which
+needs no key.
+
 #### Pod security
 
-All chart-managed pods run with `seccompProfile: RuntimeDefault`, drop all Linux
-capabilities on the application containers, and disable ServiceAccount token
-automounting (`global.automountServiceAccountToken: false`). Set it to `true`
-only if you add a sidecar that needs Kubernetes API access.
+All chart-managed pods run with `seccompProfile: RuntimeDefault` and disable
+ServiceAccount token automounting (`global.automountServiceAccountToken: false`).
+Set it to `true` only if you add a sidecar that needs Kubernetes API access.
+
+In Individual mode, the backend, worker, frontend, analyzer and vibe provider
+containers drop all Linux capabilities. So do the TIDAL and YouTube Music
+containers in both modes. The All-in-One, PostgreSQL and Redis containers keep the
+default capabilities of the container runtime.
+
+#### PostgreSQL credentials in an existing Secret
+
 Add `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` when using chart-managed PostgreSQL or host/port external PostgreSQL (not needed if `postgresql.external.url` is set).
 
 ### Music Library
@@ -399,18 +429,15 @@ The provider mounts the shared music volume read-only and receives only
 `INTERNAL_API_SECRET` from the chart Secret; it does not receive PostgreSQL or
 Redis credentials.
 
-The removed `audioAnalyzerClap` value may be absent or explicitly `null`, since
-both configure nothing. Any non-null legacy value stops `helm template` and
-install/upgrade rendering with migration guidance. `helm lint` does not enforce
-this template guard and exits successfully, so render the chart before an
-upgrade.
+The chart has no `audioAnalyzerClap` values. Leave that key out or set it to
+`null`. Any other value stops `helm template`, install and upgrade with a message
+that names the replacement. `helm lint` does not report it, so render the chart
+before an upgrade.
 
-Warning: `helm upgrade --reuse-values` from 2.2 carries the removed
-`audioAnalyzerClap.*` map forward and triggers that guard. Use
-`--reset-then-reuse-values` with Helm 3.14 or newer, or supply a clean values
-file that omits the legacy map. See
-[`docs/UPGRADING.md`](../../docs/UPGRADING.md) for the 2.3 migration window and
-workload ordering.
+Warning: `helm upgrade --reuse-values` carries old values forward, including an
+`audioAnalyzerClap` map from an earlier chart. Use `--reset-then-reuse-values`
+with Helm 3.14 or newer, or supply a values file without that map. See
+[`docs/UPGRADING.md`](../../docs/UPGRADING.md) for the migration steps.
 
 ### Feature Flags
 
@@ -626,14 +653,22 @@ Scheduling precedence:
 - Service-specific values (for example `backend.nodeSelector`)
 - `global.nodeSelector` / `global.tolerations` / `global.affinity`
 
-`global.imagePullSecrets`, `global.serviceAccount`, `global.podSecurityContext`, and
-`global.securityContext` are each single global sources used by all chart-managed pods.
+These workloads have their own `nodeSelector`, `tolerations` and `affinity` values:
+`backend`, `backendWorker`, `frontend`, `audioAnalyzer` and `vibeProviderDclap`.
+All other workloads, including the All-in-One pod, use only the `global.*` values.
+For example, the chart ignores `aio.nodeSelector`.
+
+`global.imagePullSecrets` applies to all chart-managed pods. `global.serviceAccount`
+applies to all of them except the bundled PostgreSQL and Redis.
+`global.podSecurityContext` and `global.securityContext` apply to the backend,
+worker, frontend, sidecars, analyzer and vibe provider. The All-in-One, PostgreSQL
+and Redis pods use fixed security settings.
 For a custom UID and GID or for OpenShift, see
 [Security Context](../../docs/KUBERNETES.md#security-context).
 
 Note: Root-level `serviceAccount`, `podSecurityContext`, `securityContext`,
 `nodeSelector`, `tolerations`, `affinity`, and `imagePullSecrets` are ignored
-by this chart; set them per workload instead.
+by this chart. Set them under `global` instead.
 
 ### Backend Worker Env Vars (Individual Mode)
 
@@ -690,10 +725,8 @@ When `deploymentMode=individual` and `backendWorker.enabled=true`, the chart inj
 | `LASTFM_SHARED_SECRET` | `config.lastfmSharedSecret` | For Last.fm scrobbling | unset |
 | `FANART_API_KEY` | `config.fanartApiKey` | No | unset |
 | `OPENAI_API_KEY` | `config.openaiApiKey` | No | unset |
-| `ACOUSTID_API_KEY` | `config.acoustidApiKey` | No | unset; local fingerprinting remains enabled |
 | `AUDIOBOOKSHELF_URL` | `config.audiobookshelfUrl` | No | unset |
-| `AUDIOBOOKSHELF_TOKEN` | `config.audiobookshelfToken` | If URL set | unset |
-| `AUDIOBOOKSHELF_API_KEY` | `backendWorker.env.AUDIOBOOKSHELF_API_KEY` or `backendWorker.envFrom` | If using env-based Audiobookshelf fallback | unset |
+| `AUDIOBOOKSHELF_API_KEY` | `config.audiobookshelfToken` (needs `config.audiobookshelfUrl`) | If URL set | unset |
 
 You can inject additional values with:
 - `backendWorker.env` for direct key/value pairs

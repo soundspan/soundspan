@@ -751,6 +751,8 @@ config:
   lidarrApiKey: ""
   # -- Audiobookshelf integration
   audiobookshelfUrl: ""
+  # Audiobookshelf API key. Sets AUDIOBOOKSHELF_API_KEY when audiobookshelfUrl is
+  # also set. The Secret key is AUDIOBOOKSHELF_TOKEN.
   audiobookshelfToken: ""
   # -- Optional API keys
   # NOTE: when the chart manages its own Secret (secrets.existingSecret unset),
@@ -762,6 +764,7 @@ config:
   fanartApiKey: ""
   openaiApiKey: ""
   acoustidApiKey: ""
+  # Has no effect: soundspan uses the public Deezer API, which needs no key.
   deezerApiKey: ""
   # -- Set to true to expose API docs publicly
   docsPublic: false
