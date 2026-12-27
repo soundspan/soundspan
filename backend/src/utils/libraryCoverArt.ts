@@ -7,6 +7,7 @@ import type {
 import { config } from "../config";
 import { BRAND_USER_AGENT } from "../config/brand";
 import { buildSafeAudiobookCoverUrl } from "../services/audiobookCoverProxy";
+import { resolveAudiobookshelfCredentials } from "../services/audiobookshelfCredentials";
 import {
     negotiateCoverArtFormat,
     resizeCoverArt,
@@ -20,7 +21,6 @@ import { sendRouteError } from "./routeErrorResponse";
 import { isOriginAllowed } from "./cors";
 import { logger } from "./logger";
 import { redisClient } from "./redis";
-import { getSystemSettings } from "./systemSettings";
 
 /** Lifetime of a successful cover-art image cache entry. */
 export const COVER_ART_IMAGE_CACHE_TTL_SECONDS = 90 * 24 * 60 * 60; // 90 days
@@ -70,15 +70,15 @@ export const sendAudiobookCover = async (
     audiobookPath: string,
 ): Promise<ExpressResponse> => {
     const coverArtLogger = logger.child("CoverArt");
-    const settings = await getSystemSettings();
-    const audiobookshelfUrl =
-        settings?.audiobookshelfUrl || config.audiobookshelfEnv.url;
-    const audiobookshelfApiKey =
-        settings?.audiobookshelfApiKey || config.audiobookshelfEnv.apiKey;
-    const coverUrl = buildSafeAudiobookCoverUrl(
-        audiobookPath,
-        audiobookshelfUrl.replace(/\/$/, ""),
-    );
+    const resolved = await resolveAudiobookshelfCredentials();
+    if (!resolved.ok) {
+        coverArtLogger.debug("Audiobook cover unavailable", {
+            reason: resolved.reason,
+        });
+        return sendRouteError(res, 404, "Audiobook cover art not found");
+    }
+    const { baseUrl, apiKey } = resolved.credentials;
+    const coverUrl = buildSafeAudiobookCoverUrl(audiobookPath, baseUrl);
 
     if (!coverUrl) {
         coverArtLogger.warn("Blocked unsafe audiobook cover path", {
@@ -90,7 +90,7 @@ export const sendAudiobookCover = async (
     coverArtLogger.debug("Fetching audiobook cover", { coverUrl });
     const imageResponse = await fetch(coverUrl, {
         headers: {
-            Authorization: `Bearer ${audiobookshelfApiKey}`,
+            Authorization: `Bearer ${apiKey}`,
             "User-Agent": BRAND_USER_AGENT,
         },
         signal: AbortSignal.timeout(15000),
