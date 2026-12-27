@@ -22,7 +22,7 @@ import {
     selectGenreIds,
     type RadioSelectionClient,
 } from "./libraryRadioGenreCandidates";
-import { sampleTrackIds } from "./libraryRadioRandomSample";
+import { sampleRadioPoolIds } from "./libraryRadioRandomSample";
 import {
     loadTasteHints,
     selectableTrackWhere,
@@ -67,14 +67,6 @@ export interface LibraryRadioStationSelection {
 
 const stationVisibility = { ...TRACK_VISIBLE_WHERE, ...TRACK_BROWSE_WHERE };
 
-function sampleStationIds(
-    client: RadioSelectionClient,
-    take: number,
-    extra: Prisma.TrackWhereInput = {},
-): Promise<string[]> {
-    return sampleTrackIds(client, { ...stationVisibility, ...extra }, take);
-}
-
 async function playedStationIds(
     client: RadioSelectionClient,
     userId: string,
@@ -98,7 +90,7 @@ async function selectDiscoveryIds(
     client: RadioSelectionClient,
     { limit, userId }: LibraryRadioStationSelectionInput,
 ): Promise<string[]> {
-    const unplayed = await sampleStationIds(client, limit * 4, {
+    const unplayed = await sampleRadioPoolIds(client, limit * 4, {
         plays: { none: { userId } },
     });
     if (unplayed.length >= limit) return unplayed;
@@ -126,7 +118,7 @@ async function selectFavoritesIds(
 
     selectionLogger.debug("No favorites play data, using random tracks");
     const hinted = await selectHintedIds(client, userId, limit);
-    return hinted ?? sampleStationIds(client, limit * 4);
+    return hinted ?? sampleRadioPoolIds(client, limit * 4);
 }
 
 /**
@@ -151,7 +143,7 @@ async function selectHintedIds(
             choices: hints,
             limit,
             weight: hints.weight,
-            fillerIds: await sampleStationIds(
+            fillerIds: await sampleRadioPoolIds(
                 client,
                 limit * 4,
                 selectableTrackWhere(),
@@ -161,23 +153,21 @@ async function selectHintedIds(
     );
 }
 
-async function selectDecadeIds(
+function selectDecadeIds(
     client: RadioSelectionClient,
     value: string | undefined,
     limit: number,
-) {
-    const decadeStart = Number.parseInt(value ?? "2000", 10) || 2000;
-    const tracks = await client.$queryRaw<{ id: string }[]>`
-        SELECT t.id FROM "Track" t
-        JOIN "Album" a ON a.id = t."albumId"
-        WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL} AND (
-            (a."originalYear" >= ${decadeStart} AND a."originalYear" < ${decadeStart + 10})
-            OR (a."originalYear" IS NULL AND a."year" >= ${decadeStart} AND a."year" < ${decadeStart + 10})
-        )
-        ORDER BY random()
-        LIMIT ${limit * 4}
-    `;
-    return tracks.map((track) => track.id);
+): Promise<string[]> {
+    const start = Number.parseInt(value ?? "2000", 10) || 2000;
+    const decade = { gte: start, lt: start + 10 };
+    return sampleRadioPoolIds(client, limit * 4, {
+        album: {
+            OR: [
+                { originalYear: decade },
+                { originalYear: null, year: decade },
+            ],
+        },
+    });
 }
 
 const WORKOUT_GENRES = [
@@ -203,20 +193,17 @@ const WORKOUT_GENRES = [
     "pop punk",
 ] as const;
 
-async function selectAnalyzedWorkoutIds(
+function selectAnalyzedWorkoutIds(
     client: RadioSelectionClient,
     limit: number,
-) {
-    const tracks = await client.$queryRaw<{ id: string }[]>`
-        SELECT t.id FROM "Track" t
-        WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL}
-          AND t."analysisStatus" = ${"completed"}
-          AND ((t.energy >= ${0.65} AND t.bpm >= ${115})
-               OR t."moodTags" && ARRAY[${"workout"}, ${"energetic"}, ${"upbeat"}]::text[])
-        ORDER BY random()
-        LIMIT ${limit * 4}
-    `;
-    return tracks.map((track) => track.id);
+): Promise<string[]> {
+    return sampleRadioPoolIds(client, limit * 4, {
+        analysisStatus: "completed",
+        OR: [
+            { energy: { gte: 0.65 }, bpm: { gte: 115 } },
+            { moodTags: { hasSome: ["workout", "energetic", "upbeat"] } },
+        ],
+    });
 }
 
 async function selectWorkoutGenreIds(

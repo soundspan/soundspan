@@ -222,7 +222,6 @@ const mockOwnedAlbumFindMany = prisma.ownedAlbum.findMany as jest.Mock;
 const mockSimilarArtistFindMany = prisma.similarArtist.findMany as jest.Mock;
 const mockLikedTrackFindMany = prisma.likedTrack.findMany as jest.Mock;
 const mockDislikedEntityFindMany = prisma.dislikedEntity.findMany as jest.Mock;
-const mockQueryRaw = prisma.$queryRaw as jest.Mock;
 
 function getGetHandler(path: string, stackIndex = 0) {
     const layer = flattenLibraryRouteLayers(router).find(
@@ -371,8 +370,9 @@ describe("library vibe radio reliability compatibility", () => {
         mockTrackFindMany
             .mockResolvedValueOnce([analyzedCandidate]) // analyzed comparison set
             .mockResolvedValueOnce([]) // fallback A: same artist
+            .mockResolvedValueOnce([]) // fallback D: random, after the pivot
+            .mockResolvedValueOnce([]) // fallback D: random, before the pivot
             .mockResolvedValueOnce([hydratedCandidate]); // final hydrated results
-        mockQueryRaw.mockResolvedValueOnce([]); // fallback D: random
         mockOwnedAlbumFindMany.mockResolvedValue([]);
         mockSimilarArtistFindMany.mockResolvedValue([]);
 
@@ -653,11 +653,12 @@ describe("library vibe radio reliability compatibility", () => {
     });
 
     it("uses shuffled non-vibe radio ordering and tolerates tracks without artist ids", async () => {
-        mockQueryRaw.mockResolvedValueOnce([
-            { id: "all-track-1" },
-            { id: "all-track-2" },
-        ]);
         mockTrackFindMany
+            .mockResolvedValueOnce([
+                { id: "all-track-1" },
+                { id: "all-track-2" },
+            ])
+            .mockResolvedValueOnce([]) // the pool has no more tracks
             .mockResolvedValueOnce([]) // GH #46 diversify: pool artist lookup
             .mockResolvedValueOnce([
                 {
@@ -723,14 +724,11 @@ describe("library vibe radio reliability compatibility", () => {
                 }),
             ],
         });
-        expect(mockQueryRaw.mock.calls[0][1].strings.join(" ")).toContain(
-            't."removedAt" IS NULL',
-        );
-        expect(mockTrackFindMany.mock.calls[1][0].where).toEqual(
+        expect(mockTrackFindMany.mock.calls[3][0].where).toEqual(
             expect.objectContaining({ removedAt: null }),
         );
-        // Diversify artist lookup + full track fetch; the pool is sampled in SQL.
-        expect(mockTrackFindMany).toHaveBeenCalledTimes(2);
+        // Two pool pages, the diversify artist lookup and the full track fetch.
+        expect(mockTrackFindMany).toHaveBeenCalledTimes(4);
     });
 
     it("returns 500 when radio processing throws", async () => {
