@@ -66,6 +66,29 @@ async function loadStarredAlbumPageIds(
     return Array.from(albumIds).slice(offset, offset + size);
 }
 
+type AlbumPlayStats = Awaited<
+    ReturnType<typeof buildAlbumPlayStats>
+>["byAlbumId"];
+
+/** Orders played albums by last play or by play count. The other breaks a tie. */
+function orderAlbumIdsByPlays(
+    albumStats: AlbumPlayStats,
+    recentFirst: boolean,
+): string[] {
+    return Array.from(albumStats)
+        .sort(([leftId, left], [rightId, right]) => {
+            const byTime =
+                (right.lastPlayed?.getTime() ?? 0) -
+                (left.lastPlayed?.getTime() ?? 0);
+            const byCount = right.playCount - left.playCount;
+            return (
+                (recentFirst ? byTime || byCount : byCount || byTime) ||
+                leftId.localeCompare(rightId)
+            );
+        })
+        .map(([albumId]) => albumId);
+}
+
 async function handleGetAlbumListLike(
     req: Request,
     res: Response,
@@ -141,36 +164,11 @@ async function handleGetAlbumListLike(
                     },
                 ]),
             );
-            const sortedAlbumIds = Array.from(albumStats.entries())
-                .sort(([leftId, left], [rightId, right]) => {
-                    if (type === "recent") {
-                        const leftTimestamp = left.lastPlayed?.getTime() ?? 0;
-                        const rightTimestamp = right.lastPlayed?.getTime() ?? 0;
-                        if (leftTimestamp !== rightTimestamp) {
-                            return rightTimestamp - leftTimestamp;
-                        }
-                        if (left.playCount !== right.playCount) {
-                            return right.playCount - left.playCount;
-                        }
-                        return leftId.localeCompare(rightId);
-                    }
-
-                    if (left.playCount !== right.playCount) {
-                        return right.playCount - left.playCount;
-                    }
-
-                    const leftTimestamp = left.lastPlayed?.getTime() ?? 0;
-                    const rightTimestamp = right.lastPlayed?.getTime() ?? 0;
-                    if (leftTimestamp !== rightTimestamp) {
-                        return rightTimestamp - leftTimestamp;
-                    }
-
-                    return leftId.localeCompare(rightId);
-                })
-                .map(([albumId]) => albumId);
-
             albums = await loadAlbumListPage(
-                sortedAlbumIds.slice(offset, offset + size),
+                orderAlbumIdsByPlays(albumStats, type === "recent").slice(
+                    offset,
+                    offset + size,
+                ),
             );
         } else {
             const where: Prisma.AlbumWhereInput = {
