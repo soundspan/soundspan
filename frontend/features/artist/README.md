@@ -4,7 +4,7 @@ Start-here guide for `frontend/features/artist`.
 
 ## Start Here
 
-1. Route entrypoints: `frontend/app/album/[id]/page.tsx`, `frontend/app/artist/[id]/page.tsx`
+1. Route entrypoint: `frontend/app/artist/[id]/page.tsx`
 2. Primary tests and route entrypoints for this domain are listed below.
 3. Targeted verification commands:
 - `npm --prefix backend test -- --runInBand src/routes/__tests__/artistsRuntime.test.ts`

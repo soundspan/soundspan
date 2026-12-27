@@ -28,11 +28,11 @@ The ordinary backend suite uses colocated `__tests__` directories under
 | ----------------------------------------------------- | ----------------------------------------------------------------- |
 | `backend/src/__tests__/`                              | entrypoint/runtime/contract behavior crossing domains             |
 | `backend/src/config/__tests__/`                       | configuration-adjacent contract and OpenAPI synchronization tests |
+| `backend/src/metrics/__tests__/`                      | metric registration and labels                                    |
 | `backend/src/routes/__tests__/`                       | route compatibility and API contract tests                        |
 | `backend/src/scripts/__tests__/`                      | backend maintenance and migration script tests                    |
 | `backend/src/services/__tests__/`                     | service-level behavior/regression tests                           |
-| `backend/src/services/discovery/__tests__/`           | discovery subsystem tests                                         |
-| `backend/src/services/lidarr/__tests__/`              | Lidarr client and helper tests                                    |
+| `backend/src/services/<domain>/__tests__/`            | tests of one service domain, for example `discovery` or `lidarr`  |
 | `backend/src/workers/__tests__/`                      | worker orchestration/scheduler/claim behavior                     |
 | `backend/src/workers/processors/__tests__/`           | queue processor behavior tests                                    |
 | `backend/src/jobs/__tests__/`                         | background job modules                                            |
@@ -56,7 +56,7 @@ These scripts intentionally run outside Jest because they are operator diagnosti
 
 | Path                                     | Scope                                                            |
 | ---------------------------------------- | ---------------------------------------------------------------- |
-| `frontend/tests/unit/*.test.ts`          | lightweight unit/logic tests (Node test runner + TS strip-types) |
+| `frontend/tests/unit/*.test.ts`          | lightweight unit/logic tests (Node test runner, loaded through `tsx`) |
 | `frontend/tests/component/*.test.ts`     | server-rendered component regressions for targeted UI surfaces   |
 | `frontend/tests/e2e/*.spec.ts`           | player layout checks against mocked API responses                |
 | `frontend/tests/e2e/predeploy/*.spec.ts` | release-readiness/predeploy flows                                |
@@ -280,11 +280,11 @@ uv run --no-project -p 3.14 \
   --with-requirements services/vibe-provider-dclap/requirements-test.txt \
   --with-requirements services/tidal-streamer/requirements-test.txt \
   --with-requirements services/ytmusic-streamer/requirements-test.txt \
-  -- sh -c 'pytest tests/ -q && npm run verify:python-quality'
+  -- sh -c 'pytest tests/ -q && pytest services/common/tests -q && npm run verify:python-quality'
 ```
 
 The [sidecar matrix](../.github/workflows/quality-visibility.yml) defines the
-test interpreters. The quality environment also runs AIO image hardening.
+test interpreters. The quality environment also runs AIO image hardening and the shared helper tests.
 The shared quality command runs both the per-service
 type checks and the broader service-tree check with its module exclusions.
 
@@ -458,7 +458,7 @@ Quality visibility workflow:
 
 | CI job                                 | Blocking     | Checks                                                                                                                                                                                                                                                                                                                |
 | -------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backend Tests + Coverage               | **Yes**      | Backend Jest tests plus coverage summary and artifacts. The summary step fails the job below the `COVERAGE_*_MIN` floors unless `CI_ENFORCE_TEST_GATE` is `false`.                                                                                                                                                    |
+| Backend Tests + Coverage               | **Yes**      | Backend Jest tests plus coverage summary and artifacts. The summary step fails the job below the `COVERAGE_*_MIN` floors when `CI_ENFORCE_TEST_GATE` is unset or `true` (upper or lower case). Any other value turns the gate off.                                                                                                                                                    |
 | Backend PostgreSQL Integration         | **Yes**      | The analyzer queue-claim PostgreSQL test, a typecheck of `backend/tests-integration/`, and the backend real-PostgreSQL and real-Redis Jest suites, against pgvector and Redis service containers. See [Backend PostgreSQL integration](#backend-postgresql-integration).                                                                  |
 | Backup Restore Smoke                   | Configurable | Builds the backend and runs `npm --prefix backend run smoke:backup-restore` against PostgreSQL and Redis service containers. |
 | Frontend Quality Visibility            | **PRs** | ESLint with the enforced 164-warning ceiling, Next build, unit tests, component tests and [required Chromium journeys](#required-chromium-journeys). Pushes and manual runs follow the configurable setting. |
@@ -536,6 +536,8 @@ Promoted AWM verify quality gates:
 - `npm --prefix frontend run build`
 - `npm --prefix frontend run test:unit`
 - `./scripts/helm-chart-render-check.sh`
+- `scripts/docs/*.sh` (when the architecture, the database schema, a feature, a route or a service changes)
+- `python3 scripts/awm-feature-plan-validate.py` (when product code changes)
 
 Recommended local AWM validation:
 
@@ -546,10 +548,10 @@ awm health --project soundspan --include-details
 
 Backend note:
 
-- `awm verify` now keeps backend validation receipt-scoped and targeted via `scripts/awm-backend-targeted-verify.sh`.
-- Full backend `build` and `test:coverage` are promoted by `awm review --run` before completion when the active receipt includes backend or `packages/media-metadata-contract/` changes.
+- `awm verify` keeps backend validation receipt-scoped and targeted via `scripts/awm-backend-targeted-verify.sh`.
+- AWM does not run the full backend `build` or `test:coverage`. Run `npm --prefix backend run build` and `npm run verify:backend` yourself before you open a pull request. `awm review --run` only starts a read-only cross-model review.
 - The runnable review gate stays provider-aware through `.awm/awm-workflows.yaml` `run.argv`, and `scripts/awm-cross-review.sh --yolo` is the shared high-trust shortcut: Codex gets native `--yolo`, while Claude maps it to `--dangerously-skip-permissions`.
-- `scripts/awm-cross-review.sh` now embeds an untrimmed scoped review packet, including the workflow context, unified diff, and changed-file snapshots, directly into the nested reviewer prompt so the default zero-tool review packet stays self-contained.
+- `scripts/awm-cross-review.sh` gives the reviewer the list of changed files, a diff summary and the scope counts. The reviewer opens the files and runs read-only diff commands itself.
 
 When the active receipt matches a repo-defined review gate in `.awm/awm-workflows.yaml`, run this before `awm done`:
 

@@ -72,8 +72,8 @@ rules:
     tags: [testing, workflow]
 
   - id: rule_targeted_testing
-    summary: Run only targeted tests, not the full suite.
-    content: Do not run the full test suite — it maxes out available RAM. Run only the test files and suites relevant to the current changes.
+    summary: Run targeted tests while iterating, and the full backend coverage run once before a PR.
+    content: While iterating, run only the test files and suites relevant to the current changes. Run the full backend `test:coverage` gate once before opening a PR, as `AGENTS.md` requires. Never run two full suites at the same time, because they can use all available RAM.
     enforcement: hard
     tags: [testing, efficiency]
 
@@ -144,7 +144,7 @@ rules:
     tags: [memory, workflow]
 
   - id: rule_xhigh_review
-    summary: Run the repo-standard xhigh cross-LLM review for substantial implementation work.
+    summary: Run the repo-standard cross-LLM review for substantial implementation work.
     content: Before final completion on non-trivial implementation work, satisfy the repo review gate with `awm review --run --project soundspan --receipt-id <receipt-id>`. Keep model and reasoning settings in `.awm/awm-workflows.yaml`.
     enforcement: soft
     tags: [review, codex, workflow]

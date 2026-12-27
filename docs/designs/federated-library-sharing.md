@@ -132,14 +132,14 @@ model FederationPeer {
 
 **Podcasts are catalog listings, not mirrors.** A host exports every subscribed `Podcast` feed as `mediaType: "podcast"`. The consumer stores only `FederationPodcastListing` rows keyed by `(peerId, remoteId)` and exposes them through `GET /api/podcasts/peers` with peer and per-user subscription state. It never inserts peer data into `Podcast`, because `Podcast.feedUrl` is globally unique and a mirror could collide with the native feed row. Subscribing follows the existing native feed flow. Episodes do not federate.
 
-**Audiobooks are full mirrors.** `Audiobook` gains nullable `peerId`/`remoteId`; local rows leave both null and hosts export only `peerId: null` rows to prevent transitive re-export. Consumers mint `fed:<uuid>` primary IDs with `node:crypto` `randomUUID()` and mirror metadata without v1 ASIN/ISBN deduplication. List, detail, search, cover, stream, and progress remain available for federated rows when Audiobookshelf is disabled. Progress stays local on the consumer. Streaming is a double proxy: browser → consumer → owning peer → Audiobookshelf. The inherited Audiobookshelf implementation streams only `media.tracks[0]`; multi-track audiobook concatenation or track selection remains future work.
+**Audiobooks are full mirrors.** `Audiobook` gains nullable `peerId`/`remoteId`; local rows leave both null and hosts export only `peerId: null` rows to prevent transitive re-export. Consumers mint `fed:<uuid>` primary IDs with `node:crypto` `randomUUID()` and mirror metadata without v1 ASIN/ISBN deduplication. List, detail, search, cover, stream, and progress remain available for federated rows when Audiobookshelf is disabled. Progress stays local on the consumer. Streaming is a double proxy: browser → consumer → owning peer → Audiobookshelf. An audiobook with several files streams as one continuous file, with range requests mapped onto the files of Audiobookshelf.
 
 **Federated vs provider-remote tracks.** Federated tracks deliberately do NOT follow the existing TIDAL/YT Music "remote track" pattern. The two models coexist and serve different purposes:
 
 | | Provider-remote (`TrackTidal`/`TrackYtMusic`) | Federated (`Track` with `origin: FEDERATED`) |
 | --- | --- | --- |
 | Storage | Side tables outside the library | First-class library rows |
-| Browse/search | Never appear (playlists/likes only) | Full browse, search, artist/album pages |
+| Browse/search | Songs that the user liked appear in Library and search, with a provider badge | Full browse, search, artist/album pages |
 | References | Dedicated polymorphic columns on `PlaylistItem`/`LikedRemoteTrack`/`Play` per provider | Ordinary `trackId` — zero new columns |
 | Likes | Provider-specific route + `LikedRemoteTrack` | Standard track preference route + `LikedTrack` |
 | Playback | Extracted/proxied from the provider at play time | Proxied from the owning peer's federation stream endpoint |
@@ -177,7 +177,7 @@ The peer cache groups concurrent fills by peer, local and remote track IDs, qual
 
 - Peer tokens: 32-byte random, HMAC-hashed at rest (`apiKeyHash.ts`), shown once, revocable, scoped, never a user identity. Outbound tokens encrypted at rest like TIDAL OAuth material.
 - Read-only enforced structurally: the federation router simply has no mutating endpoints, and `req.federationPeer` (not `req.user`) means existing write routes can't be reached with a peer credential at all.
-- HTTPS is required for every peer `baseUrl` and is validated during token linking. *(Pairing codes were removed 2026-08 — host credential + token is the only join path.)*
+- HTTPS is required for every peer `baseUrl` and is validated during token linking. Host credential plus token is the only join path.
 - Per-peer rate limits protect catalog and stream endpoints.
 - No transitive re-export (only `LIBRARY` content is served). Catalog sync is media metadata only; plays and likes never leave the instance. Since the phase-0 social surfaces (2026-08), two social exports exist: presence (username, display name, and coarse listening status) for users who enable `shareOnlinePresence`, and every playlist marked `isPublic`. The `shareListeningStatus` setting independently gates presence track details. The `social:read` scope gates both exports; users must disable base presence sharing or make a playlist private to prevent its export. Consumers display successfully read cached presence whenever federation is enabled, without a separate administrator display gate; snapshot-read errors fall back to the local roster.
 - Outbound requests from the sync worker follow Modern Coding Rules #4: timeouts, retry limits, backoff, bounded pagination.

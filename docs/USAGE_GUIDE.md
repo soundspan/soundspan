@@ -150,9 +150,22 @@ Alchemy on the Vibe Map finds songs that match a mix of songs you pick. You can 
 
 The songs you picked never appear in the results. When you change a song, a slider or a direction, the results clear and you blend again. `Less like` affects only this blend. It does not dislike the song or change your recommendations. If the songs on one side cancel each other out, or a song has no vibe data yet, the panel says so and what to change.
 
-### Sharing a song
+### Sharing a song with another user
 
-Every track's menu has `Copy link to song`. The link opens the album page with that song highlighted and starts playing it. On a brand-new device the browser may ask for one tap before audio starts.
+The menu of a library song has `Copy link to song`. Songs from TIDAL and YouTube Music do not have this item. The link opens the album page with that song highlighted and starts playing it. The other person must sign in to your server. On a brand-new device the browser may ask for one tap before audio starts.
+
+### Sharing music with anyone
+
+> **Warning:** Anyone who has a share link can play and download the shared music without an account.
+
+You can make a public link to a library song, an album or your own playlist. Only songs that are stored on your server play and download through a link. Songs from TIDAL, YouTube Music and other servers do not.
+
+1. Select `Share` in the menu of a song, or the share button of an album or a playlist.
+2. Optional: set `Expires at`. Leave it empty to keep the link active until you revoke it.
+3. Optional: set `Max plays`. Leave it empty for no limit.
+4. Select `Create link`, then `Copy`.
+
+`Existing share links` in the same window lists the links of that item that are not revoked or expired. A link that reached its `Max plays` stays in the list. Revoke a link there to stop it.
 
 ## Your Library
 
@@ -481,6 +494,8 @@ When the full player is closed, the playback shortcuts below apply outside text 
 | Arrow Right | Seek forward 10 seconds  |
 | Arrow Left  | Seek backward 10 seconds |
 
+N, P and S work only when a song is loaded, playing or paused. They do nothing for a podcast or an audiobook.
+
 ## Administration
 
 Admins can manage users, integrations, downloads, enrichment automation, queue dashboards, and API keys.
@@ -540,6 +555,8 @@ Technical admin configuration and security notes are in [`CONFIGURATION_AND_SECU
 
 Federation lets two soundspan servers share their music libraries. Sharing is read-only: a connected server can browse and stream your library, but it can never change it.
 
+> **Warning:** You always share the whole local library. That includes all its albums, all audiobooks, and the feed address of every podcast that any user of your server has ever subscribed to. You cannot leave out an album, an audiobook or a podcast. A private podcast address can contain a personal access key. Connect only to servers whose admin you trust.
+
 Every connection has two separate roles:
 
 - **Share my library** — you give another server access to your library.
@@ -588,13 +605,13 @@ The federation health panel shows per-peer sync freshness, stream usage, and the
 
 ### Social sharing between servers (Federation)
 
-If your server is federated with others, two social surfaces can cross between them: online status and public playlists. Sharing follows the same choices you already made for this server — share your presence, or make a playlist public, and it applies to peers too. Nothing extra is shared behind your back, and presence is still off by default.
+If your server is federated with others, two social surfaces can cross between them: online status and public playlists. Sharing follows the same choices you already made for this server — share your presence, or make a playlist public, and it applies to peers too, unless an admin created the connection without social access. Presence is off by default. The library itself follows a different rule: an admin shares it as a whole. See [Sharing libraries between servers](#sharing-libraries-between-servers-federation).
 
 **Seeing friends on other servers.** When your server is federated, the Social tab gains sections like "From Family server" listing people on that server who chose to share. Peer status updates every few minutes — the tab shows how fresh each section is. To appear on other servers yourself, turn on `Share online presence` in `Settings -> Social` — the same switch that shows you on this server. Your current track travels only if `Share listening status` is also on.
 
 **Playlists from other servers.** Public playlists are shared automatically between federated servers — public means public, on this server and its peers. Private playlists never leave your server; make a playlist private to stop sharing it. Peer playlists show up right alongside your own: in the sidebar playlist list and on the Playlists page, each marked with a small badge naming the server it comes from. Use the `All / Local / Peers` buttons on the Playlists page (or the sidebar's filter menu) to narrow the view, and the "From your peers" section on Home for a quick look. Open one to play it, `Follow` it (it stays live and updates when the owner changes it), or `Save a copy` (a snapshot that becomes a normal playlist of yours). Tracks you also have locally play from your library; the rest stream from the peer, and anything the peer can no longer provide is shown dimmed.
 
-When you opt in, the other server sees your username or display name — that is how friends recognize you. What never crosses servers: your listening history, your private playlists, your email, and your login details. Servers only exchange what the people involved explicitly chose to share.
+When you opt in, the other server sees your username, and your display name if you set one — that is how friends recognize you. What never crosses servers: your listening history, your private playlists, your email, and your login details. The podcasts that you subscribe to are part of the shared library, but without your name.
 
 ---
 
