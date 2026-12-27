@@ -281,7 +281,7 @@ copy first, and plan these points:
 
 2. Sign in with your Lidify account. Check that your playlists and the number of songs are right.
 3. If the encryption key changed, enter all integration passwords and API keys again.
-4. If you use Lidarr, open the Lidarr settings on the Admin page. Replace an address such as `http://lidarr:8686` with one that soundspan can reach, for example `http://192.168.1.20:8686`. Save the settings, even if nothing changed. This updates the address of the webhook in Lidarr. soundspan rejects webhook calls without a secret: see [Configure the Lidarr webhook secret](UPGRADING_TO_2.0.0.md#7-configure-the-lidarr-webhook-secret).
+4. If you use Lidarr, open the Lidarr settings on the Admin page. Replace an address such as `http://lidarr:8686` with one that soundspan can reach, for example `http://192.168.1.20:8686`. Save the settings, even if nothing changed. This updates the address of [the webhook](INTEGRATIONS.md#the-webhook) in Lidarr and sends its secret, which needs Lidarr 2.9.4 or later. soundspan keeps the secret from Lidify, or creates a new one if there is none or the encryption key changed.
 5. Point mobile apps at the soundspan address. See [Subsonic clients](SUBSONIC_CLIENTS.md).
 
 ### If the library is empty

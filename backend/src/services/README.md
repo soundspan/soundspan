@@ -213,12 +213,20 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/lastfmKeyTest.ts` | Admin test of a Last.fm API key, with and without Pro |
 | `backend/src/services/trackTagRetry.ts` | Resets a song whose mood tag lookup failed for another attempt |
 | `backend/src/services/libraryDownloadProcessor.ts` | Shared provider-backed library album download orchestration and fallback handoff |
+| `backend/src/services/libraryRadioArtistQueue.ts` | Artist radio: songs of the artist mixed with similar library artists |
 | `backend/src/services/libraryRadioBuilder.ts` | Core |
 | `backend/src/services/libraryRadioCache.ts` | Shared, listener-independent radio pools and genre and decade aggregates in Redis |
 | `backend/src/services/libraryRadioGenreCandidates.ts` | Genre station predicates and candidate pools shared with listener taste |
+| `backend/src/services/libraryRadioPoolQueues.ts` | Liked, mood, and all-songs radio |
+| `backend/src/services/libraryRadioQueue.ts` | Radio station contract and the shared steps that finish a queue |
 | `backend/src/services/libraryRadioRandomSample.ts` | Pivot sampling over the indexed random track key |
+| `backend/src/services/libraryRadioSeededQueues.ts` | Playlist and track-list radio from seed songs |
 | `backend/src/services/libraryRadioStationSelection.ts` | Shared Quick Start, genre, and decade radio selection |
 | `backend/src/services/libraryRadioTrackResponse.ts` | Library-radio playback response mapping |
+| `backend/src/services/libraryRadioVibeFallbacks.ts` | Fills a vibe queue when too few songs match |
+| `backend/src/services/libraryRadioVibeLog.ts` | Debug report of a finished vibe queue |
+| `backend/src/services/libraryRadioVibeQueue.ts` | Vibe radio: songs that sound like one source song |
+| `backend/src/services/libraryRadioVibeScoring.ts` | Ranks candidates by audio-feature and tag similarity |
 | `backend/src/services/libraryOrphanCleanup.ts` | Deletes non-CATALOG library parents after their final track row is purged |
 | `backend/src/services/libraryHealthDashboard/index.ts` | Library Health read-model composition and cached panel surface |
 | `backend/src/services/libraryHealthDashboard/analysisCoverage.ts` | Local analysis, vibe, loudness, and failure coverage |
@@ -238,6 +246,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/lidarr/lidarrReconciliation.ts` | Queue and downloaded-album reconciliation snapshots |
 | `backend/src/services/lidarr/lidarrReleaseGrab.ts` | Lidarr album monitoring, search, and edition fallback acquisition |
 | `backend/src/services/lidarr/lidarrTagService.ts` | Lidarr discovery-tag lifecycle and artist tagging |
+| `backend/src/services/lidarr/lidarrWebhookSetup.ts` | soundspan webhook in Lidarr and its secret |
 | `backend/src/services/listenerDiscovery/` | [Artist suggestions](#artist-suggestions) outside the library |
 | `backend/src/services/listenerTaste/` | Private artist and genre choices: storage, pickers, preview, and [recommendation hints](#listener-taste) |
 | `backend/src/services/listeningStatistics/index.ts` | Private play statistics for one listener, from one repeatable-read snapshot |

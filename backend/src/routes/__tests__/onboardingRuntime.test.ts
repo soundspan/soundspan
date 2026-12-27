@@ -54,6 +54,11 @@ jest.mock("axios", () => ({
     },
 }));
 
+// The setup itself is covered in lidarrWebhookSetup.test.ts.
+jest.mock("../../services/lidarr/lidarrWebhookSetup", () => ({
+    setUpLidarrWebhook: jest.fn(),
+}));
+
 const mockEncryptField = jest.fn((value: string) => `enc:${value || ""}`);
 jest.mock("../../utils/systemSettings", () => ({
     encryptField: mockEncryptField,

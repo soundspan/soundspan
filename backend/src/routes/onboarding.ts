@@ -16,6 +16,7 @@ import {
     hasActiveRestoreUploadForRegistration,
     sweepRestoreStaging,
 } from "../services/backup/restoreUploads";
+import { setUpLidarrWebhook } from "../services/lidarr/lidarrWebhookSetup";
 import { NEW_LISTENER_TASTE_PROFILE } from "../services/listenerTaste/tastePolicy";
 import { sendRouteError } from "../utils/routeErrorResponse";
 
@@ -268,6 +269,8 @@ router.post("/lidarr", requireAuth, requireAdmin, async (req, res) => {
                 lidarrApiKey: encryptField(config.apiKey),
             },
         });
+
+        if (connectionTested) await setUpLidarrWebhook();
 
         res.json({
             success: true,
