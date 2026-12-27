@@ -3,7 +3,6 @@ import { createHash } from "crypto";
 import bcrypt from "bcrypt";
 import { timingSafeCompare } from "../utils/timingSafe";
 import { runDummyBcrypt } from "../utils/dummyCredential";
-import { rateLimit, ipKeyGenerator } from "express-rate-limit";
 import { prisma } from "../utils/db";
 import { decrypt } from "../utils/encryption";
 import { APP_PASSWORD_SECRET_PREFIX } from "../utils/appPasswords";
@@ -15,7 +14,13 @@ import {
     sendSubsonicError,
     SubsonicErrorCode,
 } from "../utils/subsonicResponse";
-import { createRedisRateLimitOptions } from "./rateLimitStore";
+import {
+    isSignInBlocked,
+    recordSignInFailure,
+    sendSignInBlocked,
+} from "./subsonicSignInLimit";
+
+export { subsonicRateLimiter } from "./subsonicSignInLimit";
 
 const subsonicAuthLog = logger.child("SubsonicAuth");
 
@@ -445,6 +450,16 @@ export async function requireSubsonicAuth(
     const result = input.hasApiKeyAuth
         ? await resolveApiKeyAuth(input)
         : await resolveUserAuth(input);
+    // Many guesses can pass the limiter together, before any of them fails.
+    // Check again, so that a late answer does not confirm a right guess.
+    const blocked =
+        "failure" in result
+            ? await recordSignInFailure(req)
+            : await isSignInBlocked(req);
+    if (blocked) {
+        sendSignInBlocked(req, res);
+        return;
+    }
     if ("failure" in result) {
         sendAuthFailure(res, result.failure, format, callback);
         return;
@@ -452,16 +467,3 @@ export async function requireSubsonicAuth(
     attachSubsonicContext(req, result.user, input);
     next();
 }
-
-/** Rate-limits failed Subsonic auth attempts per IP and username pair. */
-export const subsonicRateLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 30,
-    skipSuccessfulRequests: true,
-    keyGenerator: (req) => {
-        const ip = ipKeyGenerator(req.ip || "");
-        const username = typeof req.query.u === "string" ? req.query.u : "";
-        return `subsonic:${ip}:${username}`;
-    },
-    ...createRedisRateLimitOptions("subsonic-auth", { fallback: "memory" }),
-});

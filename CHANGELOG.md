@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Failed Subsonic sign-ins are limited.** After 30 failed sign-ins in 15 minutes, soundspan blocks that account from that address. After 150, it blocks the address. Before, failures did not count, and an app that stopped 31 songs in 15 minutes could be locked out. Errors such as "not found" do not count. See [failed OpenSubsonic sign-ins](docs/CONFIGURATION_AND_SECURITY.md#failed-opensubsonic-sign-ins) (#1303).
+- **Failed registrations count once.** The limit is 40 failed attempts in 15 minutes, not 20. Requests to the queue dashboard also count once (#1303).
+- **No proxy warning from the metrics endpoint.** The default proxy setting no longer logs `ERR_ERL_PERMISSIVE_TRUST_PROXY` on a scrape (#1303).
+
 ## [2.10.0] - 2026-12-26
 
 ### Added

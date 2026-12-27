@@ -7,6 +7,10 @@ import type { NextFunction, Request, Response } from "express";
 const mockApiKeyFindUnique = jest.fn();
 const mockApiKeyUpdate = jest.fn();
 
+jest.mock("../../utils/redis", () => ({
+    redisClient: { isReady: false, sendCommand: jest.fn() },
+}));
+
 jest.mock("../../utils/db", () => ({
     prisma: {
         user: {
@@ -21,6 +25,7 @@ jest.mock("../../utils/db", () => ({
 
 const testLogger = {
     debug: jest.fn(),
+    warn: jest.fn(),
     error: jest.fn(),
     child: jest.fn(),
 };
