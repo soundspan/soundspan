@@ -45,6 +45,23 @@ function prismaReceiver(target, names) {
     throw new Error("Excessive nesting in federation SQL receiver");
 }
 
+/** Return the raw SQL method that an identifier or string literal spells, or null. */
+export function rawSqlMethod(node) {
+    if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return null;
+    return /^\$(?:query|execute)Raw(?:Unsafe|Typed)?$/.test(node.text)
+        ? node.text
+        : null;
+}
+
+/** Tell type syntax, which only names a method, from code that can call it. */
+export function isTypeSyntax(node) {
+    // TypeScript also classifies a runtime instantiation like fn<T> as a type node.
+    return (
+        ts.isInterfaceDeclaration(node) ||
+        (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node))
+    );
+}
+
 function sqlReference(node, names) {
     const parent = node.parent;
     if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return false;
@@ -59,7 +76,7 @@ function sqlReference(node, names) {
             : parent.expression;
         return prismaReceiver(target, names);
     }
-    return /^\$(?:query|execute)Raw(?:Unsafe|Typed)?$/.test(node.text);
+    return rawSqlMethod(node) !== null;
 }
 
 function directWriter(node, owner) {
@@ -84,12 +101,7 @@ function checkFile(file, text, expected) {
     const pending = [{ node: source, owner: source }];
     for (let count = 0; pending.length && count < maxNodes; count++) {
         let { node, owner } = pending.pop();
-        // TypeScript also classifies a runtime instantiation like fn<T> as a type node.
-        if (
-            ts.isInterfaceDeclaration(node) ||
-            (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node))
-        )
-            continue;
+        if (isTypeSyntax(node)) continue;
         if (ts.isFunctionLike(node)) owner = node;
         if (sqlReference(node, names)) {
             const name = directWriter(node, owner);

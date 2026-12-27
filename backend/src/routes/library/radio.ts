@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../../middleware/asyncHandler";
-import { prisma, Prisma } from "../../utils/db";
+import { prisma } from "../../utils/db";
 import { transformRadioTrack } from "../../services/libraryRadioTrackResponse";
 import { logger } from "../../utils/logger";
 import { config } from "../../config";
@@ -35,11 +35,10 @@ import {
     loadRadioIdCandidatePool,
     loadVibeRadioCandidateIds,
 } from "../../services/libraryRadioCache";
+import { sampleRadioPoolIds } from "../../services/libraryRadioRandomSample";
 import {
     hasReliableEnhancedAnalysis,
-    TRACK_BROWSE_SQL,
-    moodPoolCondition,
-    VISIBLE_TRACK_SQL,
+    moodPoolWhere,
 } from "../../utils/libraryRadioPredicates";
 import {
     MAX_LIMIT,
@@ -290,18 +289,14 @@ export async function handleGetRadio(req: Request, res: Response) {
         case "mood": {
             // Mood-based filtering using audio analysis features
             const moodValue = (radioValue || "").toLowerCase();
-            const moodCondition = moodPoolCondition(moodValue);
             trackIds = await loadRadioIdCandidatePool(
                 `mood:${moodValue}:${limitNum}`,
-                async () => {
-                    const moodTracks = await prisma.$queryRaw<{ id: string }[]>`
-                    SELECT t.id FROM "Track" t
-                    WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL} AND ${moodCondition}
-                    ORDER BY random()
-                    LIMIT ${limitNum * 4}
-                `;
-                    return moodTracks.map((track) => track.id);
-                },
+                () =>
+                    sampleRadioPoolIds(
+                        prisma,
+                        limitNum * 4,
+                        moodPoolWhere(moodValue),
+                    ),
             );
             break;
         }
@@ -1104,26 +1099,22 @@ export async function handleGetRadio(req: Request, res: Response) {
             const sourceGenres = (sourceTrack.album.genres as string[]) || [];
             if (vibeMatchedIds.length < limitNum && sourceGenres.length > 0) {
                 // Search using the TrackGenre relation for better accuracy.
-                const genreTracks = await prisma.$queryRaw<{ id: string }[]>`
-                        SELECT t.id FROM "Track" t
-                        WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL} AND EXISTS (
-                            SELECT 1 FROM "TrackGenre" tg
-                            JOIN "Genre" g ON g.id = tg."genreId"
-                            WHERE tg."trackId" = t.id
-                              AND LOWER(g.name) IN (${Prisma.join(
-                                  sourceGenres.map((genre) =>
-                                      genre.toLowerCase(),
-                                  ),
-                              )})
-                        )
-                        AND t.id NOT IN (${Prisma.join([
-                            sourceTrackId,
-                            ...vibeMatchedIds,
-                        ])})
-                        ORDER BY random()
-                        LIMIT ${limitNum}
-                    `;
-                const newIds = genreTracks.map((t) => t.id);
+                const newIds = shuffleArray(
+                    await sampleRadioPoolIds(prisma, limitNum, {
+                        trackGenres: {
+                            some: {
+                                genre: {
+                                    // `equals` would read _ and % as wildcards.
+                                    name: {
+                                        in: sourceGenres,
+                                        mode: "insensitive",
+                                    },
+                                },
+                            },
+                        },
+                        id: { notIn: [sourceTrackId, ...vibeMatchedIds] },
+                    }),
+                );
                 vibeMatchedIds = [...vibeMatchedIds, ...newIds];
                 logger.debug(
                     `[Radio:vibe] Fallback C (same genre): added ${newIds.length} tracks, total: ${vibeMatchedIds.length}`,
@@ -1132,15 +1123,11 @@ export async function handleGetRadio(req: Request, res: Response) {
 
             if (vibeMatchedIds.length < limitNum) {
                 const remainingLimit = limitNum - vibeMatchedIds.length;
-                const randomTracks = await prisma.$queryRaw<{ id: string }[]>`
-                        SELECT t.id FROM "Track" t
-                        WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL} AND t.id NOT IN (${Prisma.join(
-                            [sourceTrackId, ...vibeMatchedIds],
-                        )})
-                        ORDER BY random()
-                        LIMIT ${remainingLimit}
-                    `;
-                const newIds = randomTracks.map((t) => t.id);
+                const newIds = shuffleArray(
+                    await sampleRadioPoolIds(prisma, remainingLimit, {
+                        id: { notIn: [sourceTrackId, ...vibeMatchedIds] },
+                    }),
+                );
                 vibeMatchedIds = [...vibeMatchedIds, ...newIds];
                 logger.debug(
                     `[Radio:vibe] Fallback D (random): added ${newIds.length} tracks, total: ${vibeMatchedIds.length}`,
@@ -1275,17 +1262,8 @@ export async function handleGetRadio(req: Request, res: Response) {
         case "all":
         default:
             // Random selection from all tracks in library
-            trackIds = await loadRadioIdCandidatePool(
-                `all:${limitNum}`,
-                async () => {
-                    const allTracks = await prisma.$queryRaw<{ id: string }[]>`
-                    SELECT t.id FROM "Track" t
-                    WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL}
-                    ORDER BY random()
-                    LIMIT ${limitNum * 4}
-                `;
-                    return allTracks.map((track) => track.id);
-                },
+            trackIds = await loadRadioIdCandidatePool(`all:${limitNum}`, () =>
+                sampleRadioPoolIds(prisma, limitNum * 4),
             );
     }
 

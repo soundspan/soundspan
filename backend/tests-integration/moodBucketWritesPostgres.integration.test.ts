@@ -3,10 +3,24 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../src/utils/db";
 import { moodBucketService as service } from "../src/services/moodBucketService";
 import {
+    startMoodBucketWorker,
+    stopMoodBucketWorker,
+} from "../src/workers/moodBucketWorker";
+import {
     applyScaleMigrations,
     createScaleDatabase,
     dropScaleDatabase,
 } from "./scaleTestDatabase";
+
+// The claim needs Redis. This suite covers the rows that one cycle selects.
+jest.mock("../src/utils/schedulerClaim", () => ({
+    runWithSchedulerClaim: async (
+        _key: string,
+        _ttl: number,
+        _name: string,
+        run: () => Promise<number>,
+    ) => ({ acquired: true, value: await run() }),
+}));
 
 const url = process.env.INTEGRATION_DATABASE_URL;
 const db = process.env.VIBE_INTEGRATION_DATABASE;
@@ -230,6 +244,45 @@ suite("mood assignment transactions", () => {
             assigned: 1,
         });
         expect(await moods(track.id)).toEqual([{ mood: "happy", score: 0.3 }]);
+    });
+
+    it("selects only finished tracks whose moods are missing or older than the analysis", async () => {
+        const mood = (trackId: string, minutes: number) =>
+            prisma.moodBucket.create({
+                data: {
+                    trackId,
+                    mood: "party",
+                    score: 1,
+                    updatedAt: new Date(
+                        firstAnalysis.getTime() + minutes * 60_000,
+                    ),
+                },
+            });
+        for (const id of ["new", "old", "current", "removed", "pending"]) {
+            await seedTrack(id, ["happy"]);
+        }
+        await mood("old", -1);
+        await mood("current", 1);
+        await prisma.track.update({
+            where: { id: "removed" },
+            data: { removedAt: new Date() },
+        });
+        await prisma.track.update({
+            where: { id: "pending" },
+            data: { analysisStatus: "pending" },
+        });
+        const assign = jest.spyOn(service, "assignTrackToMoods");
+        try {
+            await startMoodBucketWorker();
+        } finally {
+            stopMoodBucketWorker();
+        }
+        expect(assign.mock.calls.map(([id]) => id).sort()).toEqual([
+            "new",
+            "old",
+        ]);
+        expect(await moods("current")).toEqual([{ mood: "party", score: 1 }]);
+        expect(await moods("old")).toEqual([{ mood: "happy", score: 0.3 }]);
     });
 
     it("keeps later pages when a previously scanned track disappears", async () => {

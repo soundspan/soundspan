@@ -83,25 +83,32 @@ export function notDislikedSql(userId: string): Prisma.Sql {
     )`;
 }
 
-/** Builds the parameterized SQL predicate for a library-radio mood pool. */
-export const moodPoolCondition = (moodValue: string): Prisma.Sql => {
+/** Builds the filter for a library-radio mood pool. Other values are Last.fm tags. */
+export const moodPoolWhere = (moodValue: string): Prisma.TrackWhereInput => {
+    const analyzed = { analysisStatus: "completed" };
     switch (moodValue) {
         case "high-energy":
-            return Prisma.sql`t."analysisStatus" = ${"completed"} AND t.energy >= ${0.7} AND t.bpm >= ${120}`;
+            return { ...analyzed, energy: { gte: 0.7 }, bpm: { gte: 120 } };
         case "chill":
-            return Prisma.sql`t."analysisStatus" = ${"completed"} AND (t.energy <= ${0.4} OR t.arousal <= ${0.4})`;
+            return {
+                ...analyzed,
+                OR: [{ energy: { lte: 0.4 } }, { arousal: { lte: 0.4 } }],
+            };
         case "happy":
-            return Prisma.sql`t."analysisStatus" = ${"completed"} AND t.valence >= ${0.6} AND t.energy >= ${0.5}`;
+            return { ...analyzed, valence: { gte: 0.6 }, energy: { gte: 0.5 } };
         case "melancholy":
-            return Prisma.sql`t."analysisStatus" = ${"completed"} AND (t.valence <= ${0.4} OR t."keyScale" = ${"minor"})`;
+            return {
+                ...analyzed,
+                OR: [{ valence: { lte: 0.4 } }, { keyScale: "minor" }],
+            };
         case "dance":
-            return Prisma.sql`t."analysisStatus" = ${"completed"} AND t.danceability >= ${0.7}`;
+            return { ...analyzed, danceability: { gte: 0.7 } };
         case "acoustic":
-            return Prisma.sql`t."analysisStatus" = ${"completed"} AND t.acousticness >= ${0.6}`;
+            return { ...analyzed, acousticness: { gte: 0.6 } };
         case "instrumental":
-            return Prisma.sql`t."analysisStatus" = ${"completed"} AND t.instrumentalness >= ${0.7}`;
+            return { ...analyzed, instrumentalness: { gte: 0.7 } };
         default:
-            return Prisma.sql`${moodValue} = ANY(t."lastfmTags")`;
+            return { lastfmTags: { has: moodValue } };
     }
 };
 
