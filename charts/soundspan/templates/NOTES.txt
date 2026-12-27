@@ -70,6 +70,11 @@ Get the application URL by running:
   Then open: http://localhost:{{ .Values.service.port }}
 {{- end }}
 
+{{- if .Values.config.deezerApiKey }}
+
+⚠️ config.deezerApiKey is deprecated and has no effect. Remove it from your values.
+{{- end }}
+
 First time? Create an admin account at the setup page.
 
 📖 Documentation: https://github.com/soundspan/soundspan

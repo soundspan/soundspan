@@ -793,6 +793,22 @@ if ! line_match 'Vibe similarity: Inactive — set vibeProviderDclap.enabled=tru
   exit 1
 fi
 
+echo "[CHECK] point out the deprecated Deezer key only while it is set"
+deezer_notice='config.deezerApiKey is deprecated'
+if line_match "$deezer_notice" "$tmp_individual_notes"; then
+  echo "[ERROR] notes mention config.deezerApiKey although it is not set" >&2
+  exit 1
+fi
+helm install "$RELEASE_NAME" "$CHART_PATH" \
+  --dry-run=client \
+  --set deploymentMode=individual \
+  --set config.deezerApiKey=unused \
+  >"$tmp_individual_notes"
+if ! line_match "$deezer_notice" "$tmp_individual_notes"; then
+  echo "[ERROR] notes do not mention the deprecated config.deezerApiKey" >&2
+  exit 1
+fi
+
 echo "[CHECK] accept absent and explicitly null audioAnalyzerClap values"
 helm template "$RELEASE_NAME" "$CHART_PATH" \
   >"$tmp_dclap_default"

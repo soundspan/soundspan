@@ -764,7 +764,8 @@ config:
   fanartApiKey: ""
   openaiApiKey: ""
   acoustidApiKey: ""
-  # Has no effect: soundspan uses the public Deezer API, which needs no key.
+  # Deprecated. Has no effect: soundspan uses the public Deezer API, which needs no
+  # key. A later chart version can remove it.
   deezerApiKey: ""
   # -- Set to true to expose API docs publicly
   docsPublic: false
