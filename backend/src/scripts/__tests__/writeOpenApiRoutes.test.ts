@@ -44,6 +44,15 @@ describe("writeOpenApiRoutes", () => {
         expect(compiled).toEqual(source);
     });
 
+    test("glob characters of the install directory stay out of the pattern", () => {
+        const install = join(directory, "[dev]");
+        const cwd = jest.spyOn(process, "cwd").mockReturnValue(install);
+        const [source] = resolveOpenApiSources(join(install, "swagger.js"));
+        cwd.mockRestore();
+
+        expect(source).toBe(COMPILED_ROUTE_DOCS_FILE);
+    });
+
     test("fails when no route is documented", () => {
         expect(() => collectRouteDocs([join(directory, "*.ts")])).toThrow(
             "No documented routes",
