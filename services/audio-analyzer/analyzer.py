@@ -20,6 +20,7 @@ for _root in _POTENTIAL_PROJECT_ROOTS:
 
 from acoustid_worker import AcoustIDLookupWorker
 from audio_paths import resolve_music_path
+from audio_probe import essentia_supports, probe_audio_stream
 from fingerprint_persistence import persist_fingerprint
 from fingerprinting import compute_fingerprint
 from loudness import (
@@ -529,20 +530,25 @@ class AudioAnalyzer:
             self.enhanced_mode = False
 
     def load_audio(self, file_path: str, max_duration: int = 90) -> Any | None:
-        """Load up to max_duration seconds of audio at 44.1kHz as mono signal"""
+        """
+        Load up to max_duration seconds of audio at 44.1kHz as mono signal.
+
+        Raises an error for a file that cannot be read. Returns None for a good file that
+        Essentia does not support, such as Opus or surround sound.
+        """
         if not ESSENTIA_AVAILABLE:
             return None
 
-        try:
-            loader = es.MonoLoader(filename=file_path, sampleRate=44100)
-            audio = loader()
-            max_samples = int(44100 * max_duration)
-            if len(audio) > max_samples:
-                audio = audio[:max_samples]
-            return audio
-        except Exception as e:
-            logger.error(f"Failed to load audio {file_path}: {e}")
+        stream = probe_audio_stream(file_path)
+        if not essentia_supports(stream):
+            logger.warning(
+                f"Essentia does not support {stream['codec']} audio with "
+                f"{stream['channels']} channels: {file_path}"
+            )
             return None
+
+        audio = es.MonoLoader(filename=file_path, sampleRate=44100)()
+        return audio[: 44100 * max_duration]
 
     def validate_audio(self, audio, file_path: str) -> tuple[bool, str | None]:
         """

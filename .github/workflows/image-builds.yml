@@ -98,7 +98,21 @@ jobs:
                       context: "."
                       file: "./services/audio-analyzer/Dockerfile"
                       include_hf_token: true
-                      smoke_import: "import analyzer"
+                      # A bad file can crash Essentia. It must fail cleanly, and a good one must pass.
+                      smoke_import: |
+                          import pathlib, subprocess
+                          import analyzer
+                          def analyze(path):
+                              return analyzer._analyze_track_in_process(("smoke", path))[2]
+                          analyzer._resolve_music_path = str
+                          analyzer._process_analyzer = analyzer.AudioAnalyzer()
+                          pathlib.Path("/tmp/bad.flac").write_bytes(bytes(2000))
+                          for _ in range(3):
+                              assert "damaged" in analyze("/tmp/bad.flac")["_error"]
+                          tone = "sine=frequency=440:duration=20,tremolo=f=2"
+                          subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", tone, "/tmp/good.flac"], check=True)
+                          good = analyze("/tmp/good.flac")
+                          assert good["bpm"] and good["analysisMode"] == "enhanced", good
                     - id: vibe-provider-dclap
                       name: DCLAP Provider
                       image_name: "vibe-provider-dclap"
