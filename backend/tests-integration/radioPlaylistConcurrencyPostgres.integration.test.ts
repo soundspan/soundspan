@@ -544,15 +544,16 @@ describeWithPostgres("radio playlist PostgreSQL concurrency", () => {
             Array.from(
                 { length: 20 },
                 () =>
-                    prisma.$queryRaw<Array<{ value: string }>>`
-                        SELECT current_setting('lock_timeout') AS value,
+                    prisma.$queryRaw<Array<{ isDefault: boolean }>>`
+                        SELECT setting = reset_val AS "isDefault",
                                pg_sleep(0.05)::text AS wait
+                        FROM pg_settings
+                        WHERE name = 'lock_timeout'
                     `,
             ),
         );
-        expect(new Set(settings.map(([row]) => row.value))).toEqual(
-            new Set(["0"]),
-        );
+        expect(settings).toHaveLength(20);
+        expect(settings.every(([row]) => row.isDefault)).toBe(true);
     });
 
     it("serializes radio regeneration behind an ordinary edit without deadlock or 500", async () => {
