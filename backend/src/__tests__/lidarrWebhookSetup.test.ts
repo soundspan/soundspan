@@ -27,15 +27,11 @@ jest.mock("../utils/db", () => ({
     prisma: {
         systemSettings: {
             findUnique: jest.fn(async () => mockStored),
-            updateMany: jest.fn(
-                async ({ where, data }: Record<string, StoredSettings>) => {
-                    const matches =
-                        (mockStored?.lidarrWebhookSecret ?? null) ===
-                        where.lidarrWebhookSecret;
-                    if (matches) mockStored = { ...mockStored, ...data };
-                    return { count: matches ? 1 : 0 };
-                },
-            ),
+            // lidarrWebhookSecretPostgres.integration.test.ts proves the condition.
+            updateMany: jest.fn(async ({ data }: { data: StoredSettings }) => {
+                mockStored = { ...mockStored, ...data };
+                return { count: 1 };
+            }),
             upsert: jest.fn(
                 async ({ create, update }: Record<string, StoredSettings>) => {
                     mockStored = mockStored
@@ -251,17 +247,6 @@ describe("Lidarr webhook setup", () => {
         ]);
     });
 
-    it("sends one secret when two saves run at once", async () => {
-        await save({ ...lidarrForm, lidarrEnabled: false });
-        await Promise.all([save(lidarrForm), save(lidarrForm)]);
-
-        const secrets = mockAxios.post.mock.calls.map(
-            ([, webhook]) => sentHeaders(webhook)[0].value,
-        );
-        expect(secrets).toHaveLength(2);
-        expect(secrets[0]).toBe(secrets[1]);
-    });
-
     it("ends with the newest secret when a slow save overlaps it", async () => {
         lidarrHasWebhook([]);
         let finishFirst!: (reply: unknown) => void;
@@ -349,26 +334,6 @@ describe("Lidarr webhook setup", () => {
 
         expect(mockAxios.get).not.toHaveBeenCalled();
         expect(mockStored?.lidarrWebhookSecret).toBeNull();
-    });
-
-    it("sends a secret only to the address that was saved with it", async () => {
-        mockStored = { lidarrEnabled: true, lidarrWebhookSecret: null };
-        const { updateMany } = jest.requireMock("../utils/db").prisma
-            .systemSettings as { updateMany: jest.Mock };
-        // Another admin moves Lidarr while this save creates its secret.
-        updateMany.mockImplementationOnce(async () => {
-            mockStored = {
-                ...mockStored,
-                lidarrUrl: "http://moved:8686",
-                lidarrWebhookSecret: "enc:moved-secret",
-            };
-            return { count: 0 };
-        });
-        await save(lidarrForm);
-
-        expect(mockAxios.post).toHaveBeenCalledTimes(1);
-        expect(mockAxios.post.mock.calls[0][0]).toContain("http://moved:8686");
-        expect(sentHeaders()[0].value).toBe("moved-secret");
     });
 
     it.each([
