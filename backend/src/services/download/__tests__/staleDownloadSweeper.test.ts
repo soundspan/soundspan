@@ -32,7 +32,10 @@ jest.mock("../../../utils/async", () => ({
 }));
 jest.mock("../../../utils/playlistLogger", () => ({ sessionLog: jest.fn() }));
 jest.mock("../../lidarr", () => ({
-    lidarrService: { isDownloadActiveInSnapshot: jest.fn() },
+    lidarrService: {
+        isAlbumAvailableInSnapshot: jest.fn(() => false),
+        isDownloadActiveInSnapshot: jest.fn(),
+    },
 }));
 jest.mock("../../lidarr/lidarrHttpClient", () => ({
     lidarrErrorLogFields: (error: unknown) => ({

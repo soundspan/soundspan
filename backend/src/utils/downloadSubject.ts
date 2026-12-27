@@ -23,8 +23,3 @@ export function parseArtistAlbumSubject(
         album: album.trim(),
     };
 }
-
-/** Remove a trailing parenthesized four-digit year from an album title. */
-export function stripAlbumYearSuffix(albumTitle: string): string {
-    return albumTitle.replace(/\s*\(\d{4}\)\s*$/, "").trim();
-}

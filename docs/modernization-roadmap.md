@@ -653,7 +653,7 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 **✅ complete** · dimension: idempotency · severity: medium · effort: M · risk: medium · epic: #13
 
-> **Current state.** The webhook and the scheduler both use one claimed reconciliation job (PR #363), and the 30-second loop does not run. Nothing calls the recovery steps of that loop for stuck batches and stuck downloads in `jobs/queueCleaner.ts`.
+> **Current state.** The webhook and the scheduler both use one claimed reconciliation job (PR #363), and the 30-second loop does not run. The claimed job also completes overdue discovery batches and requests the library scan after an import without a webhook. `jobs/queueCleaner.ts` keeps only the check against the local library.
 
 **Files:** `backend/src/jobs/queueCleaner.ts:132`, `backend/src/jobs/queueCleaner.ts:411`, `backend/src/workers/index.ts:322`
 

@@ -1,11 +1,9 @@
 import {
     AcquisitionError,
     AcquisitionErrorType,
-    cleanStuckDownloads,
     mockFindOwnTransfer,
     getQueue,
     getQueueCount,
-    getRecentCompletedDownloads,
     isDownloadActive,
     lidarrService,
     getSystemSettings,
@@ -1191,34 +1189,6 @@ describe("lidarr service behavior", () => {
         expect(artists).toEqual([]);
     });
 
-    it("cleanStuckDownloads removes terminal import-failed items", async () => {
-        mockLidarrClient.get.mockResolvedValueOnce({
-            data: {
-                records: [
-                    {
-                        id: 11,
-                        downloadId: "dl-11",
-                        title: "Terminal Import Failed",
-                        statusMessages: [],
-                        trackedDownloadStatus: "warning",
-                        trackedDownloadState: "importFailed",
-                    },
-                ],
-            },
-        });
-        mockLidarrClient.delete.mockResolvedValue({});
-
-        const result = await cleanStuckDownloads(
-            "http://lidarr:8686",
-            "api-key",
-        );
-        expect(result).toEqual({
-            removed: 1,
-            items: ["Terminal Import Failed"],
-        });
-        expect(mockLidarrClient.delete).toHaveBeenCalledTimes(1);
-    });
-
     it("initializes a Lidarr client from environment config during construction", () => {
         const constructedClient = createClientMock();
         mockedConfig.lidarr = {
@@ -1492,9 +1462,6 @@ describe("lidarr service behavior", () => {
             removed: 0,
             errors: [],
         });
-        await expect(
-            cleanStuckDownloads("http://lidarr:8686", "api-key"),
-        ).resolves.toEqual({ removed: 0, items: [] });
         await expect(
             lidarrService.blocklistAndRemove("manual-grab", false),
         ).resolves.toBe(false);
@@ -2030,75 +1997,6 @@ describe("lidarr exported queue/history helpers", () => {
         });
     });
 
-    it("cleans stuck queue downloads by status and message patterns", async () => {
-        mockLidarrClient.get.mockResolvedValueOnce({
-            data: {
-                records: [
-                    {
-                        id: 1,
-                        downloadId: "dl-1",
-                        title: "Album One",
-                        statusMessages: [
-                            {
-                                title: "msg",
-                                messages: [
-                                    "No files found are eligible for import",
-                                ],
-                            },
-                        ],
-                        trackedDownloadStatus: "ok",
-                        trackedDownloadState: "downloading",
-                    },
-                    {
-                        id: 2,
-                        downloadId: "dl-2",
-                        title: "Album Two",
-                        statusMessages: [],
-                        trackedDownloadStatus: "warning",
-                        trackedDownloadState: "importPending",
-                    },
-                    {
-                        id: 3,
-                        downloadId: "dl-3",
-                        title: "Album Three",
-                        statusMessages: [],
-                        trackedDownloadStatus: "ok",
-                        trackedDownloadState: "importFailed",
-                    },
-                ],
-            },
-        });
-        mockLidarrClient.delete.mockResolvedValue({});
-
-        const result = await cleanStuckDownloads(
-            "http://lidarr:8686",
-            "api-key",
-        );
-        expect(result.removed).toBe(3);
-        expect(result.items).toEqual(["Album One", "Album Two", "Album Three"]);
-        expect(mockLidarrClient.delete).toHaveBeenCalledTimes(3);
-    });
-
-    it("filters recent completed downloads from history", async () => {
-        const now = Date.now();
-        mockLidarrClient.get.mockResolvedValueOnce({
-            data: {
-                records: [
-                    { id: 1, date: new Date(now - 60_000).toISOString() },
-                    { id: 2, date: new Date(now - 20 * 60_000).toISOString() },
-                ],
-            },
-        });
-
-        const records = await getRecentCompletedDownloads(
-            "http://lidarr:8686",
-            "api-key",
-            5,
-        );
-        expect(records).toHaveLength(1);
-        expect(records[0].id).toBe(1);
-    });
-
     it("returns queue count with safe fallback on errors", async () => {
         mockLidarrClient.get.mockResolvedValueOnce({
             data: { totalRecords: 17 },
@@ -2180,82 +2078,6 @@ describe("lidarr exported queue/history helpers", () => {
         });
     });
 
-    it("counts an already-removed queue item as successfully cleaned", async () => {
-        mockLidarrClient.get.mockResolvedValueOnce({
-            data: {
-                records: [
-                    {
-                        id: 9,
-                        downloadId: "dl-9",
-                        title: "Already Gone",
-                        statusMessages: [],
-                        trackedDownloadStatus: "warning",
-                        trackedDownloadState: "importPending",
-                    },
-                ],
-            },
-        });
-        mockLidarrClient.delete.mockRejectedValueOnce(
-            new LidarrHttpError({
-                status: 404,
-                method: "DELETE",
-                path: "/api/v1/queue/9",
-                attempts: 2,
-                isTransient: false,
-                data: { message: "Not Found" },
-                message: "Request failed with status code 404",
-            }),
-        );
-
-        await expect(
-            cleanStuckDownloads("http://lidarr:8686", "api-key"),
-        ).resolves.toEqual({ removed: 1, items: ["Already Gone"] });
-        expect(mockLidarrClient.delete).toHaveBeenCalledTimes(1);
-    });
-
-    it("logs non-404 cleanup failures and continues without counting removed items", async () => {
-        mockLidarrClient.get.mockResolvedValueOnce({
-            data: {
-                records: [
-                    {
-                        id: 77,
-                        downloadId: "dl-77",
-                        title: "Sticky item",
-                        statusMessages: [
-                            {
-                                title: "msg",
-                                messages: [
-                                    "No files found are eligible for import",
-                                ],
-                            },
-                        ],
-                        trackedDownloadStatus: "warning",
-                        trackedDownloadState: "importPending",
-                    },
-                ],
-            },
-        });
-        mockLidarrClient.delete.mockRejectedValueOnce({
-            response: { status: 500 },
-            message: "delete failed",
-        });
-
-        await expect(
-            cleanStuckDownloads("http://lidarr:8686", "api-key"),
-        ).resolves.toEqual({ removed: 0, items: [] });
-        expect(mockLidarrClient.delete).toHaveBeenCalledTimes(1);
-    });
-
-    it("bubbles queue cleanup fetch failures", async () => {
-        mockLidarrClient.get.mockRejectedValueOnce(
-            new Error("queue unavailable"),
-        );
-
-        await expect(
-            cleanStuckDownloads("http://lidarr:8686", "api-key"),
-        ).rejects.toThrow("queue unavailable");
-    });
-
     it("returns empty queue/inactive status when Lidarr settings are absent", async () => {
         mockGetSystemSettings.mockResolvedValueOnce({
             lidarrEnabled: false,
@@ -2272,31 +2094,6 @@ describe("lidarr exported queue/history helpers", () => {
         expect(await isDownloadActive("any")).toEqual({ active: false });
     });
 
-    it("cleanStuckDownloads leaves non-stuck items untouched", async () => {
-        mockLidarrClient.get.mockResolvedValueOnce({
-            data: {
-                records: [
-                    {
-                        id: 77,
-                        title: "Healthy item",
-                        statusMessages: [
-                            { title: "ok", messages: ["all good"] },
-                        ],
-                        trackedDownloadStatus: "ok",
-                        trackedDownloadState: "downloading",
-                    },
-                ],
-            },
-        });
-
-        const result = await cleanStuckDownloads(
-            "http://lidarr:8686",
-            "api-key",
-        );
-        expect(result).toEqual({ removed: 0, items: [] });
-        expect(mockLidarrClient.delete).not.toHaveBeenCalled();
-    });
-
     it("returns empty queue when queue fetch fails", async () => {
         mockLidarrClient.get.mockRejectedValueOnce(new Error("queue down"));
         await expect(getQueue()).resolves.toEqual([]);
@@ -2308,17 +2105,9 @@ describe("lidarr exported queue/history helpers", () => {
             active: false,
         });
     });
-
-    it("propagates recent-completed-download failures from Lidarr history", async () => {
-        mockLidarrClient.get.mockRejectedValueOnce(new Error("history down"));
-
-        await expect(
-            getRecentCompletedDownloads("http://lidarr:8686", "api-key", 5),
-        ).rejects.toThrow("history down");
-    });
 });
 
-describe("lidarr exported queue/history helpers use the shared client seam", () => {
+describe("lidarr exported queue helpers use the shared client seam", () => {
     beforeEach(() => {
         jest.clearAllMocks();
         mockGetSystemSettings.mockResolvedValue({
@@ -2326,69 +2115,6 @@ describe("lidarr exported queue/history helpers use the shared client seam", () 
             lidarrUrl: "http://lidarr:8686",
             lidarrApiKey: "api-key",
         });
-    });
-
-    it("cleanStuckDownloads sends relative paths and operation parameters", async () => {
-        mockLidarrClient.get.mockResolvedValueOnce({
-            data: {
-                records: [
-                    {
-                        id: 5,
-                        downloadId: "dl-5",
-                        title: "Stuck Album",
-                        statusMessages: [],
-                        trackedDownloadStatus: "warning",
-                        trackedDownloadState: "importFailed",
-                    },
-                ],
-            },
-        });
-        mockLidarrClient.delete.mockResolvedValue({});
-
-        const signal = new AbortController().signal;
-        await cleanStuckDownloads("http://lidarr:8686", "api-key", signal);
-
-        expect(mockLidarrHttpClient).toHaveBeenLastCalledWith(
-            { baseUrl: "http://lidarr:8686", apiKey: "api-key" },
-            { timeoutMs: 30_000 },
-        );
-        expect(mockLidarrClient.get).toHaveBeenCalledWith(
-            "/api/v1/queue",
-            expect.objectContaining({
-                params: expect.any(Object),
-                timeoutMs: 10_000,
-                maxRetries: 0,
-                signal,
-            }),
-        );
-        expect(mockLidarrClient.delete).toHaveBeenCalledWith(
-            "/api/v1/queue/5",
-            {
-                params: {
-                    removeFromClient: true,
-                    blocklist: true,
-                    skipRedownload: false,
-                },
-                timeoutMs: 10_000,
-                maxRetries: 0,
-                signal,
-            },
-        );
-    });
-
-    it("getRecentCompletedDownloads uses the shared client", async () => {
-        mockLidarrClient.get.mockResolvedValueOnce({ data: { records: [] } });
-
-        await getRecentCompletedDownloads("http://lidarr:8686", "api-key", 5);
-
-        expect(mockLidarrHttpClient).toHaveBeenLastCalledWith(
-            { baseUrl: "http://lidarr:8686", apiKey: "api-key" },
-            { timeoutMs: 30_000 },
-        );
-        expect(mockLidarrClient.get).toHaveBeenCalledWith(
-            "/api/v1/history",
-            expect.objectContaining({ params: expect.any(Object) }),
-        );
     });
 
     it("getQueueCount uses the shared client", async () => {

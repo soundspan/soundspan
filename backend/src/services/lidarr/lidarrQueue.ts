@@ -128,53 +128,6 @@ async function readQueue(
     return items;
 }
 
-interface HistoryRecord {
-    id: number;
-    albumId: number;
-    downloadId: string;
-    eventType: string;
-    date: string;
-    data: {
-        droppedPath?: string;
-        importedPath?: string;
-    };
-    album: {
-        id: number;
-        title: string;
-        foreignAlbumId: string;
-    };
-    artist: {
-        name: string;
-    };
-}
-
-interface HistoryResponse {
-    records: HistoryRecord[];
-}
-
-const FAILED_IMPORT_PATTERNS = [
-    "No files found are eligible for import",
-    "Not an upgrade for existing",
-    "Not a Custom Format upgrade",
-    "missing tracks",
-    "Album match is not close enough",
-    "Artist name mismatch",
-    "automatic import is not possible",
-    "Unable to extract",
-    "Failed to extract",
-    "Unpacking failed",
-    "unpack error",
-    "Error extracting",
-    "extraction failed",
-    "corrupt archive",
-    "invalid archive",
-    "CRC failed",
-    "bad archive",
-    "Download failed",
-    "import failed",
-    "Sample",
-];
-
 function createClient(lidarrUrl: string, apiKey: string): LidarrHttpClient {
     return new LidarrHttpClient(
         { baseUrl: lidarrUrl, apiKey },
@@ -192,98 +145,6 @@ async function createSettingsClient(): Promise<LidarrHttpClient | null> {
         return null;
     }
     return createClient(settings.lidarrUrl, settings.lidarrApiKey);
-}
-
-function isStuck(item: QueueItem): boolean {
-    const messages =
-        item.statusMessages?.flatMap((status) => status.messages) ?? [];
-    const hasFailedPattern = messages.some((message) =>
-        FAILED_IMPORT_PATTERNS.some((pattern) =>
-            message.toLowerCase().includes(pattern.toLowerCase()),
-        ),
-    );
-    const isStuckWarning =
-        item.trackedDownloadStatus === "warning" &&
-        item.trackedDownloadState === "importPending";
-    return (
-        hasFailedPattern ||
-        isStuckWarning ||
-        item.trackedDownloadState === "importFailed"
-    );
-}
-
-async function removeStuckItem(
-    client: LidarrHttpClient,
-    item: QueueItem,
-    signal?: AbortSignal,
-): Promise<boolean> {
-    try {
-        await client.delete(`/api/v1/queue/${item.id}`, {
-            params: {
-                removeFromClient: true,
-                blocklist: true,
-                skipRedownload: false,
-            },
-            timeoutMs: 10_000,
-            maxRetries: 0,
-            signal,
-        });
-        logger.debug(`   Removed and blocklisted: ${item.title}`);
-        return true;
-    } catch (error: unknown) {
-        if (error instanceof LidarrHttpError && error.status === 404)
-            return true;
-        logger.error(
-            `    Failed to remove ${item.title}:`,
-            toErrorMessage(error),
-        );
-        return false;
-    }
-}
-
-/**
- * Removes stuck queue entries that soundspan requested and lets Lidarr search
- * for replacements.
- */
-export async function cleanStuckDownloads(
-    lidarrUrl: string,
-    apiKey: string,
-    signal?: AbortSignal,
-): Promise<{ removed: number; items: string[] }> {
-    const client = createClient(lidarrUrl, apiKey);
-    try {
-        const items = await readQueue(client, { maxRetries: 0, signal });
-        logger.debug(` Queue cleaner: checking ${items.length} items`);
-        const removed: string[] = [];
-        for (const item of items) {
-            signal?.throwIfAborted();
-            const messages =
-                item.statusMessages?.flatMap((status) => status.messages) ?? [];
-            logger.debug(`   - ${item.title}`);
-            logger.debug(
-                `      Status: ${item.status}, TrackedStatus: ${item.trackedDownloadStatus}, State: ${item.trackedDownloadState}`,
-            );
-            if (messages.length > 0) {
-                logger.debug(`      Messages: ${messages.join("; ")}`);
-            }
-            if (
-                isStuck(item) &&
-                (await isOwnTransfer(prisma, item.downloadId)) &&
-                (await removeStuckItem(client, item, signal))
-            ) {
-                removed.push(item.title);
-            }
-        }
-        if (removed.length > 0) {
-            logger.debug(
-                ` Queue cleaner: removed ${removed.length} stuck item(s)`,
-            );
-        }
-        return { removed: removed.length, items: removed };
-    } catch (error: unknown) {
-        logger.error("Queue clean failed:", toErrorMessage(error));
-        throw error;
-    }
 }
 
 /**
@@ -365,33 +226,6 @@ export async function clearFailedQueue(
         const message = toErrorMessage(error);
         logger.error("   Queue cleanup failed:", message);
         return { removed: 0, errors: [message] };
-    }
-}
-
-/** Returns recently imported Lidarr downloads. */
-export async function getRecentCompletedDownloads(
-    lidarrUrl: string,
-    apiKey: string,
-    sinceMinutes: number = 5,
-): Promise<HistoryRecord[]> {
-    const client = createClient(lidarrUrl, apiKey);
-    try {
-        const response = await client.get<HistoryResponse>("/api/v1/history", {
-            params: {
-                page: 1,
-                pageSize: 100,
-                sortKey: "date",
-                sortDirection: "descending",
-                eventType: 3,
-            },
-        });
-        const cutoff = new Date(Date.now() - sinceMinutes * 60 * 1000);
-        return response.data.records.filter(
-            (record) => new Date(record.date) >= cutoff,
-        );
-    } catch (error: unknown) {
-        logger.error("Failed to fetch Lidarr history:", toErrorMessage(error));
-        throw error;
     }
 }
 
