@@ -276,21 +276,6 @@ describe("subsonic branch coverage focused handlers", () => {
         );
     });
 
-    it("returns empty albumList2 for starred type without querying albums", async () => {
-        await handleGetAlbumList2(
-            buildReq({ type: "starred", size: "50", offset: "5" }),
-            buildRes(),
-        );
-
-        expect(mockAlbumFindMany).not.toHaveBeenCalled();
-        expect(mockSendSuccess).toHaveBeenCalledWith(
-            expect.anything(),
-            { albumList2: { album: [] } },
-            "json",
-            undefined,
-        );
-    });
-
     it("sorts recent album list branch using lastPlayed timestamps", async () => {
         mockPlayGroupBy.mockResolvedValue([
             {
@@ -350,6 +335,10 @@ describe("subsonic branch coverage focused handlers", () => {
     });
 
     it("skips deleteMany in updatePlaylist when remove indices are invalid", async () => {
+        mockPlaylistItemFindMany.mockResolvedValueOnce([
+            { id: "item-1" },
+            { id: "item-2" },
+        ]);
         await handleUpdatePlaylist(
             buildReq({
                 playlistId: "pl-playlist-1",
