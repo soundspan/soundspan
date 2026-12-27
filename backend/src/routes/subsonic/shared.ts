@@ -43,6 +43,17 @@ const PLAYLIST_TRACK_WHERE = {
     ...TRACK_BROWSE_WHERE,
 } satisfies Prisma.TrackWhereInput;
 
+/**
+ * Selects one playlist that the user may read: their own, or any public one.
+ * Mutations must check the owner instead.
+ */
+function readablePlaylistWhere(
+    playlistId: string,
+    userId: string,
+): Prisma.PlaylistWhereInput {
+    return { id: playlistId, OR: [{ userId }, { isPublic: true }] };
+}
+
 const SONG_LOUDNESS_TRACK_SELECT = {
     loudnessLufs: true,
     truePeakDb: true,
@@ -712,8 +723,8 @@ type SongForSubsonicInput = {
         location: AlbumLocation;
         genres?: unknown;
         userGenres?: unknown;
-        albumLoudnessLufs?: number | null;
-        albumTruePeakDb?: number | null;
+        albumLoudnessLufs: number | null;
+        albumTruePeakDb: number | null;
         artist: {
             id: string;
             name: string;
@@ -1047,6 +1058,7 @@ export {
     parseTrackIdsFromQueryValues,
     parseYearParam,
     PLAYLIST_TRACK_WHERE,
+    readablePlaylistWhere,
     resolveNativeCoverPath,
     SEARCH_ALBUM_MAX_COUNT,
     SEARCH_ARTIST_MAX_COUNT,

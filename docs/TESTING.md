@@ -109,6 +109,24 @@ A test exists to catch a wrong behavior. Coverage is a side effect, not a target
 Run the [Python sidecar commands](#python-sidecars) in separate environments.
 The `verify:ci` and `verify:python` shortcuts use a single Python interpreter.
 
+### Raw SQL
+
+Run `npm run check:raw-sql:test` and `npm run check:raw-sql` after `npm run setup:ci`.
+The check parses every production script under `backend/src`.
+It compares each use of a `$queryRaw` or `$executeRaw` method name with [`scripts/ci/raw-sql-sites.json`](../scripts/ci/raw-sql-sites.json).
+That file lists the approved functions and their call counts under the names of the entries in [`AGENTS.md`](../AGENTS.md#repository-specific-rules).
+
+The check fails on:
+
+- a call that the file does not list
+- a listed function that has fewer calls
+- an entry name that `AGENTS.md` does not have
+- an `Unsafe` call outside the two vector index functions
+- the module name `pg` outside backup and restore
+
+It checks where raw SQL is, not what it does. Review the statement, its bound values, `Prisma.raw` fragments and renamed methods yourself.
+To add a call, get approval for the `AGENTS.md` entry first. Then list the function and add a test to the [PostgreSQL integration suite](#backend-postgresql-integration).
+
 ### Federation SQL
 
 Run `npm run check:federation-sql:test` and `npm run check:federation-sql` after `npm run setup:ci`.
@@ -461,7 +479,7 @@ Quality visibility workflow:
 | Backend Typecheck / Frontend Typecheck | **Yes**      | Standalone TypeScript checks.                                                                                                                                                                                                                                                                                         |
 | Helm Chart Visibility                  | Configurable | Helm lint and render assertions.                                                                                                                                                                                                                                                                                      |
 | Python Quality                         | **Yes**      | Root AIO image-hardening tests, the shared sidecar helper tests (`services/common/tests`), `ruff check`, `ruff format --check`, the aggregate `mypy` run, and four per-sidecar `mypy` runs that avoid top-level module collisions.                                                                                                                                               |
-| Enforcement Gates                      | **Yes**      | Route-error canonicalization, the source-file-size ratchet, the environment-variable documentation and deployment parity ratchet, the source-scrape ratchet, the routes README index check, the [documentation check](#documentation), and npm override staleness, each with its self-test; the infrastructure and release helper tests (`npm run check:infra-release:test`); Dockerfile hygiene; and the 130-use hardcoded-hex baseline. The companion Enforcement Gates Build job runs the [media metadata contract](#media-metadata-contract), [federation SQL](#federation-sql), [changed-function checks](#changed-functions), OpenAPI route synchronization and repository-wide Prettier checks. Local `npm run verify:gates` runs the checks from both jobs. |
+| Enforcement Gates                      | **Yes**      | Route-error canonicalization, the source-file-size ratchet, the environment-variable documentation and deployment parity ratchet, the source-scrape ratchet, the routes README index check, the [documentation check](#documentation), and npm override staleness, each with its self-test; the infrastructure and release helper tests (`npm run check:infra-release:test`); Dockerfile hygiene; and the 130-use hardcoded-hex baseline. The companion Enforcement Gates Build job runs the [media metadata contract](#media-metadata-contract), [raw SQL](#raw-sql), [federation SQL](#federation-sql), [changed-function checks](#changed-functions), OpenAPI route synchronization and repository-wide Prettier checks. Local `npm run verify:gates` runs the checks from both jobs. |
 
 Configurable jobs set `continue-on-error` unless the repository variable
 `CI_NON_BLOCKING_TEST_VISIBILITY` is `false`. With the variable unset or set to

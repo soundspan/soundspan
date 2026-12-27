@@ -78,6 +78,7 @@ jest.mock("../../config", () => ({
             transcodeCachePath: "/tmp/soundspan-cache",
             transcodeCacheMaxGb: 1,
         },
+        loudnessTargetLufs: -18,
     },
 }));
 
@@ -542,6 +543,8 @@ describe("subsonic browse compatibility handlers", () => {
             year: 2024,
             coverUrl: "https://example.test/cover.jpg",
             location: "LIBRARY",
+            albumLoudnessLufs: -12,
+            albumTruePeakDb: -2,
             artist: {
                 id: "artist-1",
                 name: "Artist One",
@@ -576,6 +579,7 @@ describe("subsonic browse compatibility handlers", () => {
                         expect.objectContaining({
                             id: "tr-track-1",
                             albumId: "al-album-1",
+                            replayGain: { albumGain: -6, albumPeak: 0.794328 },
                         }),
                     ]),
                 }),

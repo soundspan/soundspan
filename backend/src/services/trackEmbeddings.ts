@@ -4,6 +4,10 @@ import { parseEmbedding, toVectorLiteral } from "../utils/embedding";
 import { runAnnQuery } from "../utils/annQuery";
 import { TRACK_BROWSE_SQL } from "../utils/libraryRadioPredicates";
 import {
+    ENRICHABLE_TRACK_WHERE,
+    TRACK_BROWSE_WHERE,
+} from "../utils/librarySorting";
+import {
     getActiveSpace,
     getVibeEmbeddingTargetSpaceId,
 } from "./embeddingSpaces";
@@ -505,16 +509,9 @@ export async function findTracksByTextEmbedding(
 export async function countEmbeddedBrowsableTracksInSpace(
     spaceId: string,
 ): Promise<number> {
-    const embeddedTracks = await prisma.$queryRaw<{ count: bigint }[]>`
-        SELECT COUNT(*) as count
-        FROM track_embeddings te
-        JOIN "Track" t ON te.track_id = t.id
-        WHERE t."removedAt" IS NULL
-          AND ${TRACK_BROWSE_SQL}
-          AND te.space_id = ${spaceId}
-    `;
-
-    return Number(embeddedTracks[0]?.count || 0);
+    return prisma.trackEmbedding.count({
+        where: { spaceId, track: { removedAt: null, ...TRACK_BROWSE_WHERE } },
+    });
 }
 
 /** Counts embeddings for tracks visible on browsable library surfaces. */
@@ -526,13 +523,7 @@ export async function countEmbeddedBrowsableTracks(): Promise<number> {
 /** Counts embeddings for local tracks included in analysis status. */
 export async function countEmbeddedLocalTracks(): Promise<number> {
     const activeSpace = await getActiveSpace();
-    const embeddingCount = await prisma.$queryRaw<{ count: bigint }[]>`
-        SELECT COUNT(*) as count
-        FROM track_embeddings te
-        INNER JOIN "Track" t ON t.id = te.track_id
-        WHERE t."removedAt" IS NULL
-          AND t.origin = ${"LOCAL"}::"TrackOrigin"
-          AND te.space_id = ${activeSpace.id}
-    `;
-    return Number(embeddingCount[0]?.count || 0);
+    return prisma.trackEmbedding.count({
+        where: { spaceId: activeSpace.id, track: ENRICHABLE_TRACK_WHERE },
+    });
 }

@@ -25,9 +25,11 @@
         "verify:scale:backend": "npm --prefix backend run test:scale",
         "verify:scale:python": "pytest services/audio-analyzer/tests-scale -q && pytest services/vibe-provider-dclap/tests-scale -q",
         "verify:contract": "npm run build:contract && node --test scripts/ci/__tests__/check-media-contract.test.mjs && node scripts/ci/check-media-contract.mjs",
-        "verify:gates": "npm run verify:contract && npm run check:federation-sql:test && npm run check:federation-sql && npm run check:function-size:test && npm run check:function-size && node scripts/ci/check-route-error-canon.mjs && npm run check:error-canon:test && node scripts/ci/check-file-size.mjs && npm run check:file-size:test && node scripts/ci/check-env-docs.mjs && npm run check:env-docs:test && node scripts/ci/check-source-scrape.mjs && npm run check:source-scrape:test && node scripts/ci/check-routes-readme.mjs && npm run check:routes-readme:test && node scripts/ci/check-docs.mjs && npm run check:docs:test && npm run check:override-staleness && npm run check:override-staleness:test && npm run check:infra-release:test && node --test scripts/ci/dockerfile-hygiene.test.mjs && npm --prefix frontend run lint:hex && npm --prefix backend test -- --maxWorkers=2 src/config/__tests__/openapiRouteSync.test.ts && npm run format:check",
+        "verify:gates": "npm run verify:contract && npm run check:raw-sql:test && npm run check:raw-sql && npm run check:federation-sql:test && npm run check:federation-sql && npm run check:function-size:test && npm run check:function-size && node scripts/ci/check-route-error-canon.mjs && npm run check:error-canon:test && node scripts/ci/check-file-size.mjs && npm run check:file-size:test && node scripts/ci/check-env-docs.mjs && npm run check:env-docs:test && node scripts/ci/check-source-scrape.mjs && npm run check:source-scrape:test && node scripts/ci/check-routes-readme.mjs && npm run check:routes-readme:test && node scripts/ci/check-docs.mjs && npm run check:docs:test && npm run check:override-staleness && npm run check:override-staleness:test && npm run check:infra-release:test && node --test scripts/ci/dockerfile-hygiene.test.mjs && npm --prefix frontend run lint:hex && npm --prefix backend test -- --maxWorkers=2 src/config/__tests__/openapiRouteSync.test.ts && npm run format:check",
         "check:error-canon": "node scripts/ci/check-route-error-canon.mjs",
         "check:error-canon:test": "node --test scripts/ci/__tests__/check-route-error-canon.test.mjs",
+        "check:raw-sql": "node scripts/ci/check-raw-sql.mjs",
+        "check:raw-sql:test": "node --test scripts/ci/__tests__/check-raw-sql.test.mjs",
         "check:federation-sql": "node scripts/ci/check-federation-sql.mjs",
         "check:federation-sql:test": "node --test scripts/ci/__tests__/check-federation-sql.test.mjs",
         "check:function-size": "node scripts/ci/check-function-size.mjs",
@@ -45,7 +47,7 @@
         "check:docs:test": "node --test scripts/ci/__tests__/check-docs.test.mjs",
         "check:override-staleness": "node scripts/ci/check-override-staleness.mjs",
         "check:override-staleness:test": "node --test scripts/ci/__tests__/check-override-staleness.test.mjs",
-        "check:infra-release:test": "node --test scripts/ci/__tests__/aio-postgres-credentials.test.mjs scripts/ci/__tests__/helm-database-url-check.test.mjs scripts/ci/__tests__/helm-service-selector-check.test.mjs scripts/ci/__tests__/release-version-validator.test.mjs scripts/release/__tests__/generate-notes.test.mjs scripts/release/__tests__/helm-image-sections.test.mjs",
+        "check:infra-release:test": "node --test scripts/ci/__tests__/aio-postgres-credentials.test.mjs scripts/ci/__tests__/helm-database-url-check.test.mjs scripts/ci/__tests__/helm-doc-examples.test.mjs scripts/ci/__tests__/helm-service-selector-check.test.mjs scripts/ci/__tests__/release-version-validator.test.mjs scripts/release/__tests__/generate-notes.test.mjs scripts/release/__tests__/helm-image-sections.test.mjs",
         "test:backend": "npm --prefix backend test --",
         "test:frontend": "npm --prefix frontend run test:unit"
     }

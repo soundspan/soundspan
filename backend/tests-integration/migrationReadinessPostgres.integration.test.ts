@@ -1,5 +1,6 @@
 import type { Client } from "pg";
 import { prisma } from "../src/utils/db";
+import { createDependencyReadinessTracker } from "../src/utils/dependencyReadiness";
 import {
     findPendingMigrations,
     readBundledMigrations,
@@ -90,6 +91,17 @@ describeWithPostgres("migration readiness", () => {
         );
         await expect(lookup).resolves.toBe("failed");
     }, 25_000);
+
+    it("reports a reachable database as ready", async () => {
+        const { postgres } =
+            await createDependencyReadinessTracker("test").probe(true);
+        // A skipped probe is also ok, but has no latency.
+        expect(postgres).toEqual({
+            ok: true,
+            error: null,
+            latencyMs: expect.any(Number),
+        });
+    });
 
     it("accepts a schema without a migration history", async () => {
         await prisma.$executeRaw`DROP TABLE "_prisma_migrations"`;

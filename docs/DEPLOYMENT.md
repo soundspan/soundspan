@@ -56,21 +56,31 @@ Open `http://localhost:3030` and create your account.
 The AIO image starts the MusicCNN analyzer and the CPU-first DCLAP ONNX provider
 by default. The backend sends text and audio vibe embedding work to DCLAP over
 container loopback. The provider vendors a few hundred MB of artifacts. Plan for up to 8 GiB of
-memory, or disable audio analysis on constrained hosts.
+memory. Both programs run on the CPU: the images [cannot use a GPU](ADVANCED_ANALYSIS_AND_GPU.md#gpu-support).
 
-### AIO with MusiCNN GPU acceleration (optional)
+### Hosts with little memory
 
-Requires NVIDIA Container Toolkit. See [`ADVANCED_ANALYSIS_AND_GPU.md`](ADVANCED_ANALYSIS_AND_GPU.md).
+Audio analysis needs the most memory. To turn it off, set
+`AUDIO_ANALYSIS_ENABLED=false`. The AIO container then does not start the analyzer or
+the DCLAP provider, and you can lower its memory limit:
 
 ```bash
 docker run -d \
   --name soundspan \
-  --gpus all \
+  --memory 2g \
+  -e AUDIO_ANALYSIS_ENABLED=false \
   -p 3030:3030 \
   -v /path/to/your/music:/music \
   -v soundspan_data:/data \
   ghcr.io/soundspan/soundspan:latest
 ```
+
+2 GiB is a starting point. A large library can need more, so check the memory use
+with `docker stats soundspan` during a library scan before you lower the limit further.
+
+While analysis is off, the Vibe Map and vibe search are not available. Songs that are not
+analyzed yet wait, and the analyzer adds no mood, tempo or loudness data to them. To analyze
+them, raise the memory limit and recreate the container without the variable.
 
 ## Compose File Matrix
 
@@ -544,4 +554,4 @@ If startup logs show permission errors, `chown` the host path to the UID/GID sho
 - [Integrations Guide](INTEGRATIONS.md) — Lidarr, Audiobookshelf, Soulseek, YouTube Music, TIDAL setup
 - [Kubernetes Guide](KUBERNETES.md) — Helm and manual Kubernetes deployment
 - [Reverse Proxy and Tunnels](REVERSE_PROXY_AND_TUNNELS.md) — Edge routing for split deployments
-- [Advanced Analysis and GPU](ADVANCED_ANALYSIS_AND_GPU.md) — DCLAP vibe analysis and optional MusiCNN GPU acceleration
+- [Advanced Analysis and GPU](ADVANCED_ANALYSIS_AND_GPU.md) — Audio analysis, DCLAP vibe embeddings and GPU support

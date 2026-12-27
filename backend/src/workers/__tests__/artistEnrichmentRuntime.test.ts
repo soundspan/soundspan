@@ -68,6 +68,10 @@ describe("artistEnrichment runtime", () => {
             getSimilarArtists: lastFmService.getSimilarArtists,
             lookUpSimilarArtists: lastFmService.lookUpSimilarArtists,
         }));
+        jest.doMock("../../services/musicData/genres", () => ({
+            findArtistGenres: jest.fn().mockResolvedValue([]),
+            findAlbumGenres: jest.fn().mockResolvedValue([]),
+        }));
         jest.doMock(
             "../../services/metadata/artistImageResolver",
             () => artistImageResolver,

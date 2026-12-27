@@ -1,5 +1,10 @@
 import { jest } from "@jest/globals";
-import type { NextFunction, Request, Response } from "express";
+import express, {
+    type NextFunction,
+    type Request,
+    type Response,
+} from "express";
+import request from "supertest";
 
 type RateLimitOptions = {
     windowMs: number;
@@ -10,7 +15,6 @@ type RateLimitOptions = {
     validate: { trustProxy: boolean };
     store?: unknown;
     skipSuccessfulRequests?: boolean;
-    skip?: (req: { path: string }) => boolean;
     keyGenerator?: (req: {
         ip: string;
         federationPeer?: { id: string };
@@ -256,37 +260,6 @@ describe("rateLimiter middleware config", () => {
         }
     });
 
-    it("apiLimiter skip function bypasses only intended health, streaming, and polling endpoints", async () => {
-        await loadRateLimiterModule();
-        const skip = getOptions(0).skip as (req: { path: string }) => boolean;
-
-        expect(skip({ path: "/health" })).toBe(true);
-        expect(skip({ path: "/api/health" })).toBe(true);
-        expect(
-            skip({ path: "/api/podcasts/podcast-1/episodes/episode-2/stream" }),
-        ).toBe(true);
-        expect(
-            skip({
-                path: "/api/soulseek/search/abc123de-adbe-4cab-9fed-1234567890ab",
-            }),
-        ).toBe(true);
-        expect(skip({ path: "/api/spotify/import/job_123/status" })).toBe(
-            false,
-        );
-
-        expect(skip({ path: "/health/check" })).toBe(false);
-        expect(
-            skip({
-                path: "/api/podcasts/podcast-1/episodes/episode-2/download",
-            }),
-        ).toBe(false);
-        expect(skip({ path: "/api/soulseek/search/ABC-123" })).toBe(false);
-        expect(skip({ path: "/api/spotify/import/job_123/status/extra" })).toBe(
-            false,
-        );
-        expect(skip({ path: "/api/other" })).toBe(false);
-    });
-
     it("apiLimiter handler logs the offending request and sends the configured limit response", async () => {
         await loadRateLimiterModule();
         const handler = getOptions(0).handler as NonNullable<
@@ -376,6 +349,28 @@ describe("rateLimiter middleware config", () => {
             error: "Too many token refresh attempts. Please try again later.",
             code: "RATE_LIMITED",
         });
+    });
+
+    it.each([
+        ["/api/podcasts", "/podcast-1/episodes/episode-1/stream"],
+        ["/api/soulseek", "/search/abc123de-adbe-4cab-9fed-1234567890ab"],
+    ])("counts %s%s against the general limit", async (mount, path) => {
+        jest.resetModules();
+        jest.dontMock("express-rate-limit");
+        jest.doMock("../rateLimitStore", () => ({
+            createRedisRateLimitOptions: () => ({}),
+        }));
+        const { apiLimiter } = await import("../rateLimiter");
+        const app = express();
+        app.use(mount, apiLimiter, (_req, res) => {
+            res.sendStatus(204);
+        });
+
+        const first = await request(app).get(`${mount}${path}`).expect(204);
+        const second = await request(app).get(`${mount}${path}`).expect(204);
+
+        expect(first.headers["ratelimit-remaining"]).toBe("4999");
+        expect(second.headers["ratelimit-remaining"]).toBe("4998");
     });
 
     it("counts redirect responses against the OIDC flow limit", async () => {

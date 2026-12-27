@@ -1,0 +1,159 @@
+{
+    "pgvector similarity / ANN": {
+        "backend/src/services/embeddingSpaceLifecycle.ts": {
+            "createPartialAnnIndex": 1,
+            "dropPartialAnnIndex": 1,
+            "loadPartialAnnIndex": 1
+        },
+        "backend/src/services/trackEmbeddings.ts": {
+            "fetchEmbeddingsByTrackIds": 1,
+            "fetchTrackEmbedding": 1,
+            "findNearestAmongTracks": 1,
+            "upsertTrackEmbeddingPageInTransaction": 1,
+            "writeEmbeddingVector": 1
+        },
+        "backend/src/services/vibeCalibration.ts": { "computeCalibration": 1 },
+        "backend/src/utils/annQuery.ts": { "runAnnQuery": 3 },
+        "backend/src/workers/umapMaterialization.ts": { "loadRows": 1 }
+    },
+    "PostgreSQL full-text search": {
+        "backend/src/services/search.ts": {
+            "searchAlbums": 1,
+            "searchAlbumsFallback": 1,
+            "searchArtists": 1,
+            "searchArtistsFallback": 1,
+            "searchAudiobooksFTS": 1,
+            "searchEpisodes": 1,
+            "searchPodcastsFTS": 1,
+            "searchTracks": 1,
+            "searchTracksFallback": 1
+        }
+    },
+    "Row-level & advisory locking": {
+        "backend/src/services/albumLoudness.ts": { "lockAlbum": 1 },
+        "backend/src/services/artistCatalogDeletion.ts": {
+            "deleteArtistCatalogEntry": 1
+        },
+        "backend/src/services/artistDownloadExpansionJobs.ts": {
+            "createWithDatabase": 1
+        },
+        "backend/src/services/discoveryCatalogAlbum.ts": {
+            "lockCatalogAlbum": 1,
+            "lockCatalogArtist": 1,
+            "lockDiscoveryRows": 2
+        },
+        "backend/src/services/download/activeDownloadJob.ts": {
+            "createWithDatabase": 1
+        },
+        "backend/src/services/libraryOrphanCleanup.ts": {
+            "deleteOrphanedArtists": 1
+        },
+        "backend/src/services/moodBucketService.ts": {
+            "lockCurrentAnalysis": 1
+        },
+        "backend/src/services/playlistMutationLock.ts": {
+            "takePlaylistLock": 1
+        },
+        "backend/src/services/scannerAlbumDedup.ts": {
+            "lockAndReloadGroup": 1,
+            "lockTrackIds": 1
+        },
+        "backend/src/services/trackEmbeddings.ts": {
+            "lockWritableEmbeddingSpace": 1
+        },
+        "backend/src/utils/advisoryLocks.ts": {
+            "acquireRecentReleasesLock": 1,
+            "acquireRoleGuardLock": 1,
+            "acquireUserScopedLock": 1
+        },
+        "backend/src/workers/processors/artistDownloadExpansionProcessor.ts": {
+            "findAlbumSkipReason": 1
+        }
+    },
+    "Ordered pagination across tables": {
+        "backend/src/services/remoteLibrary/librarySongsPage.ts": {
+            "loadLibrarySongsPage": 1
+        }
+    },
+    "Library radio aggregation": {
+        "backend/src/services/libraryRadioCache.ts": {
+            "loadDecadeRadioAggregates": 1,
+            "loadGenreRadioAggregates": 1
+        },
+        "backend/src/services/listenerTaste/genreCatalog.ts": {
+            "readCatalog": 1
+        }
+    },
+    "Partial genre match in stored tags": {
+        "backend/src/services/libraryRadioBuilder.ts": {
+            "buildMultiTrackRadio": 1
+        },
+        "backend/src/services/libraryRadioGenreCandidates.ts": {
+            "selectArtistLevelGenreIds": 1,
+            "selectTrackLevelGenreIds": 1
+        },
+        "backend/src/services/libraryRadioStationSelection.ts": {
+            "selectWorkoutAlbumGenreIds": 1
+        }
+    },
+    "Computed ranking": {
+        "backend/src/routes/subsonic/genreSongPaging.ts": {
+            "loadSongsByGenrePageIds": 1
+        },
+        "backend/src/services/hybridSimilarity.ts": {
+            "findSimilarFeaturesOnly": 1
+        }
+    },
+    "Set-based derived updates": {
+        "backend/src/routes/subsonic/playlists.ts": {
+            "reindexLockedPlaylistItems": 1
+        },
+        "backend/src/services/albumLoudness.ts": { "updateAlbumAggregate": 1 },
+        "backend/src/services/artistCountsService.ts": {
+            "updateArtistCountSet": 1
+        }
+    },
+    "Stale mood assignments": {
+        "backend/src/workers/moodBucketWorker.ts": {
+            "processNewlyAnalyzedTracks": 1
+        }
+    },
+    "Scan reconciliation candidates": {
+        "backend/src/workers/processors/scanReconcileQuery.ts": {
+            "loadScanReconcileCandidates": 1
+        }
+    },
+    "Federation catalog page upserts": {
+        "backend/src/workers/processors/federationSyncPersistence.ts": {
+            "upsertFederationAlbumPage": 1,
+            "upsertFederationArtistPage": 1,
+            "upsertFederationTrackPage": 1
+        }
+    },
+    "Per-listener play calendar buckets": {
+        "backend/src/services/listeningStatistics/playCalendarBuckets.ts": {
+            "loadPlayCalendarDays": 1
+        }
+    },
+    "Migration history": {
+        "backend/src/utils/migrationReadiness.ts": {
+            "readFinishedMigrations": 3
+        }
+    },
+    "Statement and lock timeout": {
+        "backend/src/services/listeningStatistics/index.ts": {
+            "loadStatistics": 1
+        },
+        "backend/src/services/radioPlaylistService.ts": {
+            "lockOwnedRadioPlaylist": 1
+        },
+        "backend/src/services/vibeEmbeddingCoverage.ts": {
+            "loadVibeEmbeddingCoverage": 1
+        }
+    },
+    "Connection probe": {
+        "backend/src/index.ts": { "checkPostgresConnection": 1 },
+        "backend/src/utils/dependencyReadiness.ts": { "probePostgres": 1 },
+        "backend/src/worker.ts": { "checkPostgresConnection": 1 }
+    }
+}
