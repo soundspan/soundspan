@@ -21,15 +21,8 @@ function functionName(node) {
     return assigned ? node.parent.name.text : undefined;
 }
 
-function moduleName(node) {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
-        return node.moduleSpecifier?.text;
-    if (ts.isExternalModuleReference(node)) return node.expression.text;
-    const loads =
-        ts.isCallExpression(node) &&
-        (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-            node.expression.getText() === "require");
-    return loads ? node.arguments[0]?.text : undefined;
+function namesPg(node) {
+    return ts.isStringLiteralLike(node) && /^pg(?:\/|$)/.test(node.text);
 }
 
 function lineOf(source, node) {
@@ -38,7 +31,8 @@ function lineOf(source, node) {
 
 /**
  * Find each raw SQL reference with the named function around it. A string that
- * is exactly a method name counts too, because code can call through it.
+ * is exactly a method name or a `pg` module counts too, because code can call
+ * or load through it.
  */
 export function findRawSql(file, text) {
     const source = parseScript(file, text);
@@ -48,8 +42,7 @@ export function findRawSql(file, text) {
         const { node, owner: outer } = pending.pop();
         if (isTypeSyntax(node)) continue;
         const owner = functionName(node) ?? outer;
-        const loadsPg = /^pg(?:\/|$)/.test(moduleName(node) ?? "");
-        const method = loadsPg ? "pg" : rawSqlMethod(node);
+        const method = namesPg(node) ? "pg" : rawSqlMethod(node);
         if (method) found.push({ owner, method, line: lineOf(source, node) });
         ts.forEachChild(node, (child) => {
             pending.push({ node: child, owner });
@@ -84,7 +77,7 @@ function reviewFile(file, text, open) {
         const at = `${file}:${line}`;
         if (method === "pg") {
             if (!file.startsWith(backupFolder))
-                problems.push(`${at} imports pg outside backup and restore`);
+                problems.push(`${at} names pg outside backup and restore`);
             continue;
         }
         const site = `${file} ${owner}`;

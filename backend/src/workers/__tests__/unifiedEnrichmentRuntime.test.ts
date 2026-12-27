@@ -866,6 +866,7 @@ describe("enrichment startup and progress", () => {
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "completed", _count: 3 }],
                 10,
+                10,
                 6,
                 4,
                 3,
@@ -897,6 +898,7 @@ describe("enrichment startup and progress", () => {
             .mockRejectedValueOnce(retryable)
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "completed", _count: 3 }],
+                10,
                 10,
                 6,
                 4,
@@ -1214,6 +1216,7 @@ describe("enrichment phases and reruns", () => {
             0,
             0,
             0,
+            0,
         ]);
         (queueRedisPrimary.scan as jest.Mock)
             .mockResolvedValueOnce(["0", ["mixes:core"]])
@@ -1264,6 +1267,7 @@ describe("enrichment phases and reruns", () => {
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "pending", _count: 1 }],
                 1,
+                1,
                 0,
                 0,
                 1,
@@ -1275,6 +1279,7 @@ describe("enrichment phases and reruns", () => {
             ])
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "completed", _count: 1 }],
+                1,
                 1,
                 1,
                 1,
@@ -1747,6 +1752,7 @@ describe("enrichment completion and recovery", () => {
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "pending", _count: 1 }],
                 1,
+                1,
                 0,
                 0,
                 1,
@@ -1758,6 +1764,7 @@ describe("enrichment completion and recovery", () => {
             ])
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "completed", _count: 1 }],
+                1,
                 1,
                 1,
                 1,
@@ -1834,6 +1841,7 @@ describe("enrichment completion and recovery", () => {
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "pending", _count: 1 }],
                 1,
+                1,
                 0,
                 0,
                 1,
@@ -1845,6 +1853,7 @@ describe("enrichment completion and recovery", () => {
             ])
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "completed", _count: 1 }],
+                1,
                 1,
                 1,
                 1,
@@ -1889,6 +1898,7 @@ describe("enrichment completion and recovery", () => {
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "pending", _count: 1 }],
                 1,
+                1,
                 0,
                 0,
                 1,
@@ -1928,6 +1938,7 @@ describe("enrichment completion and recovery", () => {
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "pending", _count: 1 }],
                 1,
+                1,
                 0,
                 0,
                 1,
@@ -1939,6 +1950,7 @@ describe("enrichment completion and recovery", () => {
             ])
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "completed", _count: 1 }],
+                1,
                 1,
                 1,
                 1,
@@ -2063,6 +2075,7 @@ describe("enrichment completion and recovery", () => {
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "pending", _count: 1 }],
                 1,
+                1,
                 0,
                 0,
                 1,
@@ -2075,6 +2088,7 @@ describe("enrichment completion and recovery", () => {
             .mockRejectedValueOnce(new Error("post-batch progress failed"))
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "pending", _count: 1 }],
+                1,
                 1,
                 0,
                 0,
@@ -2278,6 +2292,7 @@ describe("enrichment completion and recovery", () => {
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "pending", _count: 1 }],
                 1,
+                1,
                 0,
                 0,
                 1,
@@ -2289,6 +2304,7 @@ describe("enrichment completion and recovery", () => {
             ])
             .mockResolvedValueOnce([
                 [{ enrichmentStatus: "completed", _count: 1 }],
+                1,
                 1,
                 1,
                 1,
@@ -3842,6 +3858,7 @@ describe("enrichment failure details and retries", () => {
             1,
             1,
             1,
+            1,
             0,
             0,
             0,
@@ -3892,6 +3909,7 @@ describe("enrichment failure details and retries", () => {
         ]);
         (prisma.$transaction as jest.Mock).mockResolvedValue([
             [{ enrichmentStatus: "completed", _count: 1 }],
+            1,
             1,
             1,
             1,
@@ -3955,6 +3973,7 @@ describe("enrichment failure details and retries", () => {
             1,
             1,
             1,
+            1,
             0,
             0,
             0,
@@ -4012,6 +4031,7 @@ describe("enrichment failure details and retries", () => {
         (prisma.user.findMany as jest.Mock).mockResolvedValue([]);
         (prisma.$transaction as jest.Mock).mockResolvedValue([
             [{ enrichmentStatus: "completed", _count: 1 }],
+            1,
             1,
             1,
             1,

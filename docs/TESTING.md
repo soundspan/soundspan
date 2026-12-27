@@ -122,7 +122,7 @@ The check fails on:
 - a listed function that has fewer calls
 - an entry name that `AGENTS.md` does not have
 - an `Unsafe` call outside the two vector index functions
-- an import of `pg` outside backup and restore
+- the module name `pg` outside backup and restore
 
 It checks where raw SQL is, not what it does. Review the statement, its bound values, `Prisma.raw` fragments and renamed methods yourself.
 To add a call, get approval for the `AGENTS.md` entry first. Then list the function and add a test to the [PostgreSQL integration suite](#backend-postgresql-integration).

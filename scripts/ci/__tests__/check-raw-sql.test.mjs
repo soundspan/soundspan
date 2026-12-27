@@ -98,11 +98,12 @@ test("allows pg only in backup and restore", () => {
         'const pg = await import("pg");',
         'import pg = require("pg");',
         'const Client = require("pg/lib/client");',
+        'const pg = module.require("pg" as const);',
         'export { Client } from "pg";',
     ];
     for (const text of imports) {
         const outside = review({ [file]: code, "backend/src/a.ts": text });
-        assert.match(outside[0], /imports pg outside backup/);
+        assert.match(outside[0], /names pg outside backup/);
         assert.deepEqual(
             review({
                 [file]: code,
