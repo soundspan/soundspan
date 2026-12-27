@@ -8,8 +8,10 @@ import { discoverWeeklyPrisma } from "./state";
 /** Owns timeout handling and completion transitions for discovery batches. */
 export class BatchLifecycleService extends PlaylistPersistenceService {
     /**
-     * Check for batches stuck in "downloading" or "scanning" status for too long
-     * Called periodically from queue cleaner
+     * Check for batches stuck in "downloading" or "scanning" status for too long.
+     * Called by the claimed download reconciliation job. checkBatchCompletion
+     * waits a minute for Lidarr, so one pass completes at most one overdue batch
+     * to stay within the time limit of the job. The next pass takes the next one.
      */
     async checkStuckBatches(): Promise<number> {
         const BATCH_TIMEOUT_WITH_COMPLETIONS = 30 * 60 * 1000; // 30 minutes
@@ -26,6 +28,7 @@ export class BatchLifecycleService extends PlaylistPersistenceService {
         );
 
         let forcedCount = 0;
+        let completedOverdueBatch = false;
 
         for (const batch of stuckBatches) {
             const batchAge = Date.now() - batch.createdAt.getTime();
@@ -44,14 +47,20 @@ export class BatchLifecycleService extends PlaylistPersistenceService {
                     )}h old - force failing`,
                 );
 
-                await discoverWeeklyPrisma.discoveryBatch.update({
-                    where: { id: batch.id },
-                    data: {
-                        status: "failed",
-                        errorMessage: "Batch timed out after 2 hours",
-                        completedAt: new Date(),
-                    },
-                });
+                // The batch can finish while this pass waits for another one.
+                const { count } =
+                    await discoverWeeklyPrisma.discoveryBatch.updateMany({
+                        where: {
+                            id: batch.id,
+                            status: { in: ["downloading", "scanning"] },
+                        },
+                        data: {
+                            status: "failed",
+                            errorMessage: "Batch timed out after 2 hours",
+                            completedAt: new Date(),
+                        },
+                    });
+                if (count === 0) continue;
 
                 // Mark any remaining pending/processing jobs as failed
                 await discoverWeeklyPrisma.downloadJob.updateMany({
@@ -70,13 +79,19 @@ export class BatchLifecycleService extends PlaylistPersistenceService {
                 continue;
             }
 
+            if (completedOverdueBatch) continue;
+
             // Check if batch should be force-completed
             const hasCompletions = completedJobs.length > 0;
             const timeout = hasCompletions
                 ? BATCH_TIMEOUT_WITH_COMPLETIONS
                 : BATCH_TIMEOUT_NO_COMPLETIONS;
 
-            if (batchAge > timeout && pendingJobs.length > 0) {
+            // Without open jobs, a restart interrupted checkBatchCompletion.
+            const unfinished =
+                pendingJobs.length > 0 || batch.status === "downloading";
+
+            if (batchAge > timeout && unfinished) {
                 logger.debug(
                     `\n⏰ [BATCH TIMEOUT] Batch ${
                         batch.id
@@ -105,6 +120,7 @@ export class BatchLifecycleService extends PlaylistPersistenceService {
 
                 // Now trigger batch completion check
                 await this.checkBatchCompletion(batch.id);
+                completedOverdueBatch = true;
                 forcedCount++;
             }
         }
@@ -173,66 +189,62 @@ export class BatchLifecycleService extends PlaylistPersistenceService {
         await new Promise((resolve) => setTimeout(resolve, 60000));
         logger.debug(`[BATCH ${batchId}] Transitioning to scan phase...`);
 
-        // All jobs finished - use transaction to update batch and create unavailable records
-        await discoverWeeklyPrisma.$transaction(async (tx) => {
+        // A webhook, a scan and the reconciliation job can all wait here for the
+        // same batch. Only the one that moves it out of "downloading" continues.
+        const claimed = await discoverWeeklyPrisma.$transaction(async (tx) => {
+            const { count } = await tx.discoveryBatch.updateMany({
+                where: { id: batchId, status: "downloading" },
+                data:
+                    completed === 0
+                        ? {
+                              status: "failed",
+                              completedAlbums: 0,
+                              failedAlbums: failed,
+                              errorMessage: "All downloads failed",
+                              completedAt: new Date(),
+                          }
+                        : {
+                              status: "scanning",
+                              completedAlbums: completed,
+                              failedAlbums: failed,
+                          },
+            });
+            if (count === 0) return false;
+
             // Create UnavailableAlbum records for failed downloads
             for (const job of failedJobs) {
                 const metadata = job.metadata as any;
-                try {
-                    await tx.unavailableAlbum.upsert({
-                        where: {
-                            userId_weekStartDate_albumMbid: {
-                                userId: batch.userId,
-                                weekStartDate: batch.weekStart,
-                                albumMbid: job.targetMbid,
-                            },
-                        },
-                        create: {
+                await tx.unavailableAlbum.upsert({
+                    where: {
+                        userId_weekStartDate_albumMbid: {
                             userId: batch.userId,
-                            albumMbid: job.targetMbid,
-                            artistName: metadata?.artistName || "Unknown",
-                            albumTitle: metadata?.albumTitle || "Unknown",
-                            similarity: metadata?.similarity || 0.5,
-                            tier:
-                                metadata?.tier ||
-                                getTierFromSimilarity(
-                                    metadata?.similarity || 0.5,
-                                ),
-                            attemptNumber: 1,
                             weekStartDate: batch.weekStart,
+                            albumMbid: job.targetMbid,
                         },
-                        update: {
-                            attemptNumber: { increment: 1 },
-                        },
-                    });
-                } catch (e) {
-                    // Ignore duplicate errors
-                }
-            }
-
-            // Update batch status
-            if (completed === 0) {
-                await tx.discoveryBatch.update({
-                    where: { id: batchId },
-                    data: {
-                        status: "failed",
-                        completedAlbums: 0,
-                        failedAlbums: failed,
-                        errorMessage: "All downloads failed",
-                        completedAt: new Date(),
                     },
-                });
-            } else {
-                await tx.discoveryBatch.update({
-                    where: { id: batchId },
-                    data: {
-                        status: "scanning",
-                        completedAlbums: completed,
-                        failedAlbums: failed,
+                    create: {
+                        userId: batch.userId,
+                        albumMbid: job.targetMbid,
+                        artistName: metadata?.artistName || "Unknown",
+                        albumTitle: metadata?.albumTitle || "Unknown",
+                        similarity: metadata?.similarity || 0.5,
+                        tier:
+                            metadata?.tier ||
+                            getTierFromSimilarity(metadata?.similarity || 0.5),
+                        attemptNumber: 1,
+                        weekStartDate: batch.weekStart,
+                    },
+                    update: {
+                        attemptNumber: { increment: 1 },
                     },
                 });
             }
+            return true;
         });
+        if (!claimed) {
+            logger.debug(`[BATCH ${batchId}] Already handled - skipping`);
+            return;
+        }
 
         if (completed === 0) {
             logger.debug(`   All downloads failed`);

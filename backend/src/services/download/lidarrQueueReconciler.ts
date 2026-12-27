@@ -30,7 +30,22 @@ async function checkDiscoveryBatches(batchIds: Set<string>): Promise<void> {
     }
 }
 
-function isJobAvailable(
+/**
+ * Scan for files that Lidarr imported without a webhook. A discovery batch
+ * queues its own scan. Request the scan before the jobs are completed: when it
+ * fails, they stay active and the next cycle tries again.
+ */
+async function requestScanForImports(
+    jobs: Pick<DownloadJob, "discoveryBatchId">[],
+): Promise<void> {
+    if (jobs.every((job) => job.discoveryBatchId)) return;
+    const { requestCoalescedLibraryScan } =
+        await import("../coalescedLibraryScan");
+    await requestCoalescedLibraryScan(null, "lidarr-reconciliation");
+}
+
+/** Whether Lidarr already has files for the album of a job. */
+export function isJobAvailable(
     job: DownloadJob,
     snapshot: ReconciliationSnapshot,
 ): boolean {
@@ -90,15 +105,14 @@ export async function reconcileWithLidarr(
     });
     if (processingJobs.length === 0) return { reconciled: 0, errors: [] };
     if (!existingSnapshot) return { reconciled: 0, errors: [] };
-    const available = processingJobs
-        .filter(
-            (job) =>
-                !hasProviderProcessor(job.metadata) &&
-                isJobAvailable(job, existingSnapshot),
-        )
-        .map((job) => job.id);
+    const available = processingJobs.filter(
+        (job) =>
+            !hasProviderProcessor(job.metadata) &&
+            isJobAvailable(job, existingSnapshot),
+    );
+    await requestScanForImports(available);
     const completed = await completeActiveDownloads(
-        available,
+        available.map((job) => job.id),
         new Date(),
         "processing",
     );
@@ -291,6 +305,7 @@ async function failMissingJob(
 async function applyTerminalUpdates(plan: QueueSyncPlan): Promise<number> {
     const batches = new Set<string>();
     let count = 0;
+    await requestScanForImports(plan.complete);
     for (const job of plan.complete) {
         if (!(await completeTrackedJob(job))) continue;
         if (job.discoveryBatchId) batches.add(job.discoveryBatchId);

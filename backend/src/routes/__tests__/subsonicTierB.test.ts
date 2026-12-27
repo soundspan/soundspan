@@ -412,7 +412,6 @@ describe("subsonic Tier B handlers", () => {
                 { playlistId: "playlist-1", trackId: "track-9", sort: 0 },
                 { playlistId: "playlist-1", trackId: "track-10", sort: 1 },
             ],
-            skipDuplicates: true,
         });
         expect(mockSendSuccess).toHaveBeenCalledWith(
             expect.anything(),

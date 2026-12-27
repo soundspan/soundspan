@@ -94,16 +94,22 @@ jest.mock("../utils/db", () => ({
     prisma: mockPrisma,
 }));
 
-jest.mock("../config", () => ({
-    config: {
-        features: {
-            federation: false,
-        },
-        music: {
-            musicPath: mockMusicPath,
-        },
+const mockConfig: {
+    features: { federation: boolean };
+    music: { musicPath: string };
+    secretsDbOnly: boolean;
+    audiobookshelf: { url: string; apiKey: string } | undefined;
+} = {
+    features: {
+        federation: false,
     },
-}));
+    music: {
+        musicPath: mockMusicPath,
+    },
+    secretsDbOnly: false,
+    audiobookshelf: undefined,
+};
+jest.mock("../config", () => ({ config: mockConfig }));
 
 import audiobooksRouter from "../routes/audiobooks";
 
@@ -135,6 +141,7 @@ describe("audiobook cover authorization and path containment", () => {
         mockPrisma.audiobook.findUnique.mockResolvedValue(null);
         mockPrisma.audiobook.update.mockResolvedValue({});
         mockGetSystemSettings.mockResolvedValue({});
+        mockConfig.audiobookshelf = undefined;
     });
 
     afterAll(() => {
@@ -251,6 +258,7 @@ describe("audiobook cover authorization and path containment", () => {
             coverUrl: "items/book-1/cover",
         });
         mockGetSystemSettings.mockResolvedValue({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
@@ -267,6 +275,107 @@ describe("audiobook cover authorization and path containment", () => {
 
         expect(response.status).toBe(200);
         expect(response.body).toEqual(coverBytes);
+    });
+
+    it.each([
+        {
+            name: "the saved pair when both sources are complete",
+            saved: { url: "https://saved.example/", apiKey: "saved-key" },
+            expected: { origin: "https://saved.example", apiKey: "saved-key" },
+        },
+        {
+            name: "the environment pair with only the default saved URL",
+            saved: { url: "http://localhost:13378", apiKey: null },
+            expected: { origin: "https://env.example", apiKey: "env-key" },
+        },
+        {
+            name: "the environment pair with another saved URL and no saved key",
+            saved: { url: "https://saved.example", apiKey: null },
+            expected: { origin: "https://env.example", apiKey: "env-key" },
+        },
+        {
+            name: "the environment pair with a saved key and no saved URL",
+            saved: { url: null, apiKey: "saved-key" },
+            expected: { origin: "https://env.example", apiKey: "env-key" },
+        },
+    ])("requests a remote cover with $name", async ({ saved, expected }) => {
+        mockConfig.audiobookshelf = {
+            url: "https://env.example/",
+            apiKey: "env-key",
+        };
+        mockGetSystemSettings.mockResolvedValue({
+            audiobookshelfEnabled: true,
+            audiobookshelfUrl: saved.url,
+            audiobookshelfApiKey: saved.apiKey,
+        });
+        mockPrisma.audiobook.findUnique.mockResolvedValue({
+            localCoverPath: null,
+            coverUrl: "items/book-1/cover",
+        });
+        fetchMock.mockResolvedValue(new Response("remote-cover-bytes"));
+
+        const response = await request(buildApp())
+            .get("/api/audiobooks/book-1/cover")
+            .set("x-test-user", "yes");
+
+        expect(response.status).toBe(200);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock).toHaveBeenCalledWith(
+            `${expected.origin}/api/items/book-1/cover`,
+            expect.objectContaining({
+                headers: { Authorization: `Bearer ${expected.apiKey}` },
+            }),
+        );
+    });
+
+    describe("while Audiobookshelf is disabled", () => {
+        beforeEach(() => {
+            mockConfig.audiobookshelf = {
+                url: "https://env.example",
+                apiKey: "env-key",
+            };
+            mockGetSystemSettings.mockResolvedValue({
+                audiobookshelfEnabled: false,
+                audiobookshelfUrl: "https://saved.example",
+                audiobookshelfApiKey: "saved-key",
+            });
+            mockPrisma.audiobook.findUnique.mockResolvedValue({
+                localCoverPath: null,
+                coverUrl: "items/book-1/cover",
+            });
+            fetchMock.mockResolvedValue(new Response("remote-cover-bytes"));
+        });
+
+        it("returns 404 for a remote cover without a request", async () => {
+            const response = await request(buildApp())
+                .get("/api/audiobooks/book-1/cover")
+                .set("x-test-user", "yes");
+
+            expect(response.status).toBe(404);
+            expect(response.body).toEqual({ error: "Cover not found" });
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        it("serves a locally cached cover", async () => {
+            const coverBytes = Buffer.from("cached-cover-bytes");
+            writeCover(
+                path.join(
+                    mockMusicPath,
+                    "cover-cache",
+                    "audiobooks",
+                    "book-1.jpg",
+                ),
+                coverBytes,
+            );
+
+            const response = await request(buildApp())
+                .get("/api/audiobooks/book-1/cover")
+                .set("x-test-user", "yes");
+
+            expect(response.status).toBe(200);
+            expect(response.body).toEqual(coverBytes);
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
     });
 
     it("cancels an oversized streamed remote cover", async () => {
@@ -289,6 +398,7 @@ describe("audiobook cover authorization and path containment", () => {
             coverUrl: "items/book-1/cover",
         });
         mockGetSystemSettings.mockResolvedValue({
+            audiobookshelfEnabled: true,
             audiobookshelfUrl: "https://audiobooks.example",
             audiobookshelfApiKey: "abs-key",
         });
