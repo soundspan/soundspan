@@ -79,8 +79,8 @@ docker run -d \
 with `docker stats soundspan` during a library scan before you lower the limit further.
 
 While analysis is off, the Vibe Map and vibe search are not available. Songs that are not
-analyzed yet wait, and they have no mood or tempo data. To analyze them, raise the memory
-limit and recreate the container without the variable.
+analyzed yet wait, and the analyzer adds no mood, tempo or loudness data to them. To analyze
+them, raise the memory limit and recreate the container without the variable.
 
 ## Compose File Matrix
 

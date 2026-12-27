@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Turning audio analysis off works in the All-in-One image.** With `AUDIO_ANALYSIS_ENABLED=false`, the container does not start the audio analyzer or the vibe provider. Before, the analyzer kept running and analyzed waiting songs. Songs wait while analysis is off and are analyzed after you turn it on. See [hosts with little memory](docs/DEPLOYMENT.md#hosts-with-little-memory) (#1307).
-- The documentation no longer promises GPU acceleration. The published images do not contain the CUDA libraries, so analysis always ran on the CPU, also with `--gpus all`. See [GPU support](docs/ADVANCED_ANALYSIS_AND_GPU.md#gpu-support) (#1307).
+- **Turning audio analysis off works in the All-in-One image.** With `AUDIO_ANALYSIS_ENABLED=false`, the container does not start the audio analyzer or the vibe provider. Before, the analyzer kept running and analyzed waiting songs. On every deployment, the switch now also stops the queueing of missing loudness measurements. Songs wait while analysis is off and are analyzed after you turn it on. See [hosts with little memory](docs/DEPLOYMENT.md#hosts-with-little-memory) (#1307).
+- The documentation no longer promises GPU acceleration. The published images do not contain the CUDA libraries, so analysis runs on the CPU, also with `--gpus all`. See [GPU support](docs/ADVANCED_ANALYSIS_AND_GPU.md#gpu-support) (#1307).
 
 ## [2.10.0] - 2026-12-26
 

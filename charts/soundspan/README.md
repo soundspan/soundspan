@@ -441,15 +441,17 @@ When a flag is `false`, the backend does not mount the corresponding API
 routes (they return `404` with `code: FEATURE_DISABLED`) and skips the
 matching background workers.
 
-> `config.features.audioAnalysis` only controls the backend side (queueing and
-> consumption of analysis work). The Essentia analyzer Deployment is controlled
+> In individual mode, `config.features.audioAnalysis` only controls the backend
+> side (queueing and consumption of analysis work). The Essentia analyzer Deployment is controlled
 > by `audioAnalyzer.enabled`, and vibe embeddings are controlled by
 > `vibeProviderDclap.enabled`. When setting
 > `config.features.audioAnalysis=false`, also disable those components since no
 > new work is queued for them.
 >
-> In AIO mode analysis runs inside the all-in-one container and is not
-> controlled by `audioAnalyzer.enabled` or `vibeProviderDclap.enabled`.
+> In AIO mode, analysis runs inside the all-in-one container.
+> `config.features.audioAnalysis=false` also keeps the built-in analyzer and vibe
+> provider stopped. `audioAnalyzer.enabled` and `vibeProviderDclap.enabled` have
+> no effect.
 > Setting `config.features.audioAnalysis=false` prevents the provider-backed
 > vibe consumer from starting, so it does not drain queued vibe work.
 
