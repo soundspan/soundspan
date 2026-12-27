@@ -269,7 +269,8 @@ async function selectCandidateIds(
     }
 }
 
-async function diversifyIds(
+/** Shuffle a pool and pick `limit` ids so that no artist dominates. */
+export async function diversifyIds(
     trackIds: string[],
     limit: number,
     client: RadioSelectionClient,
@@ -314,7 +315,8 @@ async function applyPreferences(
         : trackIds;
 }
 
-async function loadRadioTracks(
+/** Load tracks with the relations a radio response needs, in any order. */
+export async function loadRadioTracks(
     trackIds: string[],
     client: RadioSelectionClient,
 ) {
@@ -337,6 +339,9 @@ async function loadRadioTracks(
         },
     });
 }
+
+/** A track as a radio queue loads it. */
+export type RadioTrackRow = Awaited<ReturnType<typeof loadRadioTracks>>[number];
 
 /** Selects radio tracks through the supplied client, including locked transactions. */
 export async function selectLibraryRadioStationTracks(

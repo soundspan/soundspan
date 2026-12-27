@@ -1,55 +1,40 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../../middleware/asyncHandler";
-import { prisma } from "../../utils/db";
-import { transformRadioTrack } from "../../services/libraryRadioTrackResponse";
-import { logger } from "../../utils/logger";
-import { config } from "../../config";
-import { allocateTracksWithArtistWeighting } from "../../services/artistSlotAllocation";
-import { getMergedGenres } from "../../utils/metadataOverrides";
-import { shuffleArray } from "../../utils/shuffle";
-import { separateArtists } from "../../utils/separateArtists";
 import {
-    TRACK_BROWSE_WHERE,
-    TRACK_VISIBLE_WHERE,
-} from "../../utils/librarySorting";
-import { applyTrackPreferenceOrderBias } from "../../services/trackPreference";
-import { buildTrackPreferenceScoreMapForUser } from "../../services/libraryTrackPreferences";
+    buildArtistNameQueue,
+    buildArtistQueue,
+} from "../../services/libraryRadioArtistQueue";
 import {
-    loadNewestDislikedTrackIds,
-    withoutDislikedTracks,
-} from "../../services/trackDislikes";
-import { sendRouteError } from "../../utils/routeErrorResponse";
+    loadDecadeRadioAggregates,
+    loadGenreRadioAggregates,
+} from "../../services/libraryRadioCache";
 import {
-    buildMultiTrackRadio,
-    getRadioArtistCapForLimit,
-    getRelaxedRadioArtistCapForLimit,
-    selectTracksWithArtistDiversity,
-} from "../../services/libraryRadioBuilder";
+    buildAllQueue,
+    buildLikedQueue,
+    buildMoodQueue,
+} from "../../services/libraryRadioPoolQueues";
+import {
+    finishRadioQueue,
+    type RadioQueueInput,
+    type RadioStation,
+} from "../../services/libraryRadioQueue";
+import {
+    buildPlaylistQueue,
+    buildTracksQueue,
+} from "../../services/libraryRadioSeededQueues";
 import {
     isLibraryRadioPlaylistType,
     selectLibraryRadioStationTracks,
 } from "../../services/libraryRadioStationSelection";
-import {
-    loadDecadeRadioAggregates,
-    loadGenreRadioAggregates,
-    loadRadioIdCandidatePool,
-    loadVibeRadioCandidateIds,
-} from "../../services/libraryRadioCache";
-import { sampleRadioPoolIds } from "../../services/libraryRadioRandomSample";
-import {
-    hasReliableEnhancedAnalysis,
-    moodPoolWhere,
-} from "../../utils/libraryRadioPredicates";
-import {
-    MAX_LIMIT,
-    MY_LIKED_PLAYLIST_ID,
-} from "../../utils/libraryRouteSupport";
+import { buildVibeQueue } from "../../services/libraryRadioVibeQueue";
+import { MAX_LIMIT } from "../../utils/libraryRouteSupport";
+import { sendRouteError } from "../../utils/routeErrorResponse";
 
 /**
  * Router segment for radio routes registered at this position.
  */
 export const radioRouter = Router();
-const VIBE_FALLBACK_QUERY_LIMIT = 400;
+
 /**
  * @openapi
  * /api/library/genres:
@@ -127,35 +112,90 @@ export async function handleGetDecades(req: Request, res: Response) {
 
 radioRouter.get("/decades", asyncHandler(handleGetDecades));
 
-/** Ids that one query excludes at most. PostgreSQL limits bound values. */
-const MAX_EXCLUDED_IDS = 30_000;
-
-/** Radio from seed songs, without the seeds and the disliked songs. */
-async function buildSeededRadio(
-    seedTrackIds: string[],
-    limit: number,
-    userId: string | undefined,
-) {
-    const disliked = await loadNewestDislikedTrackIds(userId);
-    // The seeds of a large playlist must leave room in PostgreSQL's limit.
-    const room = Math.max(0, MAX_EXCLUDED_IDS - seedTrackIds.length);
-    const excluded = [...seedTrackIds, ...disliked.slice(0, room)];
-    return buildMultiTrackRadio(seedTrackIds, excluded, limit, userId);
-}
-
-/** Cosine similarity of two feature vectors of the same length. */
-const cosineSimilarity = (a: number[], b: number[]): number => {
-    let dot = 0,
-        magA = 0,
-        magB = 0;
-    for (let i = 0; i < a.length; i++) {
-        dot += a[i] * b[i];
-        magA += a[i] * a[i];
-        magB += b[i] * b[i];
-    }
-    if (magA === 0 || magB === 0) return 0;
-    return dot / (Math.sqrt(magA) * Math.sqrt(magB));
+const ALL_STATION: RadioStation = {
+    name: "all",
+    build: buildAllQueue,
+    keepsOrder: false,
+    limitsArtists: false,
+    recommends: true,
 };
+
+const ARTIST_STATION: RadioStation = {
+    ...ALL_STATION,
+    name: "artist",
+    build: buildArtistQueue,
+    limitsArtists: true,
+};
+
+/**
+ * Radio types with their own builder. `selectLibraryRadioStationTracks` serves
+ * the generated station types. Any other type plays all songs.
+ */
+const RADIO_STATIONS: ReadonlyMap<string, RadioStation> = new Map([
+    [
+        "liked",
+        {
+            ...ALL_STATION,
+            name: "liked",
+            build: buildLikedQueue,
+            keepsOrder: true,
+            recommends: false,
+        },
+    ],
+    ["mood", { ...ALL_STATION, name: "mood", build: buildMoodQueue }],
+    ["artist", ARTIST_STATION],
+    ["artist-name", { ...ARTIST_STATION, build: buildArtistNameQueue }],
+    [
+        "vibe",
+        {
+            ...ALL_STATION,
+            name: "vibe",
+            build: buildVibeQueue,
+            keepsOrder: true,
+        },
+    ],
+    [
+        "playlist",
+        {
+            ...ALL_STATION,
+            name: "playlist",
+            build: buildPlaylistQueue,
+            keepsOrder: true,
+        },
+    ],
+    [
+        "tracks",
+        {
+            ...ALL_STATION,
+            name: "tracks",
+            build: buildTracksQueue,
+            keepsOrder: true,
+        },
+    ],
+]);
+
+/** Read the radio type and the builder input from a request. */
+function parseRadioRequest(req: Request): {
+    type: string;
+    input: RadioQueueInput;
+} {
+    const { type, value, limit = "50" } = req.query;
+    const radioType = typeof type === "string" ? type : "";
+    const parsedLimit = Number.parseInt(String(limit), 10);
+    const requestedLimit =
+        Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50;
+    return {
+        type: radioType,
+        input: {
+            value: typeof value === "string" ? value : undefined,
+            limit: Math.min(
+                requestedLimit,
+                radioType === "liked" ? MAX_LIMIT : 100,
+            ),
+            userId: req.user?.id,
+        },
+    };
+}
 
 /**
  * @openapi
@@ -208,1329 +248,25 @@ const cosineSimilarity = (a: number[], b: number[]): number => {
  * Handles GET /api/library/radio.
  */
 export async function handleGetRadio(req: Request, res: Response) {
-    const { type, value, limit = "50" } = req.query;
-    let radioType = typeof type === "string" ? type : "";
-    let radioValue = typeof value === "string" ? value : undefined;
-    const parsedLimit = Number.parseInt(String(limit), 10);
-    const normalizedRequestedLimit =
-        Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50;
-    const limitNum =
-        radioType === "liked"
-            ? Math.min(normalizedRequestedLimit, MAX_LIMIT)
-            : Math.min(normalizedRequestedLimit, 100);
-    const userId = req.user?.id;
-
-    if (!radioType) {
+    const { type, input } = parseRadioRequest(req);
+    if (!type) {
         return sendRouteError(res, 400, "Radio type is required");
     }
-
-    if (radioType === "artist-name") {
-        const artistName = (radioValue ?? "").trim();
-        if (!artistName) {
-            return sendRouteError(
-                res,
-                400,
-                "Artist name is required for artist-name radio",
-            );
-        }
-
-        const matchedArtist = await prisma.artist.findFirst({
-            where: { name: { equals: artistName, mode: "insensitive" } },
-            select: { id: true },
-        });
-
-        if (!matchedArtist) {
-            return res.json({ tracks: [] });
-        }
-
-        radioType = "artist";
-        radioValue = matchedArtist.id;
-    }
-
-    if (isLibraryRadioPlaylistType(radioType)) {
+    if (isLibraryRadioPlaylistType(type)) {
         const selection = await selectLibraryRadioStationTracks({
-            type: radioType,
-            value: radioValue,
-            limit: limitNum,
-            userId: userId ?? "",
+            ...input,
+            type,
+            userId: input.userId ?? "",
         });
         return res.json(selection);
     }
 
-    let trackIds: string[] = [];
-    let vibeSourceFeatures: any = null; // For vibe mode - store source track features
-
-    switch (radioType) {
-        case "liked":
-            if (!userId) {
-                return res.status(401).json({
-                    error: "Authentication required for liked radio",
-                });
-            }
-
-            const likedTracks = await prisma.likedTrack.findMany({
-                where: {
-                    userId,
-                    track: {
-                        ...TRACK_VISIBLE_WHERE,
-                        ...TRACK_BROWSE_WHERE,
-                    },
-                },
-                select: { trackId: true },
-                orderBy: { likedAt: "desc" },
-                take: limitNum,
-            });
-            trackIds = likedTracks.map((entry) => entry.trackId);
-            logger.debug(
-                `[Radio:liked] Loaded ${trackIds.length} liked tracks for user ${userId}`,
-            );
-            break;
-
-        case "mood": {
-            // Mood-based filtering using audio analysis features
-            const moodValue = (radioValue || "").toLowerCase();
-            trackIds = await loadRadioIdCandidatePool(
-                `mood:${moodValue}:${limitNum}`,
-                () =>
-                    sampleRadioPoolIds(
-                        prisma,
-                        limitNum * 4,
-                        moodPoolWhere(moodValue),
-                    ),
-            );
-            break;
-        }
-
-        case "artist":
-            // Artist Radio - plays tracks from the artist + similar artists in library
-            // Uses hybrid approach: Last.fm similarity (filtered to library) + genre matching + vibe boost
-            const artistId = radioValue;
-            if (!artistId) {
-                return res
-                    .status(400)
-                    .json({ error: "Artist ID required for artist radio" });
-            }
-
-            logger.debug(
-                `[Radio:artist] Starting artist radio for: ${artistId}`,
-            );
-
-            // 1. Get tracks from this artist (they're in library by definition)
-            const artistTracks = await prisma.track.findMany({
-                where: {
-                    ...TRACK_VISIBLE_WHERE,
-                    ...TRACK_BROWSE_WHERE,
-                    album: { artistId },
-                },
-                select: {
-                    id: true,
-                    bpm: true,
-                    energy: true,
-                    valence: true,
-                    danceability: true,
-                },
-            });
-            logger.debug(
-                `[Radio:artist] Found ${artistTracks.length} tracks from artist`,
-            );
-
-            if (artistTracks.length === 0) {
-                return res.json({ tracks: [] });
-            }
-
-            // Calculate artist's average "vibe" for later matching
-            const dislikedIds = new Set(
-                await loadNewestDislikedTrackIds(userId),
-            );
-            const analyzedTracks = artistTracks.filter(
-                (t) => t.bpm || t.energy || t.valence,
-            );
-            const avgVibe =
-                analyzedTracks.length > 0
-                    ? {
-                          bpm:
-                              analyzedTracks.reduce(
-                                  (sum, t) => sum + (t.bpm || 0),
-                                  0,
-                              ) / analyzedTracks.length,
-                          energy:
-                              analyzedTracks.reduce(
-                                  (sum, t) => sum + (t.energy || 0),
-                                  0,
-                              ) / analyzedTracks.length,
-                          valence:
-                              analyzedTracks.reduce(
-                                  (sum, t) => sum + (t.valence || 0),
-                                  0,
-                              ) / analyzedTracks.length,
-                          danceability:
-                              analyzedTracks.reduce(
-                                  (sum, t) => sum + (t.danceability || 0),
-                                  0,
-                              ) / analyzedTracks.length,
-                      }
-                    : null;
-            logger.debug(`[Radio:artist] Artist vibe:`, avgVibe);
-
-            // 2. Get library artist IDs (artists user actually owns)
-            const ownedArtists = await prisma.ownedAlbum.findMany({
-                select: { artistId: true },
-                distinct: ["artistId"],
-            });
-            const libraryArtistIds = new Set(
-                ownedArtists.map((o) => o.artistId),
-            );
-            libraryArtistIds.delete(artistId); // Exclude the current artist
-            logger.debug(
-                `[Radio:artist] Library has ${libraryArtistIds.size} other artists`,
-            );
-
-            // 3. Try Last.fm similar artists, filtered to library
-            const similarInLibrary = await prisma.similarArtist.findMany({
-                where: {
-                    fromArtistId: artistId,
-                    toArtistId: { in: Array.from(libraryArtistIds) },
-                },
-                orderBy: { weight: "desc" },
-                take: 15,
-            });
-            let similarArtistIds = similarInLibrary.map((s) => s.toArtistId);
-            logger.debug(
-                `[Radio:artist] Found ${similarArtistIds.length} Last.fm similar artists in library`,
-            );
-
-            // 4. Fallback: genre matching if not enough similar artists
-            if (similarArtistIds.length < 5 && libraryArtistIds.size > 0) {
-                const artist = await prisma.artist.findUnique({
-                    where: { id: artistId },
-                    select: { genres: true, userGenres: true },
-                });
-                const artistGenres = getMergedGenres(artist || {});
-
-                if (artistGenres.length > 0) {
-                    // Find library artists with overlapping genres
-                    const genreMatchArtists = await prisma.artist.findMany({
-                        where: {
-                            id: { in: Array.from(libraryArtistIds) },
-                        },
-                        select: {
-                            id: true,
-                            genres: true,
-                            userGenres: true,
-                        },
-                    });
-
-                    // Score artists by genre overlap using merged genres
-                    const scoredArtists = genreMatchArtists
-                        .map((a) => {
-                            const theirGenres = getMergedGenres(a);
-                            const overlap = artistGenres.filter((g) =>
-                                theirGenres.some(
-                                    (tg) =>
-                                        tg
-                                            .toLowerCase()
-                                            .includes(g.toLowerCase()) ||
-                                        g
-                                            .toLowerCase()
-                                            .includes(tg.toLowerCase()),
-                                ),
-                            ).length;
-                            return { id: a.id, score: overlap };
-                        })
-                        .filter((a) => a.score > 0)
-                        .sort((a, b) => b.score - a.score)
-                        .slice(0, 10);
-
-                    const genreArtistIds = scoredArtists.map((a) => a.id);
-                    similarArtistIds = [
-                        ...new Set([...similarArtistIds, ...genreArtistIds]),
-                    ];
-                    logger.debug(
-                        `[Radio:artist] After genre matching: ${similarArtistIds.length} similar artists`,
-                    );
-                }
-            }
-
-            // 5. Get tracks from similar library artists
-            let similarTracks: {
-                id: string;
-                artistId: string;
-                bpm: number | null;
-                energy: number | null;
-                valence: number | null;
-                danceability: number | null;
-                vibeScore?: number;
-            }[] = [];
-            if (similarArtistIds.length > 0) {
-                const similarTrackRows = await prisma.track.findMany({
-                    where: {
-                        ...TRACK_VISIBLE_WHERE,
-                        ...TRACK_BROWSE_WHERE,
-                        album: { artistId: { in: similarArtistIds } },
-                    },
-                    select: {
-                        id: true,
-                        bpm: true,
-                        energy: true,
-                        valence: true,
-                        danceability: true,
-                        album: {
-                            select: {
-                                artistId: true,
-                            },
-                        },
-                    },
-                });
-                similarTracks = similarTrackRows
-                    .filter((track) => !dislikedIds.has(track.id))
-                    .map((track) => ({
-                        id: track.id,
-                        artistId: track.album.artistId,
-                        bpm: track.bpm,
-                        energy: track.energy,
-                        valence: track.valence,
-                        danceability: track.danceability,
-                    }));
-                logger.debug(
-                    `[Radio:artist] Found ${similarTracks.length} tracks from similar artists`,
-                );
-            }
-
-            // 6. Apply vibe boost if we have audio analysis data
-            if (avgVibe && similarTracks.length > 0) {
-                // Score each similar track by how close its vibe is to the artist's average
-                similarTracks = similarTracks
-                    .map((t) => {
-                        if (!t.bpm && !t.energy && !t.valence)
-                            return { ...t, vibeScore: 0.5 };
-
-                        let score = 0;
-                        let factors = 0;
-
-                        if (t.bpm && avgVibe.bpm) {
-                            // BPM within 20 = good match
-                            const bpmDiff = Math.abs(t.bpm - avgVibe.bpm);
-                            score += Math.max(0, 1 - bpmDiff / 40);
-                            factors++;
-                        }
-                        if (t.energy !== null && avgVibe.energy) {
-                            score +=
-                                1 - Math.abs((t.energy || 0) - avgVibe.energy);
-                            factors++;
-                        }
-                        if (t.valence !== null && avgVibe.valence) {
-                            score +=
-                                1 -
-                                Math.abs((t.valence || 0) - avgVibe.valence);
-                            factors++;
-                        }
-                        if (t.danceability !== null && avgVibe.danceability) {
-                            score +=
-                                1 -
-                                Math.abs(
-                                    (t.danceability || 0) -
-                                        avgVibe.danceability,
-                                );
-                            factors++;
-                        }
-
-                        return {
-                            ...t,
-                            vibeScore: factors > 0 ? score / factors : 0.5,
-                        };
-                    })
-                    .sort(
-                        (a, b) => (b as any).vibeScore - (a as any).vibeScore,
-                    );
-
-                logger.debug(
-                    `[Radio:artist] Applied vibe boost, top score: ${(
-                        similarTracks[0] as any
-                    )?.vibeScore?.toFixed(2)}`,
-                );
-            }
-
-            // 7. Mix: ~40% original artist, ~60% similar (vibe-boosted)
-            const allowedArtistTracks = artistTracks.filter(
-                ({ id }) => !dislikedIds.has(id),
-            );
-            const originalCount = Math.min(
-                Math.ceil(limitNum * 0.4),
-                allowedArtistTracks.length,
-            );
-            const similarCount = Math.min(
-                limitNum - originalCount,
-                similarTracks.length,
-            );
-            const strictSimilarArtistCap = getRadioArtistCapForLimit(limitNum);
-            const relaxedSimilarArtistCap =
-                getRelaxedRadioArtistCapForLimit(limitNum);
-
-            const selectedOriginal = shuffleArray(allowedArtistTracks).slice(
-                0,
-                originalCount,
-            );
-            // Prioritize top vibe matches, but cap per-similar-artist to avoid overrepresentation.
-            const prioritizedSimilarPool = shuffleArray(
-                similarTracks.slice(
-                    0,
-                    Math.max(similarCount * 3, similarCount),
-                ),
-            );
-            const remainingSimilarPool = similarTracks.slice(
-                Math.max(similarCount * 3, similarCount),
-            );
-            const selectedSimilar = selectTracksWithArtistDiversity(
-                [...prioritizedSimilarPool, ...remainingSimilarPool],
-                similarCount,
-                strictSimilarArtistCap,
-                relaxedSimilarArtistCap,
-            );
-            const uniqueSimilarArtists = new Set(
-                selectedSimilar.map((track) => track.artistId),
-            ).size;
-            logger.debug(
-                `[Radio:artist] Similar artist diversity cap strict=${strictSimilarArtistCap}, relaxed=${relaxedSimilarArtistCap}, unique artists=${uniqueSimilarArtists}`,
-            );
-
-            trackIds = [...selectedOriginal, ...selectedSimilar].map(
-                (t) => t.id,
-            );
-            logger.debug(
-                `[Radio:artist] Final mix: ${selectedOriginal.length} original + ${selectedSimilar.length} similar = ${trackIds.length} tracks`,
-            );
-            break;
-
-        case "vibe":
-            // Vibe Match - finds tracks that sound like the given track
-            // Pure audio feature matching with graceful fallbacks
-            const sourceTrackId = radioValue;
-            if (!sourceTrackId) {
-                return res
-                    .status(400)
-                    .json({ error: "Track ID required for vibe matching" });
-            }
-
-            logger.debug(
-                `[Radio:vibe] Starting vibe match for track: ${sourceTrackId}`,
-            );
-
-            // 1. Get the source track's audio features (including Enhanced mode fields)
-            const sourceTrack = (await prisma.track.findUnique({
-                where: {
-                    id: sourceTrackId,
-                    ...TRACK_VISIBLE_WHERE,
-                    AND: [TRACK_BROWSE_WHERE],
-                },
-                include: {
-                    album: {
-                        select: {
-                            artistId: true,
-                            genres: true,
-                            artist: { select: { id: true, name: true } },
-                        },
-                    },
-                },
-            })) as any; // Cast to any to include all Track fields
-
-            if (!sourceTrack) {
-                return sendRouteError(res, 404, "Track not found");
-            }
-
-            const sourceHasReliableEnhancedAnalysis =
-                hasReliableEnhancedAnalysis(
-                    sourceTrack.analysisMode,
-                    sourceTrack.analysisVersion,
-                );
-
-            logger.debug(
-                `[Radio:vibe] Source: "${sourceTrack.title}" by ${sourceTrack.album.artist.name}`,
-            );
-            logger.debug(
-                `[Radio:vibe] Analysis mode: ${
-                    sourceHasReliableEnhancedAnalysis ? "ENHANCED" : "STANDARD"
-                }`,
-            );
-            logger.debug(
-                `[Radio:vibe] Source features: BPM=${sourceTrack.bpm}, Energy=${sourceTrack.energy}, Valence=${sourceTrack.valence}`,
-            );
-            if (sourceHasReliableEnhancedAnalysis) {
-                logger.debug(
-                    `[Radio:vibe] ML Moods: Happy=${sourceTrack.moodHappy}, Sad=${sourceTrack.moodSad}, Relaxed=${sourceTrack.moodRelaxed}, Aggressive=${sourceTrack.moodAggressive}, Party=${sourceTrack.moodParty}, Acoustic=${sourceTrack.moodAcoustic}, Electronic=${sourceTrack.moodElectronic}`,
-                );
-            }
-
-            // Store source features for frontend visualization
-            vibeSourceFeatures = {
-                bpm: sourceTrack.bpm,
-                energy: sourceTrack.energy,
-                valence: sourceTrack.valence,
-                arousal: sourceTrack.arousal,
-                danceability: sourceTrack.danceability,
-                keyScale: sourceTrack.keyScale,
-                instrumentalness: sourceTrack.instrumentalness,
-                // Enhanced mode features (all 7 ML mood predictions)
-                moodHappy: sourceTrack.moodHappy,
-                moodSad: sourceTrack.moodSad,
-                moodRelaxed: sourceTrack.moodRelaxed,
-                moodAggressive: sourceTrack.moodAggressive,
-                moodParty: sourceTrack.moodParty,
-                moodAcoustic: sourceTrack.moodAcoustic,
-                moodElectronic: sourceTrack.moodElectronic,
-                analysisMode: sourceHasReliableEnhancedAnalysis
-                    ? "enhanced"
-                    : "standard",
-            };
-
-            let vibeMatchedIds: string[] = [];
-            const sourceArtistId = sourceTrack.album.artistId;
-
-            // 2. Use embedding similarity to bound the feature re-ranking pool.
-            const annCandidateIds = await withoutDislikedTracks(
-                userId,
-                await loadVibeRadioCandidateIds(sourceTrackId),
-            );
-            if (annCandidateIds.length > 0) {
-                // Hydrate only the bounded embedding-ranked pool for the existing
-                // feature and tag re-ranking step.
-                const analyzedTracks = await prisma.track.findMany({
-                    where: {
-                        ...TRACK_VISIBLE_WHERE,
-                        ...TRACK_BROWSE_WHERE,
-                        id: { in: annCandidateIds },
-                        analysisStatus: "completed",
-                    },
-                    select: {
-                        id: true,
-                        bpm: true,
-                        energy: true,
-                        valence: true,
-                        arousal: true,
-                        danceability: true,
-                        keyScale: true,
-                        moodTags: true,
-                        lastfmTags: true,
-                        essentiaGenres: true,
-                        instrumentalness: true,
-                        // Enhanced mode fields (all 7 ML mood predictions)
-                        moodHappy: true,
-                        moodSad: true,
-                        moodRelaxed: true,
-                        moodAggressive: true,
-                        moodParty: true,
-                        moodAcoustic: true,
-                        moodElectronic: true,
-                        danceabilityMl: true,
-                        analysisMode: true,
-                        analysisVersion: true,
-                    },
-                });
-
-                logger.debug(
-                    `[Radio:vibe] Found ${analyzedTracks.length} analyzed tracks to compare`,
-                );
-
-                if (analyzedTracks.length > 0) {
-                    // === COSINE SIMILARITY SCORING ===
-                    // Industry-standard approach: build feature vectors, compute cosine similarity
-                    // Uses ALL 13 features for comprehensive matching
-
-                    // Enhanced valence: mode/tonality + mood + audio features
-                    const calculateEnhancedValence = (track: any): number => {
-                        const happy = track.moodHappy ?? 0.5;
-                        const sad = track.moodSad ?? 0.5;
-                        const party = (track as any).moodParty ?? 0.5;
-                        const isMajor = track.keyScale === "major";
-                        const isMinor = track.keyScale === "minor";
-                        const modeValence = isMajor ? 0.3 : isMinor ? -0.2 : 0;
-                        const moodValence =
-                            happy * 0.35 + party * 0.25 + (1 - sad) * 0.2;
-                        const audioValence =
-                            (track.energy ?? 0.5) * 0.1 +
-                            (track.danceabilityMl ??
-                                track.danceability ??
-                                0.5) *
-                                0.1;
-
-                        return Math.max(
-                            0,
-                            Math.min(
-                                1,
-                                moodValence + modeValence + audioValence,
-                            ),
-                        );
-                    };
-
-                    // Enhanced arousal: mood + energy + tempo (avoids unreliable "electronic" mood)
-                    const calculateEnhancedArousal = (track: any): number => {
-                        const aggressive = track.moodAggressive ?? 0.5;
-                        const party = (track as any).moodParty ?? 0.5;
-                        const relaxed = track.moodRelaxed ?? 0.5;
-                        const acoustic = (track as any).moodAcoustic ?? 0.5;
-                        const energy = track.energy ?? 0.5;
-                        const bpm = track.bpm ?? 120;
-                        const moodArousal = aggressive * 0.3 + party * 0.2;
-                        const energyArousal = energy * 0.25;
-                        const tempoArousal =
-                            Math.max(0, Math.min(1, (bpm - 60) / 120)) * 0.15;
-                        const calmReduction =
-                            (1 - relaxed) * 0.05 + (1 - acoustic) * 0.05;
-
-                        return Math.max(
-                            0,
-                            Math.min(
-                                1,
-                                moodArousal +
-                                    energyArousal +
-                                    tempoArousal +
-                                    calmReduction,
-                            ),
-                        );
-                    };
-
-                    // OOD detection using Energy-based scoring
-                    const detectOOD = (track: any): boolean => {
-                        const coreMoods = [
-                            track.moodHappy ?? 0.5,
-                            track.moodSad ?? 0.5,
-                            track.moodRelaxed ?? 0.5,
-                            track.moodAggressive ?? 0.5,
-                        ];
-
-                        const minMood = Math.min(...coreMoods);
-                        const maxMood = Math.max(...coreMoods);
-
-                        // Enhanced OOD detection based on research
-                        // Flag if all core moods are high (>0.7) with low variance, OR if all are very neutral (~0.5)
-                        const allHigh =
-                            minMood > 0.7 && maxMood - minMood < 0.3;
-                        const allNeutral =
-                            Math.abs(maxMood - 0.5) < 0.15 &&
-                            Math.abs(minMood - 0.5) < 0.15;
-
-                        return allHigh || allNeutral;
-                    };
-
-                    // Octave-aware BPM distance calculation
-                    const octaveAwareBPMDistance = (
-                        bpm1: number,
-                        bpm2: number,
-                    ): number => {
-                        if (!bpm1 || !bpm2) return 0;
-
-                        // Normalize to standard octave range (77-154 BPM)
-                        const normalizeToOctave = (bpm: number): number => {
-                            while (bpm < 77) bpm *= 2;
-                            while (bpm > 154) bpm /= 2;
-                            return bpm;
-                        };
-
-                        const norm1 = normalizeToOctave(bpm1);
-                        const norm2 = normalizeToOctave(bpm2);
-
-                        // Calculate distance on logarithmic scale for harmonic equivalence
-                        const logDistance = Math.abs(
-                            Math.log2(norm1) - Math.log2(norm2),
-                        );
-                        return Math.min(logDistance, 1); // Cap at 1 for similarity calculation
-                    };
-
-                    // Helper: Build enhanced weighted feature vector from track
-                    const buildFeatureVector = (track: any): number[] => {
-                        const trackHasReliableEnhancedAnalysis =
-                            hasReliableEnhancedAnalysis(
-                                track.analysisMode,
-                                track.analysisVersion,
-                            );
-                        const isOOD =
-                            trackHasReliableEnhancedAnalysis &&
-                            detectOOD(track);
-
-                        // Get mood values with OOD normalization
-                        const getMoodValue = (
-                            value: number | null,
-                            defaultValue: number,
-                        ): number => {
-                            if (!value) return defaultValue;
-                            if (!isOOD) return value;
-                            // Normalize OOD predictions to spread them out (0.2-0.8 range)
-                            return (
-                                0.2 + Math.max(0, Math.min(0.6, value - 0.2))
-                            );
-                        };
-
-                        // Use enhanced valence/arousal calculations
-                        const enhancedValence = trackHasReliableEnhancedAnalysis
-                            ? calculateEnhancedValence(track)
-                            : (track.valence ?? 0.5);
-                        const enhancedArousal = trackHasReliableEnhancedAnalysis
-                            ? calculateEnhancedArousal(track)
-                            : (track.arousal ?? track.energy ?? 0.5);
-
-                        return [
-                            // ML Mood predictions (7 features) - enhanced weighting and OOD handling
-                            getMoodValue(
-                                trackHasReliableEnhancedAnalysis
-                                    ? track.moodHappy
-                                    : null,
-                                0.5,
-                            ) * 1.3, // 1.3x weight for semantic features
-                            getMoodValue(
-                                trackHasReliableEnhancedAnalysis
-                                    ? track.moodSad
-                                    : null,
-                                0.5,
-                            ) * 1.3,
-                            getMoodValue(
-                                trackHasReliableEnhancedAnalysis
-                                    ? track.moodRelaxed
-                                    : null,
-                                0.5,
-                            ) * 1.3,
-                            getMoodValue(
-                                trackHasReliableEnhancedAnalysis
-                                    ? track.moodAggressive
-                                    : null,
-                                0.5,
-                            ) * 1.3,
-                            getMoodValue(
-                                trackHasReliableEnhancedAnalysis
-                                    ? (track as any).moodParty
-                                    : null,
-                                0.5,
-                            ) * 1.3,
-                            getMoodValue(
-                                trackHasReliableEnhancedAnalysis
-                                    ? (track as any).moodAcoustic
-                                    : null,
-                                0.5,
-                            ) * 1.3,
-                            getMoodValue(
-                                trackHasReliableEnhancedAnalysis
-                                    ? (track as any).moodElectronic
-                                    : null,
-                                0.5,
-                            ) * 1.3,
-                            // Audio features (5 features) - standard weight
-                            track.energy ?? 0.5,
-                            enhancedArousal, // Use enhanced arousal
-                            track.danceabilityMl ?? track.danceability ?? 0.5,
-                            track.instrumentalness ?? 0.5,
-                            // Octave-aware BPM normalized to 0-1
-                            1 - octaveAwareBPMDistance(track.bpm ?? 120, 120), // Similarity to reference tempo
-                            // Enhanced key mode with valence consideration
-                            enhancedValence, // Use enhanced valence instead of binary key
-                        ];
-                    };
-
-                    // Helper: Compute tag overlap bonus
-                    const computeTagBonus = (
-                        sourceTags: string[],
-                        sourceGenres: string[],
-                        trackTags: string[],
-                        trackGenres: string[],
-                    ): number => {
-                        const sourceSet = new Set(
-                            [...sourceTags, ...sourceGenres].map((t) =>
-                                t.toLowerCase(),
-                            ),
-                        );
-                        const trackSet = new Set(
-                            [...trackTags, ...trackGenres].map((t) =>
-                                t.toLowerCase(),
-                            ),
-                        );
-                        if (sourceSet.size === 0 || trackSet.size === 0)
-                            return 0;
-                        const overlap = [...sourceSet].filter((tag) =>
-                            trackSet.has(tag),
-                        ).length;
-                        // Max 5% bonus for tag overlap
-                        return Math.min(0.05, overlap * 0.01);
-                    };
-
-                    // Build source feature vector once
-                    const sourceVector = buildFeatureVector(sourceTrack);
-
-                    // Check if source track has Enhanced mode data
-                    const sourceUsesEnhancedFeatures =
-                        sourceHasReliableEnhancedAnalysis;
-
-                    const scored = analyzedTracks.map((t) => {
-                        const targetUsesEnhancedFeatures =
-                            hasReliableEnhancedAnalysis(
-                                t.analysisMode,
-                                t.analysisVersion,
-                            );
-                        const useEnhanced =
-                            sourceUsesEnhancedFeatures &&
-                            targetUsesEnhancedFeatures;
-
-                        // Build target feature vector
-                        const targetVector = buildFeatureVector(t as any);
-
-                        // Compute base cosine similarity
-                        let score = cosineSimilarity(
-                            sourceVector,
-                            targetVector,
-                        );
-
-                        // Add tag/genre overlap bonus (max 5%)
-                        const tagBonus = computeTagBonus(
-                            sourceTrack.lastfmTags || [],
-                            sourceTrack.essentiaGenres || [],
-                            t.lastfmTags || [],
-                            t.essentiaGenres || [],
-                        );
-
-                        // Final score: 95% cosine similarity + 5% tag bonus.
-                        const finalScore = Math.max(
-                            0,
-                            Math.min(1, score * 0.95 + tagBonus),
-                        );
-
-                        return {
-                            id: t.id,
-                            score: finalScore,
-                            enhanced: useEnhanced,
-                        };
-                    });
-
-                    // Filter to good matches and sort by score
-                    // Use lower threshold (40%) for Enhanced mode since it's more precise
-                    const minThreshold = sourceHasReliableEnhancedAnalysis
-                        ? 0.4
-                        : 0.5;
-                    const goodMatches = scored
-                        .filter((t) => t.score > minThreshold)
-                        .sort((a, b) => b.score - a.score);
-
-                    vibeMatchedIds = goodMatches.map((t) => t.id);
-                    const enhancedCount = goodMatches.filter(
-                        (t) => t.enhanced,
-                    ).length;
-                    logger.debug(
-                        `[Radio:vibe] Audio matching found ${
-                            vibeMatchedIds.length
-                        } tracks (>${minThreshold * 100}% similarity)`,
-                    );
-                    logger.debug(
-                        `[Radio:vibe] Enhanced matches: ${enhancedCount}, Standard matches: ${
-                            goodMatches.length - enhancedCount
-                        }`,
-                    );
-                    if (goodMatches.length > 0) {
-                        logger.debug(
-                            `[Radio:vibe] Top match score: ${goodMatches[0].score.toFixed(
-                                2,
-                            )} (${
-                                goodMatches[0].enhanced
-                                    ? "enhanced"
-                                    : "standard"
-                            })`,
-                        );
-                    }
-                }
-            }
-
-            if (vibeMatchedIds.length < limitNum) {
-                const artistTracks = await prisma.track.findMany({
-                    where: {
-                        ...TRACK_VISIBLE_WHERE,
-                        ...TRACK_BROWSE_WHERE,
-                        album: { artistId: sourceArtistId },
-                        id: { notIn: [sourceTrackId, ...vibeMatchedIds] },
-                    },
-                    select: { id: true },
-                    orderBy: { id: "asc" },
-                    take: VIBE_FALLBACK_QUERY_LIMIT,
-                });
-                const newIds = artistTracks.map((t) => t.id);
-                vibeMatchedIds = [...vibeMatchedIds, ...newIds];
-                logger.debug(
-                    `[Radio:vibe] Fallback A (same artist): added ${newIds.length} tracks, total: ${vibeMatchedIds.length}`,
-                );
-            }
-            if (vibeMatchedIds.length < limitNum) {
-                const ownedArtistIds = await prisma.ownedAlbum.findMany({
-                    select: { artistId: true },
-                    distinct: ["artistId"],
-                    orderBy: { artistId: "asc" },
-                    take: VIBE_FALLBACK_QUERY_LIMIT,
-                });
-                const libraryArtistSet = new Set(
-                    ownedArtistIds.map((o) => o.artistId),
-                );
-                libraryArtistSet.delete(sourceArtistId);
-                const similarArtists = await prisma.similarArtist.findMany({
-                    where: {
-                        fromArtistId: sourceArtistId,
-                        toArtistId: { in: Array.from(libraryArtistSet) },
-                    },
-                    select: { toArtistId: true },
-                    orderBy: [{ weight: "desc" }, { toArtistId: "asc" }],
-                    take: 10,
-                });
-                if (similarArtists.length > 0) {
-                    const similarArtistTracks = await prisma.track.findMany({
-                        where: {
-                            ...TRACK_VISIBLE_WHERE,
-                            ...TRACK_BROWSE_WHERE,
-                            album: {
-                                artistId: {
-                                    in: similarArtists.map((s) => s.toArtistId),
-                                },
-                            },
-                            id: {
-                                notIn: [sourceTrackId, ...vibeMatchedIds],
-                            },
-                        },
-                        select: { id: true },
-                        orderBy: { id: "asc" },
-                        take: VIBE_FALLBACK_QUERY_LIMIT,
-                    });
-                    const newIds = similarArtistTracks.map((t) => t.id);
-                    vibeMatchedIds = [...vibeMatchedIds, ...newIds];
-                    logger.debug(
-                        `[Radio:vibe] Fallback B (similar artists): added ${newIds.length} tracks, total: ${vibeMatchedIds.length}`,
-                    );
-                }
-            }
-            const sourceGenres = (sourceTrack.album.genres as string[]) || [];
-            if (vibeMatchedIds.length < limitNum && sourceGenres.length > 0) {
-                // Search using the TrackGenre relation for better accuracy.
-                const newIds = shuffleArray(
-                    await sampleRadioPoolIds(prisma, limitNum, {
-                        trackGenres: {
-                            some: {
-                                genre: {
-                                    // `equals` would read _ and % as wildcards.
-                                    name: {
-                                        in: sourceGenres,
-                                        mode: "insensitive",
-                                    },
-                                },
-                            },
-                        },
-                        id: { notIn: [sourceTrackId, ...vibeMatchedIds] },
-                    }),
-                );
-                vibeMatchedIds = [...vibeMatchedIds, ...newIds];
-                logger.debug(
-                    `[Radio:vibe] Fallback C (same genre): added ${newIds.length} tracks, total: ${vibeMatchedIds.length}`,
-                );
-            }
-
-            if (vibeMatchedIds.length < limitNum) {
-                const remainingLimit = limitNum - vibeMatchedIds.length;
-                const newIds = shuffleArray(
-                    await sampleRadioPoolIds(prisma, remainingLimit, {
-                        id: { notIn: [sourceTrackId, ...vibeMatchedIds] },
-                    }),
-                );
-                vibeMatchedIds = [...vibeMatchedIds, ...newIds];
-                logger.debug(
-                    `[Radio:vibe] Fallback D (random): added ${newIds.length} tracks, total: ${vibeMatchedIds.length}`,
-                );
-            }
-
-            trackIds = vibeMatchedIds;
-            logger.debug(
-                `[Radio:vibe] Final vibe queue: ${trackIds.length} tracks`,
-            );
-            break;
-
-        case "playlist": {
-            // Playlist radio — seeds from the playlist's local tracks
-            if (!radioValue) {
-                return sendRouteError(
-                    res,
-                    400,
-                    "Playlist ID required for playlist radio",
-                );
-            }
-
-            let seedTrackIds: string[];
-
-            if (radioValue === MY_LIKED_PLAYLIST_ID) {
-                // My Liked pseudo-playlist — requires auth
-                if (!userId) {
-                    return sendRouteError(
-                        res,
-                        401,
-                        "Authentication required for liked playlist radio",
-                    );
-                }
-                const likedEntries = await prisma.likedTrack.findMany({
-                    where: {
-                        userId,
-                        track: {
-                            ...TRACK_VISIBLE_WHERE,
-                            ...TRACK_BROWSE_WHERE,
-                        },
-                    },
-                    select: { trackId: true },
-                });
-                seedTrackIds = likedEntries.map((e) => e.trackId);
-                logger.debug(
-                    `[Radio:playlist] Seeding from My Liked: ${seedTrackIds.length} tracks`,
-                );
-            } else {
-                // Regular playlist — verify ownership or public visibility
-                const playlist = await prisma.playlist.findUnique({
-                    where: { id: radioValue },
-                    select: { userId: true, isPublic: true },
-                });
-                if (!playlist) {
-                    return sendRouteError(res, 404, "Playlist not found");
-                }
-                if (!playlist.isPublic && playlist.userId !== userId) {
-                    return sendRouteError(
-                        res,
-                        403,
-                        "Access denied to private playlist",
-                    );
-                }
-
-                // Only local tracks have analysis data
-                const items = await prisma.playlistItem.findMany({
-                    where: {
-                        playlistId: radioValue,
-                        trackId: { not: null },
-                        track: {
-                            ...TRACK_VISIBLE_WHERE,
-                            ...TRACK_BROWSE_WHERE,
-                        },
-                    },
-                    select: { trackId: true },
-                });
-                seedTrackIds = items
-                    .map((i) => i.trackId)
-                    .filter((id): id is string => id !== null);
-                logger.debug(
-                    `[Radio:playlist] Seeding from playlist ${radioValue}: ${seedTrackIds.length} local tracks`,
-                );
-            }
-
-            if (seedTrackIds.length === 0) {
-                trackIds = [];
-                break;
-            }
-
-            const playlistResult = await buildSeededRadio(
-                seedTrackIds,
-                limitNum,
-                userId,
-            );
-            trackIds = playlistResult.trackIds;
-            break;
-        }
-
-        case "tracks": {
-            // Arbitrary multi-track seed radio — comma-separated track IDs
-            if (!radioValue) {
-                return sendRouteError(
-                    res,
-                    400,
-                    "Track IDs required for tracks radio",
-                );
-            }
-
-            const inputTrackIds = radioValue
-                .split(",")
-                .map((id) => id.trim())
-                .filter((id) => id.length > 0);
-
-            if (inputTrackIds.length === 0) {
-                trackIds = [];
-                break;
-            }
-
-            logger.debug(
-                `[Radio:tracks] Seeding from ${inputTrackIds.length} track IDs`,
-            );
-
-            const tracksResult = await buildSeededRadio(
-                inputTrackIds,
-                limitNum,
-                userId,
-            );
-            trackIds = tracksResult.trackIds;
-            break;
-        }
-
-        case "all":
-        default:
-            // Random selection from all tracks in library
-            trackIds = await loadRadioIdCandidatePool(`all:${limitNum}`, () =>
-                sampleRadioPoolIds(prisma, limitNum * 4),
-            );
+    const station = RADIO_STATIONS.get(type) ?? ALL_STATION;
+    const picks = await station.build(input);
+    if (!picks.ok) {
+        return sendRouteError(res, picks.status, picks.message);
     }
-
-    // Every other queue is a recommendation, also when a shared pool fills it.
-    if (radioType !== "liked") {
-        trackIds = await withoutDislikedTracks(userId, trackIds);
-    }
-
-    // Keep deterministic ordering for vibe (similarity-ranked) and liked (likedAt-ranked) queues.
-    // Shuffle the source pool for all other radio modes.
-    const preserveInputOrder =
-        radioType === "vibe" ||
-        radioType === "liked" ||
-        radioType === "playlist" ||
-        radioType === "tracks";
-    // Artist radio already runs selectTracksWithArtistDiversity (the
-    // reference cap implementation); every other generated pool goes
-    // through the shared weighted allocator below (GH #46).
-    const alreadyDiversified = radioType === "artist";
-    const basePoolIds = preserveInputOrder
-        ? trackIds
-        : shuffleArray(trackIds).slice(0, Math.max(limitNum * 4, limitNum));
-    let diversifiedPoolIds = basePoolIds;
-    if (!preserveInputOrder && !alreadyDiversified && basePoolIds.length > 0) {
-        const poolArtistRows = await prisma.track.findMany({
-            where: {
-                ...TRACK_VISIBLE_WHERE,
-                ...TRACK_BROWSE_WHERE,
-                id: { in: basePoolIds },
-            },
-            select: { id: true, album: { select: { artistId: true } } },
-        });
-        const artistByTrackId = new Map(
-            poolArtistRows.map((row) => [row.id, row.album?.artistId ?? ""]),
-        );
-        diversifiedPoolIds = allocateTracksWithArtistWeighting(
-            basePoolIds,
-            (trackId, index) =>
-                artistByTrackId.get(trackId) || `unknown:${index}`,
-            {
-                targetCount: limitNum,
-                alpha: config.generationDiversity.weightAlpha,
-                ceilingShare: config.generationDiversity.shareCeiling,
-            },
-        );
-        logger.debug(
-            `[Radio:${radioType}] Artist-weighted selection: ${diversifiedPoolIds.length}/${basePoolIds.length} tracks (alpha=${config.generationDiversity.weightAlpha}, ceiling=${config.generationDiversity.shareCeiling})`,
-        );
-    }
-    const selectedPoolIds = diversifiedPoolIds.slice(0, limitNum);
-    const preferenceScoreMap =
-        radioType === "liked"
-            ? new Map<string, number>()
-            : await buildTrackPreferenceScoreMapForUser(
-                  userId,
-                  selectedPoolIds,
-              );
-    const finalIds =
-        preferenceScoreMap.size > 0
-            ? applyTrackPreferenceOrderBias(selectedPoolIds, preferenceScoreMap)
-            : selectedPoolIds;
-
-    if (preferenceScoreMap.size > 0) {
-        logger.debug(
-            `[Radio:${radioType}] Applied light preference weighting using ${preferenceScoreMap.size} track preferences`,
-        );
-    }
-
-    if (finalIds.length === 0) {
-        return res.json({ tracks: [] });
-    }
-
-    // Fetch full track data (include all analysis fields for logging)
-    const tracks = await prisma.track.findMany({
-        where: {
-            ...TRACK_VISIBLE_WHERE,
-            ...TRACK_BROWSE_WHERE,
-            id: { in: finalIds },
-        },
-        include: {
-            album: {
-                include: {
-                    artist: {
-                        select: {
-                            id: true,
-                            name: true,
-                        },
-                    },
-                },
-            },
-            trackGenres: {
-                include: {
-                    genre: { select: { name: true } },
-                },
-            },
-        },
-    });
-
-    // Reorder tracks whenever we preserve input order since Prisma IN does not preserve ordering.
-    let orderedTracks = tracks;
-    if (preserveInputOrder) {
-        const trackMap = new Map(tracks.map((t) => [t.id, t]));
-        orderedTracks = finalIds
-            .map((id) => trackMap.get(id))
-            .filter((t): t is (typeof tracks)[0] => t !== undefined);
-    }
-
-    // === VIBE QUEUE LOGGING ===
-    // Log detailed info for vibe matching analysis (using ordered tracks)
-    if (radioType === "vibe" && vibeSourceFeatures) {
-        logger.debug("\n" + "=".repeat(100));
-        logger.debug("VIBE QUEUE ANALYSIS - Source Track");
-        logger.debug("=".repeat(100));
-
-        // Find source track for logging
-        const srcTrack = await prisma.track.findUnique({
-            where: {
-                id: radioValue as string,
-                ...TRACK_VISIBLE_WHERE,
-                AND: [TRACK_BROWSE_WHERE],
-            },
-            include: {
-                album: { include: { artist: { select: { name: true } } } },
-                trackGenres: {
-                    include: { genre: { select: { name: true } } },
-                },
-            },
-        });
-
-        if (srcTrack) {
-            logger.debug(
-                `SOURCE: "${srcTrack.title}" by ${srcTrack.album.artist.name}`,
-            );
-            logger.debug(`  Album: ${srcTrack.album.title}`);
-            logger.debug(
-                `  Analysis Mode: ${
-                    (srcTrack as any).analysisMode || "unknown"
-                }`,
-            );
-            logger.debug(
-                `  BPM: ${srcTrack.bpm?.toFixed(1) || "N/A"} | Energy: ${
-                    srcTrack.energy?.toFixed(2) || "N/A"
-                } | Valence: ${srcTrack.valence?.toFixed(2) || "N/A"}`,
-            );
-            logger.debug(
-                `  Danceability: ${
-                    srcTrack.danceability?.toFixed(2) || "N/A"
-                } | Arousal: ${
-                    srcTrack.arousal?.toFixed(2) || "N/A"
-                } | Key: ${srcTrack.keyScale || "N/A"}`,
-            );
-            logger.debug(
-                `  ML Moods: Happy=${
-                    (srcTrack as any).moodHappy?.toFixed(2) || "N/A"
-                }, Sad=${
-                    (srcTrack as any).moodSad?.toFixed(2) || "N/A"
-                }, Relaxed=${
-                    (srcTrack as any).moodRelaxed?.toFixed(2) || "N/A"
-                }, Aggressive=${
-                    (srcTrack as any).moodAggressive?.toFixed(2) || "N/A"
-                }`,
-            );
-            logger.debug(
-                `  Genres: ${
-                    srcTrack.trackGenres
-                        .map((tg) => tg.genre.name)
-                        .join(", ") || "N/A"
-                }`,
-            );
-            logger.debug(
-                `  Last.fm Tags: ${
-                    ((srcTrack as any).lastfmTags || []).join(", ") || "N/A"
-                }`,
-            );
-            logger.debug(
-                `  Mood Tags: ${
-                    ((srcTrack as any).moodTags || []).join(", ") || "N/A"
-                }`,
-            );
-        }
-
-        logger.debug("\n" + "-".repeat(100));
-        logger.debug(
-            `VIBE QUEUE - ${orderedTracks.length} tracks (showing up to 50, SORTED BY MATCH SCORE)`,
-        );
-        logger.debug("-".repeat(100));
-        logger.debug(
-            `${"#".padEnd(3)} | ${"TRACK".padEnd(35)} | ${"ARTIST".padEnd(
-                20,
-            )} | ${"BPM".padEnd(6)} | ${"ENG".padEnd(5)} | ${"VAL".padEnd(
-                5,
-            )} | ${"H".padEnd(4)} | ${"S".padEnd(4)} | ${"R".padEnd(
-                4,
-            )} | ${"A".padEnd(4)} | MODE    | GENRES`,
-        );
-        logger.debug("-".repeat(100));
-
-        orderedTracks.slice(0, 50).forEach((track, i) => {
-            const t = track as any;
-            const title = track.title.substring(0, 33).padEnd(35);
-            const artist = track.album.artist.name.substring(0, 18).padEnd(20);
-            const bpm = track.bpm
-                ? track.bpm.toFixed(0).padEnd(6)
-                : "N/A".padEnd(6);
-            const energy =
-                track.energy !== null
-                    ? track.energy.toFixed(2).padEnd(5)
-                    : "N/A".padEnd(5);
-            const valence =
-                track.valence !== null
-                    ? track.valence.toFixed(2).padEnd(5)
-                    : "N/A".padEnd(5);
-            const happy =
-                t.moodHappy !== null
-                    ? t.moodHappy.toFixed(2).padEnd(4)
-                    : "N/A".padEnd(4);
-            const sad =
-                t.moodSad !== null
-                    ? t.moodSad.toFixed(2).padEnd(4)
-                    : "N/A".padEnd(4);
-            const relaxed =
-                t.moodRelaxed !== null
-                    ? t.moodRelaxed.toFixed(2).padEnd(4)
-                    : "N/A".padEnd(4);
-            const aggressive =
-                t.moodAggressive !== null
-                    ? t.moodAggressive.toFixed(2).padEnd(4)
-                    : "N/A".padEnd(4);
-            const mode = (t.analysisMode || "std").substring(0, 7).padEnd(8);
-            const genres = track.trackGenres
-                .slice(0, 3)
-                .map((tg) => tg.genre.name)
-                .join(", ");
-
-            logger.debug(
-                `${String(i + 1).padEnd(
-                    3,
-                )} | ${title} | ${artist} | ${bpm} | ${energy} | ${valence} | ${happy} | ${sad} | ${relaxed} | ${aggressive} | ${mode} | ${genres}`,
-            );
-        });
-
-        if (orderedTracks.length > 50) {
-            logger.debug(`... and ${orderedTracks.length - 50} more tracks`);
-        }
-
-        logger.debug("=".repeat(100) + "\n");
-    }
-
-    const transformedTracks = orderedTracks.map((track) =>
-        transformRadioTrack(track, vibeSourceFeatures),
-    );
-
-    // Keep deterministic ordering for vibe/liked queues. Shuffle all other radio queues.
-    const finalTracks = preserveInputOrder
-        ? transformedTracks
-        : separateArtists(
-              shuffleArray(transformedTracks),
-              (t: any) => t.artist?.id ?? `unknown:${t.id}`,
-          );
-
-    // Include source features if this was a vibe request
-    const response: any = { tracks: finalTracks };
-    if (vibeSourceFeatures) {
-        response.sourceFeatures = vibeSourceFeatures;
-    }
-
-    res.json(response);
+    res.json(await finishRadioQueue(station, input, picks));
 }
 
 radioRouter.get("/radio", asyncHandler(handleGetRadio));
