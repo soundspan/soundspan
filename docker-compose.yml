@@ -40,9 +40,19 @@ services:
             # Preserve Redis streams/groups across restarts unless explicitly overridden
             REDIS_FLUSH_ON_STARTUP: ${REDIS_FLUSH_ON_STARTUP:-false}
 
+            # API startup controls, read by the image entrypoint.
+            # Null form: absent in the container unless set on the host, so the
+            # application default applies.
+            RUN_DB_MIGRATIONS_ON_STARTUP:
+            PRISMA_MIGRATE_MAX_ATTEMPTS:
+            PRISMA_MIGRATE_RETRY_DELAY_SECONDS:
+            PRISMA_MIGRATE_MAX_DELAY_SECONDS:
+            PRISMA_GENERATE_ON_STARTUP:
+
             # Server config
             PORT: 3006
             NODE_ENV: ${NODE_ENV:-production}
+            LOG_LEVEL:
             SOCKET_KEEPALIVE_DELAY_MS: ${SOCKET_KEEPALIVE_DELAY_MS:-30000}
             # Runtime role: all (combined API + workers), api, or worker
             BACKEND_PROCESS_ROLE: ${BACKEND_PROCESS_ROLE:-all}
@@ -52,8 +62,9 @@ services:
             JWT_SECRET: "${JWT_SECRET:-}"
             SETTINGS_DECRYPT_FAIL_CLOSED: ${SETTINGS_DECRYPT_FAIL_CLOSED:-false}
             SECRETS_DB_ONLY: ${SECRETS_DB_ONLY:-false}
-            # To reset admin password, uncomment and set, then restart:
-            # ADMIN_RESET_PASSWORD: your-new-password
+            # Resets the admin password on every start while it is set. Remove it
+            # after the first start.
+            ADMIN_RESET_PASSWORD:
 
             # Optional OIDC / SSO authentication
             LOCAL_LOGIN_ENABLED: ${LOCAL_LOGIN_ENABLED:-true}
@@ -87,6 +98,21 @@ services:
 
             # CORS
             ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:3030}
+            # No effect while ALLOWED_ORIGINS has a value, which is always here.
+            CORS_ALLOW_ALL:
+
+            # Reverse proxy, cookies and public surfaces. See
+            # docs/ENVIRONMENT_VARIABLES.md before you set TRUST_PROXY_HOPS.
+            # Null form: absent in the container unless set on the host, so the
+            # application default applies.
+            TRUST_PROXY_HOPS:
+            SECURE_COOKIES:
+            DOCS_PUBLIC:
+            LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED:
+
+            # Settings-driven .env synchronization
+            ENABLE_ENV_FILE_SYNC:
+            ENV_FILE_PATH:
 
             # Internal API secret for service-to-service auth
             INTERNAL_API_SECRET: "${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required - generate one with: openssl rand -base64 32}"
@@ -160,6 +186,24 @@ services:
             IVFFLAT_PROBES: ${IVFFLAT_PROBES:-32}
             LOUDNESS_TARGET_LUFS: ${LOUDNESS_TARGET_LUFS:--18}
 
+            # Background work. This service also runs the workers by default.
+            # Null form: absent in the container unless set on the host, so the
+            # application default applies.
+            DISCOVER_PROCESSOR_LOCK_TTL_MS:
+            ENRICHMENT_CLAIM_TTL_MS:
+            MOOD_BUCKET_CLAIM_TTL_MS:
+            TRACK_RECONCILIATION_MAX_ROWS:
+            TRACK_RECONCILIATION_TIMEOUT_MS:
+            TRACK_REMOVAL_RETENTION_DAYS:
+            AUDIO_ANALYSIS_QUEUE_MAX_DEPTH:
+            VIBE_ANALYSIS_QUEUE_MAX_DEPTH:
+            ANALYSIS_QUEUE_RESERVATION_TTL_SECONDS:
+            VIBE_EMBED_CONCURRENCY:
+            VIBE_SPACE_CUTOVER_THRESHOLD:
+            VIBE_SPACE_RETIREMENT_GRACE_DAYS:
+            VIBE_SPACE_CUTOVER_ALLOW_FAILED:
+            LOUDNESS_BACKFILL_BATCH_SIZE:
+
             # Lidarr webhook callback URL - how Lidarr can reach soundspan
             # Use backend:3006 for same-network communication, or external IP:3030 for external Lidarr
             SOUNDSPAN_CALLBACK_URL: ${SOUNDSPAN_CALLBACK_URL:-http://backend:3006}
@@ -214,6 +258,10 @@ services:
                 NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
                 # Browser-visible frontend logger level (build-time): debug|info|warn|error|silent.
                 NEXT_PUBLIC_LOG_LEVEL: ${NEXT_PUBLIC_LOG_LEVEL:-}
+                # Null form: the Dockerfile default applies unless set on the host.
+                NEXT_PUBLIC_API_PATH_MODE:
+                NEXT_PUBLIC_APP_VERSION:
+                NEXT_PUBLIC_LISTEN_TOGETHER_ALLOW_POLLING:
                 # Build type: "nightly" for dev builds, unset/empty for tagged releases
                 NEXT_PUBLIC_BUILD_TYPE: ${NEXT_PUBLIC_BUILD_TYPE:-nightly}
         user: "${SOUNDSPAN_UID:-1000}:${SOUNDSPAN_GID:-1000}"
@@ -232,6 +280,11 @@ services:
             # Next-served documents start in report-only CSP mode.
             CSP_ENFORCE: ${CSP_ENFORCE:-false}
             CSP_REPORT_URI: ${CSP_REPORT_URI:-}
+            # Proxy time limits and error logging. Null form: absent unless set on
+            # the host, so the application default applies.
+            PROXY_REQUEST_TIMEOUT_MS:
+            PROXY_IMPORT_PREVIEW_TIMEOUT_MS:
+            PROXY_DEBUG_ERRORS:
         ports:
             # For frontend scale-out in compose on a single host, run behind a reverse proxy
             # and avoid fixed host-port bindings on each replica.
@@ -328,11 +381,33 @@ services:
             WORKER_EVENT_LOOP_SAMPLE_MS: ${WORKER_EVENT_LOOP_SAMPLE_MS:-5000}
             LOUDNESS_BACKFILL_BATCH_SIZE: ${LOUDNESS_BACKFILL_BATCH_SIZE:-25}
             VIBE_SPACE_CUTOVER_ALLOW_FAILED: ${VIBE_SPACE_CUTOVER_ALLOW_FAILED:-false}
+            # Null form: absent in the container unless set on the host, so the
+            # application default applies.
+            DISCOVER_PROCESSOR_LOCK_TTL_MS:
+            ENRICHMENT_CLAIM_TTL_MS:
+            MOOD_BUCKET_CLAIM_TTL_MS:
+            TRACK_RECONCILIATION_MAX_ROWS:
+            TRACK_RECONCILIATION_TIMEOUT_MS:
+            TRACK_REMOVAL_RETENTION_DAYS:
+            AUDIO_ANALYSIS_QUEUE_MAX_DEPTH:
+            VIBE_ANALYSIS_QUEUE_MAX_DEPTH:
+            ANALYSIS_QUEUE_RESERVATION_TTL_SECONDS:
+            VIBE_EMBED_CONCURRENCY:
+            VIBE_SPACE_CUTOVER_THRESHOLD:
+            VIBE_SPACE_RETIREMENT_GRACE_DAYS:
+            GENERATION_ARTIST_WEIGHT_ALPHA:
+            GENERATION_ARTIST_SHARE_CEILING:
+            FFMPEG_PATH:
+            PLAYLIST_LOG_DIR:
+            FANART_API_KEY:
             IVFFLAT_PROBES: ${IVFFLAT_PROBES:-32}
             SCHEDULER_CLAIM_SKIP_WARN_THRESHOLD: ${SCHEDULER_CLAIM_SKIP_WARN_THRESHOLD:-3}
             READINESS_REQUIRE_DEPENDENCIES: ${READINESS_REQUIRE_DEPENDENCIES:-true}
             READINESS_DEPENDENCY_CHECK_INTERVAL_MS: ${READINESS_DEPENDENCY_CHECK_INTERVAL_MS:-5000}
             READINESS_DEPENDENCY_CHECK_TIMEOUT_MS: ${READINESS_DEPENDENCY_CHECK_TIMEOUT_MS:-2000}
+            # Streaming sidecars. The worker downloads songs and albums through them.
+            TIDAL_SIDECAR_URL: ${TIDAL_SIDECAR_URL:-http://tidal-streamer:8585}
+            YTMUSIC_STREAMER_URL: ${YTMUSIC_STREAMER_URL:-http://ytmusic-streamer:8586}
         volumes:
             - ${MUSIC_PATH:-./music}:/music
             - backend_cache:/app/cache
@@ -439,6 +514,8 @@ services:
             - MUSIC_PATH=/music
             # Seconds to wait between each track download to avoid TIDAL rate limits (default: 3)
             - TIDAL_TRACK_DELAY=${TIDAL_TRACK_DELAY:-3}
+            # Null form: absent in the container unless set on the host.
+            - LOG_LEVEL
             # Shared secret authenticating backend→sidecar calls (F31). Must match
             # the backend's INTERNAL_API_SECRET or the sidecar rejects with 403.
             - "INTERNAL_API_SECRET=${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required - generate one with: openssl rand -base64 32}"
@@ -491,6 +568,8 @@ services:
             SOUNDSPAN_UID: ${SOUNDSPAN_UID:-1000}
             SOUNDSPAN_GID: ${SOUNDSPAN_GID:-1000}
             DEBUG: ${YTMUSIC_DEBUG:-}
+            # Null form: absent in the container unless set on the host.
+            LOG_LEVEL:
             # ── Rate-pacing & request safety ─────────────────────
             # Max concurrent InnerTube search requests in a batch
             YTMUSIC_BATCH_CONCURRENCY: ${YTMUSIC_BATCH_CONCURRENCY:-3}
@@ -527,6 +606,21 @@ services:
             # Off by default. When enabled, a failed YouTube Music lookup retries once with yt-dlp's JavaScript-player clients, which start a ~300 MB Deno process (one at a time).
             # Give the sidecar at least 512 MB of memory when enabling this fallback.
             YTMUSIC_JS_CLIENT_FALLBACK: ${YTMUSIC_JS_CLIENT_FALLBACK:-false}
+            # Extraction, spool and cache limits.
+            # Null form: absent in the container unless set on the host, so the
+            # sidecar default applies.
+            YTMUSIC_EXTRACT_TIMEOUT:
+            YTMUSIC_YTDLP_EXTRACT_CONCURRENCY:
+            YTMUSIC_YTDLP_SOCKET_TIMEOUT:
+            YTMUSIC_BROWSE_TIMEOUT:
+            YT_PLAYLIST_MAX_ENTRIES:
+            YTMUSIC_SPOOL_CONCURRENCY:
+            YTMUSIC_SPOOL_TIMEOUT:
+            YTMUSIC_SPOOL_DOWNLOAD_TIMEOUT:
+            YTMUSIC_SPOOL_MAX_BYTES:
+            YTMUSIC_SPOOL_TRACK_MAX_BYTES:
+            YTMUSIC_SEARCH_CACHE_MAX:
+            YTMUSIC_STREAM_CACHE_MAX:
         volumes:
             - ytmusic_data:/data
             # Shared with the backend (read-write) so YouTube URL downloads
@@ -584,6 +678,17 @@ services:
             # CPU thread limiting per worker (default 1 for conservative CPU usage)
             THREADS_PER_WORKER: ${AUDIO_ANALYSIS_THREADS_PER_WORKER:-1}
             LOUDNESS_MEASURE_TIMEOUT_SECONDS: ${LOUDNESS_MEASURE_TIMEOUT_SECONDS:-120}
+            # Null form: absent in the container unless set on the host, so the
+            # analyzer default applies.
+            LOG_LEVEL:
+            MAX_ANALYZE_SECONDS:
+            MAX_FILE_SIZE_MB:
+            BATCH_ANALYSIS_TIMEOUT_SECONDS:
+            MAX_RETRIES:
+            STALE_PROCESSING_MINUTES:
+            DB_RECONCILE_MIN_INTERVAL_SECONDS:
+            DB_RECONCILE_MAX_INTERVAL_SECONDS:
+            DB_RECONCILE_BACKOFF_MULTIPLIER:
         volumes:
             # Music library (read-only)
             - ${MUSIC_PATH:-./music}:/music:ro
@@ -637,6 +742,8 @@ services:
             DCLAP_IMAGE_VERSION: ${VERSION:-latest}
             DCLAP_MODEL_PATH: ${DCLAP_MODEL_PATH:-/app/models}
             DCLAP_TOKENIZER_PATH: ${DCLAP_TOKENIZER_PATH:-/app/tokenizer}
+            # Null form: absent in the container unless set on the host.
+            LOG_LEVEL:
             INTERNAL_API_SECRET: "${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required - generate one with: openssl rand -base64 32}"
         volumes:
             - ${MUSIC_PATH:-./music}:/music:ro

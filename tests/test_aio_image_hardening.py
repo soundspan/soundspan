@@ -480,18 +480,6 @@ def test_analysis_tuning_env_is_parameterized() -> None:
     assert "REDIS_URL" not in provider
 
 
-def test_aio_compose_exposes_provider_tuning_defaults() -> None:
-    """Allow host-level DCLAP tuning without a Compose override file."""
-    compose = COMPOSE_FILE.read_text(encoding="utf-8")
-    expected = (
-        "VIBE_PROVIDER_URL=${VIBE_PROVIDER_URL:-http://localhost:8092}",
-        "MODEL_IDLE_TIMEOUT=${MODEL_IDLE_TIMEOUT:-300}",
-        "DCLAP_ONNX_INTRA_OP_THREADS=${DCLAP_ONNX_INTRA_OP_THREADS:-1}",
-    )
-    for setting in expected:
-        assert setting in compose
-
-
 def test_every_supervisord_env_placeholder_is_exported() -> None:
     """Every supervisord ENV placeholder must be guaranteed before supervisor starts."""
     dockerfile = DOCKERFILE.read_text(encoding="utf-8")

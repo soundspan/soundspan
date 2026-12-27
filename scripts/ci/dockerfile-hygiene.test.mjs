@@ -787,6 +787,161 @@ test("8f. split-stack compose runs app services as the configured UID and GID", 
     }
 });
 
+function composeServices(file, overrides = {}) {
+    const result = composeConfig("test-password", ["*"], overrides, file);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).services;
+}
+
+test("8g. compose gives the worker the sidecar addresses of the backend", () => {
+    const names = ["TIDAL_SIDECAR_URL", "YTMUSIC_STREAMER_URL"];
+    const unset = Object.fromEntries(names.map((name) => [name, undefined]));
+    const defaults = composeServices("docker-compose.yml", unset);
+    const custom = composeServices("docker-compose.yml", {
+        TIDAL_SIDECAR_URL: "http://tidal.test:1",
+        YTMUSIC_STREAMER_URL: "http://ytmusic.test:2",
+    });
+
+    for (const services of [defaults, custom]) {
+        for (const name of names) {
+            const address = services["backend-worker"].environment[name];
+            assert.match(address, /^http:/);
+            assert.equal(address, services.backend.environment[name]);
+        }
+    }
+});
+
+test("8h. compose leaves pass-through settings unset until the host sets them", () => {
+    const containers = [
+        ["docker-compose.yml", "backend", "TRUST_PROXY_HOPS"],
+        ["docker-compose.yml", "backend", "TRACK_REMOVAL_RETENTION_DAYS"],
+        [
+            "docker-compose.yml",
+            "backend-worker",
+            "TRACK_REMOVAL_RETENTION_DAYS",
+        ],
+        ["docker-compose.yml", "frontend", "PROXY_REQUEST_TIMEOUT_MS"],
+        ["docker-compose.yml", "audio-analyzer", "MAX_FILE_SIZE_MB"],
+        ["docker-compose.yml", "ytmusic-streamer", "YTMUSIC_SPOOL_MAX_BYTES"],
+        ["docker-compose.aio.yml", "soundspan", "TRUST_PROXY_HOPS"],
+        ["docker-compose.aio.yml", "soundspan", "MAX_FILE_SIZE_MB"],
+    ];
+
+    for (const [file, service, name] of containers) {
+        const unset = composeServices(file, { [name]: undefined });
+        const set = composeServices(file, { [name]: "7" });
+        // Null means that the container does not get the variable. An empty
+        // string would replace the application default or stop the service.
+        assert.equal(unset[service].environment[name], null, name);
+        assert.equal(set[service].environment[name], "7", name);
+    }
+});
+
+test("8i. All-in-One compose resolves the DCLAP port and model idle limits", () => {
+    const names = [
+        "AUDIO_MODEL_IDLE_TIMEOUT",
+        "DCLAP_HTTP_PORT",
+        "DCLAP_ONNX_INTRA_OP_THREADS",
+        "MODEL_IDLE_TIMEOUT",
+        "VIBE_PROVIDER_URL",
+    ];
+    const unset = Object.fromEntries(names.map((name) => [name, undefined]));
+    const render = (overrides) =>
+        composeServices("docker-compose.aio.yml", { ...unset, ...overrides })
+            .soundspan.environment;
+
+    const defaults = render({});
+    assert.equal(defaults.VIBE_PROVIDER_URL, "http://localhost:8092");
+    assert.equal(defaults.MODEL_IDLE_TIMEOUT, "300");
+    assert.equal(defaults.DCLAP_ONNX_INTRA_OP_THREADS, "1");
+
+    const custom = render({
+        AUDIO_MODEL_IDLE_TIMEOUT: "60",
+        DCLAP_HTTP_PORT: "8192",
+    });
+    assert.equal(custom.VIBE_PROVIDER_URL, "http://localhost:8192");
+    assert.equal(custom.MODEL_IDLE_TIMEOUT, "60");
+    assert.equal(
+        render({ AUDIO_MODEL_IDLE_TIMEOUT: "60", MODEL_IDLE_TIMEOUT: "0" })
+            .MODEL_IDLE_TIMEOUT,
+        "0",
+    );
+});
+
+const EXAMPLE_SECRETS = [
+    "INTERNAL_API_SECRET",
+    "POSTGRES_PASSWORD",
+    "SESSION_SECRET",
+    "SETTINGS_ENCRYPTION_KEY",
+];
+
+/** Render a stack from a copy of .env.example with its secrets filled in. */
+function renderExample(t, file) {
+    const directory = fs.mkdtempSync(
+        path.join(os.tmpdir(), "soundspan-env-example-"),
+    );
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const envFile = path.join(directory, ".env");
+    const filled = EXAMPLE_SECRETS.reduce(
+        (text, name) =>
+            text.replace(
+                new RegExp(`^${name}=$`, "m"),
+                `${name}=throwaway-value-for-tests-only-0000`,
+            ),
+        readRepoFile(".env.example"),
+    );
+    fs.writeFileSync(envFile, filled, { mode: 0o600 });
+    const result = childProcess.spawnSync(
+        "docker",
+        [
+            "compose",
+            "--env-file",
+            envFile,
+            "-f",
+            path.join(repoRoot, file),
+            "--profile",
+            "*",
+            "config",
+            "--format",
+            "json",
+        ],
+        {
+            cwd: repoRoot,
+            encoding: "utf8",
+            env: { HOME: process.env.HOME, PATH: process.env.PATH },
+            timeout: 15_000,
+        },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).services;
+}
+
+test("8j. a copy of .env.example keeps the addresses of the split stack", (t) => {
+    const services = renderExample(t, "docker-compose.yml");
+    for (const service of ["backend", "backend-worker", "audio-analyzer"]) {
+        const { environment } = services[service];
+        assert.equal(environment.DATABASE_URL, "", service);
+        assert.equal(environment.POSTGRES_HOST, "postgres", service);
+        assert.equal(environment.REDIS_URL, "redis://redis:6379", service);
+    }
+    assert.equal(
+        services.backend.environment.SOUNDSPAN_CALLBACK_URL,
+        "http://backend:3006",
+    );
+});
+
+test("8k. a copy of .env.example keeps the All-in-One callback address", (t) => {
+    const { environment } = renderExample(
+        t,
+        "docker-compose.aio.yml",
+    ).soundspan;
+    assert.equal(
+        environment.SOUNDSPAN_CALLBACK_URL,
+        "http://host.docker.internal:3030",
+    );
+    assert.equal(environment.LOG_LEVEL, null);
+});
+
 test("9. compose files never interpolate PostgreSQL components into DATABASE_URL", () => {
     for (const relativePath of [
         "docker-compose.yml",

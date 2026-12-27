@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Docker Compose passes every documented setting.** About 40 settings in `.env` had no effect in either Compose stack, and nothing reported it. Among them were `TRUST_PROXY_HOPS`, `SECURE_COOKIES`, `ADMIN_RESET_PASSWORD` and `TRACK_REMOVAL_RETENTION_DAYS`. The All-in-One file left out more, such as the analyzer, transcoding and Lidarr settings. Each one now reaches every container that uses it. **Values that were ignored can start to work: read [what to check in your `.env` file](docs/UPGRADING.md#unreleased-docker-compose-passes-every-documented-setting) before you upgrade.** Nothing changes for settings that you leave out (#1304).
+- The worker of the split stack gets the addresses of the TIDAL and YouTube Music services. It looked for them inside its own container, so downloads through them could not work with the `worker` profile or the HA override (#1304).
+- A copy of `.env.example` with the required secrets filled in works for the split stack and for All-in-One. It pointed the split stack at a development database, left out `POSTGRES_PASSWORD`, and used names for the analyzer settings that Compose does not read (#1304).
+- `NEXT_PUBLIC_LISTEN_TOGETHER_ALLOW_POLLING`, `NEXT_PUBLIC_API_PATH_MODE` and `NEXT_PUBLIC_APP_VERSION` from `.env` apply when you build the split-stack frontend (#1304).
+
 ## [2.10.0] - 2026-12-26
 
 ### Added
