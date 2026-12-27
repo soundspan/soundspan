@@ -972,7 +972,7 @@ test("8l. the frontend Dockerfile accepts every build argument of compose", () =
     const { args } = services.get("frontend");
     assert.ok(args.has("NEXT_PUBLIC_LISTEN_TOGETHER_ALLOW_POLLING"));
     assert.deepEqual(
-        [...args].filter((name) => !accepted.has(name)),
+        [...args.keys()].filter((name) => !accepted.has(name)),
         [],
     );
 });
