@@ -10,7 +10,7 @@ jest.mock("../src/services/musicScanner", () => ({
     })),
 }));
 jest.mock("../src/services/discoverWeekly", () => ({
-    discoverWeeklyService: { checkStuckBatches: async () => 0 },
+    discoverWeeklyService: {},
 }));
 jest.mock("../src/services/coalescedLibraryScan", () => ({
     requestCoalescedLibraryScan: jest.fn(),
@@ -19,11 +19,6 @@ jest.mock("../src/services/lidarr/lidarrHttpClient", () => ({
     lidarrErrorLogFields: jest.fn(),
 }));
 jest.mock("../src/services/lidarr", () => ({
-    cleanStuckDownloads: jest.fn(async () => ({
-        removed: 1,
-        items: ["Artist - Album"],
-    })),
-    getRecentCompletedDownloads: jest.fn(async () => []),
     lidarrService: {
         blocklistAndRemove: jest.fn(),
         getArtistAlbums: jest.fn(),
@@ -84,10 +79,10 @@ import {
     updateSoulseekRetry,
 } from "../src/services/download/retryJob";
 import { queueCleaner } from "../src/jobs/queueCleaner";
+import { requestCoalescedLibraryScan } from "../src/services/coalescedLibraryScan";
 import { Prisma } from "@prisma/client";
 import { simpleDownloadManager } from "../src/services/simpleDownloadManager";
 import {
-    cleanStuckDownloads,
     lidarrService,
     type ReconciliationSnapshot,
 } from "../src/services/lidarr";
@@ -435,56 +430,6 @@ function testFollowUpScan() {
                 },
             } as unknown as Job<ScanJobData>);
             expect(await stored(running.id)).toEqual(running);
-        },
-    );
-}
-
-function testCleanerRace() {
-    it.each(["youtube", "cancelled"])(
-        "protects %s against a stale retry metadata write",
-        async (kind) => {
-            const cached = await seedProviderJob("lidarr", {
-                lidarrRef: "old",
-            });
-            const latest = await prisma.downloadJob.update({
-                where: { id: cached.id },
-                data:
-                    kind === "youtube"
-                        ? {
-                              metadata: {
-                                  currentSource: "youtube",
-                                  youtubeAlbumJobId: "live",
-                              },
-                          }
-                        : {
-                              status: "cancelled",
-                              metadata: { cancelled: true },
-                          },
-            });
-            const read = jest
-                .spyOn(prisma.downloadJob, "findMany")
-                .mockResolvedValueOnce([])
-                .mockResolvedValueOnce([cached]);
-            jest.spyOn(
-                simpleDownloadManager,
-                "markStaleJobsAsFailed",
-            ).mockResolvedValueOnce(0);
-            jest.spyOn(
-                simpleDownloadManager,
-                "syncWithLidarrQueue",
-            ).mockResolvedValueOnce({ cancelled: 0, errors: [] });
-            jest.spyOn(
-                simpleDownloadManager,
-                "reconcileWithLidarr",
-            ).mockResolvedValueOnce({ reconciled: 0, errors: [] });
-            try {
-                await queueCleaner.start();
-                expect(cleanStuckDownloads).toHaveBeenCalledTimes(1);
-                expect(read).toHaveBeenCalledTimes(2);
-                expect(await stored(latest.id)).toEqual(latest);
-            } finally {
-                queueCleaner.stop();
-            }
         },
     );
 }
@@ -950,6 +895,28 @@ function testLidarrSnapshots() {
         expect(await stored(row.id)).toEqual(newer);
     });
 
+    it("completes an import that left the queue after the stale window", async () => {
+        const job = await seedProviderJob("lidarr", {
+            lidarrRef: "imported",
+            lidarrAlbumId: 13,
+        });
+        jest.mocked(lidarrService.isAlbumAvailableInSnapshot).mockReturnValue(
+            true,
+        );
+
+        await expect(
+            simpleDownloadManager.markStaleJobsAsFailed(snapshot()),
+        ).resolves.toBe(0);
+        expect(lidarrService.blocklistAndRemove).not.toHaveBeenCalled();
+        expect(await stored(job.id)).toEqual(job);
+
+        await expect(
+            simpleDownloadManager.reconcileWithLidarr(snapshot()),
+        ).resolves.toMatchObject({ reconciled: 1 });
+        expect((await stored(job.id)).status).toBe("completed");
+        expect(requestCoalescedLibraryScan).toHaveBeenCalledTimes(1);
+    });
+
     it("does not complete a terminal job from an old Lidarr snapshot", async () => {
         const job = await seedProviderJob("lidarr", { lidarrRef: "old" });
         const saved = await prisma.downloadJob.update({
@@ -1145,7 +1112,6 @@ describeWithPostgres("durable download lifecycle", () => {
         );
     });
     describe("follow-up scans", testFollowUpScan);
-    describe("cleanup races", testCleanerRace);
     describe("protected matching", testProtectedMatching);
     describe("stale duplicates", testStaleDuplicate);
     describe("late delivery", testLateDelivery);

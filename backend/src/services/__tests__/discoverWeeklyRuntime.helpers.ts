@@ -27,6 +27,7 @@ export function setupDiscoverWeeklyMocks() {
         discoveryBatch: {
             create: jest.fn(async () => ({ id: "batch-created" })),
             update: jest.fn(async () => undefined),
+            updateMany: jest.fn(async () => ({ count: 1 })),
         },
         discoveryAlbum: {
             upsert: jest.fn(async () => ({ id: "disc-album-1" })),
@@ -63,6 +64,7 @@ export function setupDiscoverWeeklyMocks() {
             findMany: jest.fn(async () => []),
             findUnique: jest.fn(async () => null),
             update: jest.fn(async () => undefined),
+            updateMany: jest.fn(async () => ({ count: 1 })),
         },
         downloadJob: {
             findFirst: jest.fn(async () => null),

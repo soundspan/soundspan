@@ -24,9 +24,12 @@ describe("discover weekly runtime behavior", () => {
         const forcedCount = await discoverWeeklyService.checkStuckBatches();
 
         expect(forcedCount).toBe(1);
-        expect(prisma.discoveryBatch.update).toHaveBeenCalledWith(
+        expect(prisma.discoveryBatch.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "batch-1" },
+                where: {
+                    id: "batch-1",
+                    status: { in: ["downloading", "scanning"] },
+                },
                 data: expect.objectContaining({
                     status: "failed",
                 }),
@@ -72,6 +75,39 @@ describe("discover weekly runtime behavior", () => {
             }),
         );
         expect(completionSpy).toHaveBeenCalledWith("batch-timeout");
+    });
+
+    it("completes one overdue batch per pass and still fails expired ones", async () => {
+        const { prisma } = setupDiscoverWeeklyMocks();
+        const batch = (id: string, ageMinutes: number) => ({
+            id,
+            status: "downloading",
+            createdAt: new Date(Date.now() - ageMinutes * 60 * 1000),
+            jobs: [
+                { id: `${id}-done`, status: "completed" },
+                { id: `${id}-slow`, status: "processing" },
+            ],
+        });
+        (prisma.discoveryBatch.findMany as jest.Mock).mockResolvedValue([
+            batch("overdue-1", 35),
+            batch("overdue-2", 35),
+            batch("expired", 180),
+        ]);
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { discoverWeeklyService } = require("../discoverWeekly");
+        const completionSpy = jest
+            .spyOn(discoverWeeklyService, "checkBatchCompletion")
+            .mockResolvedValue(undefined);
+
+        await expect(discoverWeeklyService.checkStuckBatches()).resolves.toBe(
+            2,
+        );
+        expect(completionSpy.mock.calls).toEqual([["overdue-1"]]);
+        const failedBatches = (
+            prisma.downloadJob.updateMany as jest.Mock
+        ).mock.calls.map(([{ where }]) => where.discoveryBatchId);
+        expect(failedBatches).toEqual(["overdue-1", "expired"]);
     });
 
     it("skips batch completion when pending jobs still exist", async () => {
@@ -133,9 +169,9 @@ describe("discover weekly runtime behavior", () => {
         await jest.advanceTimersByTimeAsync(60_000);
         await completionPromise;
 
-        expect(tx.discoveryBatch.update).toHaveBeenCalledWith(
+        expect(tx.discoveryBatch.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "batch-failed" },
+                where: { id: "batch-failed", status: "downloading" },
                 data: expect.objectContaining({
                     status: "failed",
                 }),
@@ -186,9 +222,9 @@ describe("discover weekly runtime behavior", () => {
         await completionPromise;
 
         expect(tx.unavailableAlbum.upsert).toHaveBeenCalledTimes(1);
-        expect(tx.discoveryBatch.update).toHaveBeenCalledWith(
+        expect(tx.discoveryBatch.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "batch-scan" },
+                where: { id: "batch-scan", status: "downloading" },
                 data: expect.objectContaining({
                     status: "scanning",
                 }),

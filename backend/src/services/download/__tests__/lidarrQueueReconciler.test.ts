@@ -5,6 +5,7 @@ import {
     syncWithLidarrQueue,
 } from "../lidarrQueueReconciler";
 import { discoverWeeklyService } from "../../discoverWeekly";
+import { requestCoalescedLibraryScan } from "../../coalescedLibraryScan";
 
 jest.mock("../../../utils/db", () => ({
     prisma: {
@@ -28,6 +29,9 @@ jest.mock("../../lidarr", () => ({
 }));
 jest.mock("../../discoverWeekly", () => ({
     discoverWeeklyService: { checkBatchCompletion: jest.fn() },
+}));
+jest.mock("../../coalescedLibraryScan", () => ({
+    requestCoalescedLibraryScan: jest.fn(),
 }));
 
 describe("lidarrQueueReconciler", () => {
@@ -164,6 +168,51 @@ describe("lidarrQueueReconciler", () => {
         expect(discoverWeeklyService.checkBatchCompletion).toHaveBeenCalledWith(
             "batch-1",
         );
+        expect(requestCoalescedLibraryScan).not.toHaveBeenCalled();
+    });
+
+    it("requests one library scan for imports that sent no webhook", async () => {
+        mockPrisma.downloadJob.findMany.mockResolvedValue([
+            makeJob("first", "download-1", "album-1", {}),
+            makeJob("second", "download-2", "album-2", {}),
+        ]);
+        mockLidarr.isAlbumAvailableInSnapshot.mockReturnValue(true);
+
+        await reconcileWithLidarr({ queue: new Map() } as never);
+
+        expect(requestCoalescedLibraryScan).toHaveBeenCalledTimes(1);
+        expect(requestCoalescedLibraryScan).toHaveBeenCalledWith(
+            null,
+            "lidarr-reconciliation",
+        );
+    });
+
+    it("requests no scan while Lidarr has no files", async () => {
+        mockPrisma.downloadJob.findMany.mockResolvedValue([
+            makeJob("waiting", "download-1", "album-1", {}),
+        ]);
+        mockLidarr.isAlbumAvailableInSnapshot.mockReturnValue(false);
+
+        await reconcileWithLidarr({ queue: new Map() } as never);
+
+        expect(requestCoalescedLibraryScan).not.toHaveBeenCalled();
+    });
+
+    it("keeps the job active for the next cycle when the scan request fails", async () => {
+        mockPrisma.downloadJob.findMany.mockResolvedValue([
+            makeJob("imported", "download-1", "album-1", {}),
+        ]);
+        mockLidarr.isAlbumAvailableInSnapshot.mockReturnValue(true);
+        jest.mocked(requestCoalescedLibraryScan).mockRejectedValueOnce(
+            new Error("redis down"),
+        );
+
+        await expect(
+            reconcileWithLidarr({ queue: new Map() } as never),
+        ).rejects.toThrow("redis down");
+        expect(
+            mockPrisma.downloadJob.updateManyAndReturn,
+        ).not.toHaveBeenCalled();
     });
 
     it("resets the missing counter when the tracked download returns", async () => {
@@ -263,6 +312,7 @@ describe("lidarrQueueReconciler", () => {
                 data: expect.objectContaining({ status: "completed" }),
             }),
         );
+        expect(requestCoalescedLibraryScan).toHaveBeenCalledTimes(1);
     });
 
     it("reports queue-sync write errors", async () => {

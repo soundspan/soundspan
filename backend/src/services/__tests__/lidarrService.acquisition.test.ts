@@ -1,10 +1,8 @@
 import {
     AcquisitionError,
     AcquisitionErrorType,
-    cleanStuckDownloads,
     getQueue,
     getQueueCount,
-    getRecentCompletedDownloads,
     isDownloadActive,
     lidarrService,
     getSystemSettings,
