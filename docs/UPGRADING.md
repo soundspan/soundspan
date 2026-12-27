@@ -158,7 +158,7 @@ work after this upgrade.** Check your `.env` file before you recreate the
 containers:
 
 1. Print the names of your active settings, without their values:
-   `grep -oE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=' .env`
+   `grep -oE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*[=:]' .env`
    Also check the variables that your shell or your deployment tool sets.
 2. Delete or comment out every line without a value that you do not need. Some
    settings reject an empty value and stop the service. Examples are

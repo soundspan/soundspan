@@ -11,7 +11,8 @@
  *
  * The scan sees static names only. It follows the shared Python helpers and
  * names held in a constant of the same file, but not destructured names or names
- * built at run time.
+ * built at run time. It checks which host variable an entry names, not the value
+ * that an unusual expression such as ${NAME:+1} gives.
  *
  * Deliberate gaps belong in env-docs-exceptions.mjs, with a reason.
  */
@@ -96,19 +97,21 @@ const READERS = Object.freeze([
     },
 ]);
 
-// Container names that Compose sets from differently named host variables.
+// Names that Compose sets from a differently named host variable, by container.
 const HOST_ALIASES = Object.freeze({
-    BATCH_SIZE: ["AUDIO_ANALYSIS_BATCH_SIZE"],
-    BRPOP_TIMEOUT: ["AUDIO_BRPOP_TIMEOUT"],
-    DCLAP_IMAGE_VERSION: ["VERSION"],
-    DEBUG: ["YTMUSIC_DEBUG"],
-    MODEL_IDLE_TIMEOUT: [
-        "AUDIO_MODEL_IDLE_TIMEOUT",
-        "DCLAP_MODEL_IDLE_TIMEOUT",
-    ],
-    NUM_WORKERS: ["AUDIO_ANALYSIS_WORKERS"],
-    SLEEP_INTERVAL: ["AUDIO_ANALYSIS_INTERVAL"],
-    THREADS_PER_WORKER: ["AUDIO_ANALYSIS_THREADS_PER_WORKER"],
+    [split("audio-analyzer")]: {
+        BATCH_SIZE: "AUDIO_ANALYSIS_BATCH_SIZE",
+        BRPOP_TIMEOUT: "AUDIO_BRPOP_TIMEOUT",
+        MODEL_IDLE_TIMEOUT: "AUDIO_MODEL_IDLE_TIMEOUT",
+        NUM_WORKERS: "AUDIO_ANALYSIS_WORKERS",
+        SLEEP_INTERVAL: "AUDIO_ANALYSIS_INTERVAL",
+        THREADS_PER_WORKER: "AUDIO_ANALYSIS_THREADS_PER_WORKER",
+    },
+    [split("vibe-provider-dclap")]: {
+        DCLAP_IMAGE_VERSION: "VERSION",
+        MODEL_IDLE_TIMEOUT: "DCLAP_MODEL_IDLE_TIMEOUT",
+    },
+    [split("ytmusic-streamer")]: { DEBUG: "YTMUSIC_DEBUG" },
 });
 
 const EXCLUDED_NAMES = new Set([
@@ -346,10 +349,10 @@ function containerGap(container, blocks, name) {
     );
     if (sources === undefined) return container;
     if (sources.length === 0) return `${container} (fixed)`;
-    const isOwn = [name, ...(HOST_ALIASES[name] ?? [])].some((source) =>
-        sources.includes(source),
-    );
-    return isOwn ? null : `${container} (set from ${sources.join(", ")})`;
+    const expected = HOST_ALIASES[container]?.[name] ?? name;
+    return sources.includes(expected)
+        ? null
+        : `${container} (set from ${sources.join(", ")})`;
 }
 
 /** Settings offered by .env.example that no Compose file takes from the host. */

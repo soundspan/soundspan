@@ -375,15 +375,41 @@ test("requires a browser setting as a build argument, not at run time", () => {
     }
 });
 
+test("accepts a renamed host variable only for its own container", () => {
+    const root = createFixture({
+        ".env.example": "# AUDIO_ANALYSIS_WORKERS=2\n",
+        "docs/ENVIRONMENT_VARIABLES.md":
+            "`audio-analyzer:NUM_WORKERS` `MODEL_IDLE_TIMEOUT`\n",
+        "docker-compose.yml":
+            "services:\n  audio-analyzer:\n    environment:\n      NUM_WORKERS: ${AUDIO_ANALYSIS_WORKERS:-2}\n      MODEL_IDLE_TIMEOUT: ${OTHER_IDLE_TIMEOUT:-300}\n",
+        "docker-compose.aio.yml":
+            "services:\n  soundspan:\n    environment:\n      - NUM_WORKERS\n      - MODEL_IDLE_TIMEOUT\n",
+        "services/audio-analyzer/analyzer.py":
+            'env_int("NUM_WORKERS", 2)\nenv_int("MODEL_IDLE_TIMEOUT", 300)',
+    });
+
+    try {
+        assert.deepEqual(findEnvDocGaps(root), [
+            {
+                locations: ["services/audio-analyzer/analyzer.py:2"],
+                missingSurfaces: [
+                    "docker-compose.yml:audio-analyzer (set from OTHER_IDLE_TIMEOUT)",
+                ],
+                name: "MODEL_IDLE_TIMEOUT",
+            },
+        ]);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test("rejects an .env.example name that Compose sets from another variable", () => {
     const root = createFixture({
-        ".env.example": "# NUM_WORKERS=2\n# AUDIO_ANALYSIS_WORKERS=2\n",
-        "docs/ENVIRONMENT_VARIABLES.md": "`audio-analyzer:NUM_WORKERS`\n",
+        ".env.example": "# WORKERS=2\n# HOST_WORKERS=2\n",
+        "docs/ENVIRONMENT_VARIABLES.md": "",
         "docker-compose.yml":
-            "services:\n  audio-analyzer:\n    environment:\n      NUM_WORKERS: ${AUDIO_ANALYSIS_WORKERS:-2}\n",
-        "docker-compose.aio.yml":
-            "services:\n  soundspan:\n    environment:\n      - NUM_WORKERS=${AUDIO_ANALYSIS_WORKERS:-2}\n",
-        "services/audio-analyzer/analyzer.py": 'env_int("NUM_WORKERS", 2)',
+            "services:\n  api:\n    environment:\n      WORKERS: ${HOST_WORKERS:-2}\n",
+        "docker-compose.aio.yml": "services:\n",
     });
 
     try {
@@ -391,7 +417,7 @@ test("rejects an .env.example name that Compose sets from another variable", () 
             {
                 locations: [".env.example:1"],
                 missingSurfaces: ["Compose host variables"],
-                name: "NUM_WORKERS",
+                name: "WORKERS",
             },
         ]);
     } finally {
