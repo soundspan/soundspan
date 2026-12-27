@@ -7,10 +7,11 @@ import { Prisma } from "@prisma/client";
 import { config } from "../config";
 import { buildCachePath, isPastStaleWindow } from "./cacheHelpers";
 import { safeResolvePath } from "../utils/safeResolvePath";
+import { safeCoverFilename } from "./audiobookCoverProxy";
 import {
-    buildSafeAudiobookCoverUrl,
-    safeCoverFilename,
-} from "./audiobookCoverProxy";
+    resolveAudiobookCoverSource,
+    type AudiobookCoverSource,
+} from "./audiobookCoverSource";
 import { buildSectionsWhenPresent } from "./audiobookSections";
 import {
     AUDIOBOOK_SYNC_CLAIM_KEY,
@@ -773,12 +774,12 @@ export class AudiobookCacheService {
 
         let localCoverPath: string | null = null;
         if (coverUrl) {
-            const fullCoverUrl = await this.getFullCoverUrl(coverUrl);
-            if (fullCoverUrl) {
-                localCoverPath = await this.downloadCover(
-                    book.id,
-                    fullCoverUrl,
-                );
+            const coverSource = await resolveAudiobookCoverSource(
+                book.id,
+                coverUrl,
+            );
+            if (coverSource) {
+                localCoverPath = await this.downloadCover(book.id, coverSource);
             }
         }
 
@@ -838,48 +839,12 @@ export class AudiobookCacheService {
     }
 
     /**
-     * Get the full Audiobookshelf cover URL, confining the path through the
-     * shared cover-path allowlist.
-     */
-    private async getFullCoverUrl(
-        relativePath: string,
-    ): Promise<string | null> {
-        try {
-            const { getSystemSettings } =
-                await import("../utils/systemSettings");
-            const settings = await getSystemSettings();
-
-            if (settings?.audiobookshelfUrl) {
-                const baseUrl = settings.audiobookshelfUrl.replace(/\/$/, "");
-                const coverUrl = buildSafeAudiobookCoverUrl(
-                    relativePath,
-                    baseUrl,
-                );
-                if (!coverUrl) {
-                    logger.warn(
-                        `[AUDIOBOOK] Rejected unsafe cover path: ${relativePath}`,
-                    );
-                }
-                return coverUrl;
-            }
-
-            return null;
-        } catch (error: any) {
-            logger.error(
-                "Failed to get Audiobookshelf base URL:",
-                error.message,
-            );
-            return null;
-        }
-    }
-
-    /**
      * Download a cover image and save it locally
      * Returns null if cover caching is not available (permissions issue)
      */
     private async downloadCover(
         audiobookId: string,
-        coverUrl: string,
+        source: AudiobookCoverSource,
     ): Promise<string | null> {
         // Skip cover download if cache directory is not available
         if (!this.coverCacheAvailable) {
@@ -892,18 +857,9 @@ export class AudiobookCacheService {
         }
 
         try {
-            // Get API key for authentication
-            const { getSystemSettings } =
-                await import("../utils/systemSettings");
-            const settings = await getSystemSettings();
-
-            if (!settings?.audiobookshelfApiKey) {
-                throw new Error("Audiobookshelf API key not configured");
-            }
-
-            const response = await fetch(coverUrl, {
+            const response = await fetch(source.url, {
                 headers: {
-                    Authorization: `Bearer ${settings.audiobookshelfApiKey}`,
+                    Authorization: `Bearer ${source.apiKey}`,
                 },
                 signal: AbortSignal.timeout(15000),
             });
