@@ -95,7 +95,12 @@ describeWithPostgres("migration readiness", () => {
     it("reports a reachable database as ready", async () => {
         const { postgres } =
             await createDependencyReadinessTracker("test").probe(true);
-        expect(postgres).toMatchObject({ ok: true, error: null });
+        // A skipped probe is also ok, but has no latency.
+        expect(postgres).toEqual({
+            ok: true,
+            error: null,
+            latencyMs: expect.any(Number),
+        });
     });
 
     it("accepts a schema without a migration history", async () => {
