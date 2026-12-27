@@ -341,7 +341,8 @@ class RedisRateLimitStore implements ReadableRateLimitStore {
 
     /**
      * Reads a counter without counting a hit. Redis can answer reads while it
-     * rejects writes. Each hit is in Redis or in the fallback, so add them up.
+     * rejects writes, so fallback hits are added. A write that times out can be
+     * in both, which counts that hit twice.
      */
     async get(key: string): Promise<ClientRateLimitInfo | undefined> {
         if (this.windowMs === null) {
