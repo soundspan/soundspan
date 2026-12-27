@@ -245,7 +245,10 @@ describeWithPostgres("Subsonic playlist song indexes", () => {
     });
 
     it("uses one order for reads and removals when positions are equal", async () => {
-        const id = await createPlaylist(["song-a", "song-b", "song-c"], () => 0);
+        const id = await createPlaylist(
+            ["song-a", "song-b", "song-c"],
+            () => 0,
+        );
         const before = await clientSongs(id);
         expect(before).toEqual(["song-c", "song-b", "song-a"]);
 

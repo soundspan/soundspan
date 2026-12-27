@@ -77,7 +77,8 @@ async function seedCatalog(): Promise<void> {
                 duration: 100,
                 fileModified: new Date("2026-08-25T00:00:00.000Z"),
                 fileSize: 1_000,
-                removedAt: albumId === "gone" && trackNo === 1 ? new Date() : null,
+                removedAt:
+                    albumId === "gone" && trackNo === 1 ? new Date() : null,
             })),
         ),
     });

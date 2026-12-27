@@ -266,6 +266,7 @@ Promote a deferred gap to in-scope when at least one of these is true:
 - `getAlbumList` / `getAlbumList2` with `type=highest` sort by the play count of the authenticated user, like `type=frequent`. Ratings have no effect.
 - `getAlbumList` / `getAlbumList2` with `type=random` shuffle the first 500 albums in ID order. In a larger library, the other albums never appear.
 - Playlists contain library songs and songs of linked servers. TIDAL, YouTube Music and removed songs are left out of `entry`, `songCount` and `duration`. A song of an album in the `DISCOVER` location is listed, but `stream` and `download` return error 70 for it.
+- `getCoverArt` for a playlist uses the first cover among its first 10 songs from the library or linked servers. If none of them has a cover, it returns error 70, even when `getPlaylist` includes `coverArt`. Songs in the `DISCOVER` location do not count.
 - `updatePlaylist` reads `songIndexToRemove` as a position in the `entry` list of `getPlaylist`. All indexes of one call refer to the list before the call. An index that is past the end or not a whole number is ignored. Hidden songs are never removed by index and keep their order. `songIdToAdd` skips songs that the playlist already has.
 - `updatePlaylist` ignores `comment` and `public`.
 - `createPlaylist` with a `playlistId` and at least one `songId` replaces all items of the playlist, including the hidden ones.

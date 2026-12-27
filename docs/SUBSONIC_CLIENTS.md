@@ -46,7 +46,7 @@ Verdict legend:
 | Password auth (`p`) | Yes | Expected | Expected | Expected | Expected | Expected |
 | API-key auth | Yes (extension) | Expected | Client N/A | Client N/A | Client N/A | Client N/A |
 | Browse (ID3: artists/albums/songs) | Yes | Verified¹ | Expected | Expected | Expected | Expected |
-| Browse (folder: `getMusicDirectory`) | Yes | Verified¹ | Expected | Expected | Expected | Expected |
+| Browse (folder: `getMusicDirectory`) | Yes | Expected | Expected | Expected | Expected | Expected |
 | Search (`search2`/`search3`, empty-query full sync) | Yes | Verified¹ | Expected | Verified¹ | Expected | Expected |
 | Stream with Range/seek | Yes | Expected | Expected | Expected | Expected | Expected |
 | Transcoding (`maxBitRate`) | Yes (MP3 at 128, 192 or 320 kbps)⁸ | Expected | Expected | Expected | Expected | Expected |
@@ -57,7 +57,7 @@ Verdict legend:
 | Indexed play queue (`…ByIndex`) | Yes (advertised, `currentIndex` contract) | Expected | Client N/A | Client N/A | Client N/A | Client N/A |
 | Bookmarks | Yes | Expected | Client N/A | Expected | Expected | Expected |
 | Lyrics (plain, `getLyrics`) | Yes | Client N/A⁵ | Expected | Expected | Expected | Client N/A |
-| Synced lyrics (`getLyricsBySongId`) | Yes (extension) | Verified¹ | Expected | Client N/A | Client N/A | Client N/A |
+| Synced lyrics (`getLyricsBySongId`) | Yes (extension) | Expected | Expected | Client N/A | Client N/A | Client N/A |
 | ReplayGain over the API | Yes (extension, song objects) | Expected | Expected | Client N/A⁶ | Client N/A | Client N/A⁶ |
 | Last-played dates (`songPlayedDate`/`albumPlayedDate`) | Yes (per-user `played` on songs and albums) | Expected | Client N/A | Client N/A | Client N/A | Client N/A |
 | Offline cache / downloads (`download`) | Yes | Expected | Expected | Expected | Expected | Expected |
