@@ -22,6 +22,7 @@ function databaseFixture() {
             Object.keys(where).length === 2
         )
             return 10;
+        if (where.filePath) return 2;
         if (where.AND) return 6;
         if (where.analysisStatus === "completed") return 4;
         if (where.analysisStatus === "pending") return 3;
@@ -35,7 +36,6 @@ function databaseFixture() {
         $connect: jest.fn(async () => undefined),
         $disconnect: jest.fn(async () => undefined),
         $executeRaw: jest.fn(async () => undefined),
-        $queryRaw: jest.fn(async () => [{ count: BigInt(2) }]),
         $transaction: jest.fn(async (queries: Array<Promise<unknown>>) => {
             return Promise.all(queries);
         }),
@@ -54,6 +54,7 @@ function databaseFixture() {
             update: jest.fn(async () => undefined),
         },
         trackEmbedding: {
+            count: jest.fn(async () => 2),
             deleteMany: jest.fn(async () => ({ count: 0 })),
         },
         enrichmentFailure: {
@@ -319,13 +320,12 @@ describe("enrichment startup and progress", () => {
         expect(progress.audioAnalysis.completed).toBe(4);
         expect(progress.clapEmbeddings.completed).toBe(2);
         expect(progress.coreComplete).toBe(false);
-        const embeddingCountCall = (
-            prisma.$queryRaw as jest.Mock
-        ).mock.calls.find(([query]) =>
-            query.join(" ").includes("FROM track_embeddings te"),
-        );
-        expect(embeddingCountCall?.[0].join(" ")).toContain("te.space_id =");
-        expect(embeddingCountCall?.slice(1)).toContain("space-active");
+        expect(prisma.trackEmbedding.count).toHaveBeenCalledWith({
+            where: {
+                spaceId: "space-active",
+                track: { origin: "LOCAL", removedAt: null },
+            },
+        });
 
         await expect(enrichment.resetArtistsOnly()).resolves.toEqual({
             count: 3,
@@ -342,13 +342,13 @@ describe("enrichment startup and progress", () => {
         (prisma.$transaction as jest.Mock).mockResolvedValue([
             [{ enrichmentStatus: "completed", _count: 1 }],
             3201,
-            [{ count: BigInt(3201) }],
             3201,
             3201,
+            3201,
             0,
             0,
             0,
-            [{ count: BigInt(3200) }],
+            3200,
             0,
             0,
         ]);
@@ -366,13 +366,13 @@ describe("enrichment startup and progress", () => {
         (prisma.$transaction as jest.Mock).mockResolvedValue([
             [{ enrichmentStatus: "completed", _count: 1 }],
             1,
-            [{ count: BigInt(1) }],
             1,
             1,
+            1,
             0,
             0,
             0,
-            [{ count: BigInt(0) }],
+            0,
             0,
             1,
         ]);
@@ -395,13 +395,13 @@ describe("enrichment startup and progress", () => {
             (prisma.$transaction as jest.Mock).mockResolvedValue([
                 [{ enrichmentStatus: "completed", _count: 2 }],
                 10,
-                [{ count: 10n }],
+                10,
                 10,
                 0,
                 10,
                 0,
                 0,
-                [{ count: 0n }],
+                0,
                 0,
                 0,
             ]);
@@ -428,13 +428,13 @@ describe("enrichment startup and progress", () => {
             (prisma.$transaction as jest.Mock).mockResolvedValue([
                 [{ enrichmentStatus: "completed", _count: 1 }],
                 1,
-                [{ count: 1n }],
                 1,
                 1,
+                1,
                 0,
                 0,
                 0,
-                [{ count: 1n }],
+                1,
                 0,
                 0,
             ]);
@@ -871,7 +871,7 @@ describe("enrichment startup and progress", () => {
                 3,
                 2,
                 1,
-                [{ count: BigInt(2) }],
+                2,
                 1,
                 1,
             ]);
@@ -903,7 +903,7 @@ describe("enrichment startup and progress", () => {
                 3,
                 2,
                 1,
-                [{ count: BigInt(2) }],
+                2,
                 1,
                 1,
             ]);
@@ -1211,7 +1211,7 @@ describe("enrichment phases and reruns", () => {
             0,
             0,
             0,
-            [{ count: BigInt(0) }],
+            0,
             0,
             0,
         ]);
@@ -1269,7 +1269,7 @@ describe("enrichment phases and reruns", () => {
                 1,
                 0,
                 0,
-                [{ count: BigInt(0) }],
+                0,
                 0,
                 0,
             ])
@@ -1281,7 +1281,7 @@ describe("enrichment phases and reruns", () => {
                 0,
                 0,
                 0,
-                [{ count: BigInt(1) }],
+                1,
                 0,
                 0,
             ]);
@@ -1752,7 +1752,7 @@ describe("enrichment completion and recovery", () => {
                 1,
                 0,
                 0,
-                [{ count: BigInt(0) }],
+                0,
                 0,
                 0,
             ])
@@ -1764,7 +1764,7 @@ describe("enrichment completion and recovery", () => {
                 0,
                 0,
                 0,
-                [{ count: BigInt(1) }],
+                1,
                 0,
                 0,
             ]);
@@ -1839,7 +1839,7 @@ describe("enrichment completion and recovery", () => {
                 1,
                 0,
                 0,
-                [{ count: BigInt(0) }],
+                0,
                 0,
                 0,
             ])
@@ -1851,7 +1851,7 @@ describe("enrichment completion and recovery", () => {
                 0,
                 0,
                 0,
-                [{ count: BigInt(1) }],
+                1,
                 0,
                 0,
             ]);
@@ -1894,7 +1894,7 @@ describe("enrichment completion and recovery", () => {
                 1,
                 0,
                 0,
-                [{ count: BigInt(0) }],
+                0,
                 0,
                 0,
             ])
@@ -1933,7 +1933,7 @@ describe("enrichment completion and recovery", () => {
                 1,
                 0,
                 0,
-                [{ count: BigInt(0) }],
+                0,
                 0,
                 0,
             ])
@@ -1945,7 +1945,7 @@ describe("enrichment completion and recovery", () => {
                 0,
                 0,
                 0,
-                [{ count: BigInt(1) }],
+                1,
                 0,
                 0,
             ]);
@@ -2068,7 +2068,7 @@ describe("enrichment completion and recovery", () => {
                 1,
                 0,
                 0,
-                [{ count: BigInt(0) }],
+                0,
                 0,
                 0,
             ])
@@ -2081,7 +2081,7 @@ describe("enrichment completion and recovery", () => {
                 1,
                 0,
                 0,
-                [{ count: BigInt(0) }],
+                0,
                 0,
                 0,
             ]);
@@ -2283,7 +2283,7 @@ describe("enrichment completion and recovery", () => {
                 1,
                 0,
                 0,
-                [{ count: BigInt(0) }],
+                0,
                 0,
                 0,
             ])
@@ -2295,7 +2295,7 @@ describe("enrichment completion and recovery", () => {
                 0,
                 0,
                 0,
-                [{ count: BigInt(1) }],
+                1,
                 0,
                 0,
             ]);
@@ -2505,11 +2505,9 @@ describe("enrichment queues and controls", () => {
         (
             vibeAnalysisCleanupService.cleanupStaleProcessing as jest.Mock
         ).mockResolvedValue({ reset: 2 });
-        (prisma.$queryRaw as jest.Mock)
-            .mockResolvedValueOnce([{ count: BigInt(0) }])
-            .mockResolvedValueOnce([{ count: BigInt(0) }])
-            .mockResolvedValueOnce([{ count: BigInt(0) }])
-            .mockResolvedValueOnce([{ count: BigInt(1) }]);
+        (prisma.trackEmbedding.count as jest.Mock)
+            .mockResolvedValueOnce(0)
+            .mockResolvedValueOnce(1);
         (prisma.track.findMany as jest.Mock).mockImplementation(
             async (query?: any) =>
                 query?.where?.OR?.some(
@@ -2812,13 +2810,13 @@ describe("enrichment phase controls and completion", () => {
             (prisma.$transaction as jest.Mock).mockResolvedValue([
                 [{ enrichmentStatus: "completed", _count: 1 }],
                 1,
-                [{ count: 1n }],
                 1,
                 1,
+                1,
                 0,
                 0,
                 0,
-                [{ count: 1n }],
+                1,
                 0,
                 0,
             ]);
@@ -2942,7 +2940,6 @@ describe("enrichment phase controls and completion", () => {
     it("returns zero when vibe rerun finds no missing embedding candidates", async () => {
         const { prisma, getFeatures } = setupUnifiedEnrichmentMocks();
         getFeatures.mockResolvedValueOnce({ vibeEmbeddings: true });
-        (prisma.$queryRaw as jest.Mock).mockResolvedValueOnce([]);
 
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const enrichment = require("../unifiedEnrichment");
@@ -3019,6 +3016,7 @@ describe("enrichment phase controls and completion", () => {
             async (args?: any) => {
                 const where = args?.where;
                 if (!where) return 10;
+                if (where.filePath) return 8;
                 if (where.AND) return 10;
                 if (where.analysisStatus === "completed") return 10;
                 if (where.analysisStatus === "pending") return 0;
@@ -3028,9 +3026,7 @@ describe("enrichment phase controls and completion", () => {
                 return 0;
             },
         );
-        (prisma.$queryRaw as jest.Mock).mockResolvedValue([
-            { count: BigInt(8) },
-        ]);
+        (prisma.trackEmbedding.count as jest.Mock).mockResolvedValue(8);
         (prisma.enrichmentFailure.count as jest.Mock).mockResolvedValue(0);
 
         // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -3147,12 +3143,14 @@ describe("enrichment phase controls and completion", () => {
             },
         );
         (prisma.track.findMany as jest.Mock).mockResolvedValue([]);
-        (prisma.$queryRaw as jest.Mock).mockImplementation(async () => {
-            enrichment.__unifiedEnrichmentTestables.__setRuntimeStateForTests({
-                isPaused: true,
-            });
-            return [];
-        });
+        (prisma.trackEmbedding.count as jest.Mock).mockImplementation(
+            async () => {
+                enrichment.__unifiedEnrichmentTestables.__setRuntimeStateForTests(
+                    { isPaused: true },
+                );
+                return 0;
+            },
+        );
         enrichment.__unifiedEnrichmentTestables.__setRuntimeStateForTests({
             isPaused: false,
             isRunning: false,
@@ -3192,13 +3190,13 @@ describe("enrichment phase controls and completion", () => {
                 (prisma.$transaction as jest.Mock).mockResolvedValue([
                     [{ enrichmentStatus: "completed", _count: 1 }],
                     1,
-                    [{ count: 1n }],
                     1,
                     1,
+                    1,
                     0,
                     0,
                     0,
-                    [{ count: 1n }],
+                    1,
                     0,
                     0,
                 ]);
@@ -3261,13 +3259,13 @@ describe("enrichment phase controls and completion", () => {
         (prisma.$transaction as jest.Mock).mockResolvedValue([
             [{ enrichmentStatus: "completed", _count: 1 }],
             1,
-            [{ count: 1n }],
             1,
             1,
+            1,
             0,
             0,
             0,
-            [{ count: 1n }],
+            1,
             0,
             0,
         ]);
@@ -3311,13 +3309,13 @@ describe("enrichment phase controls and completion", () => {
                     return [
                         [{ enrichmentStatus: "completed", _count: 1 }],
                         1,
-                        [{ count: 1n }],
                         1,
                         1,
+                        1,
                         0,
                         0,
                         0,
-                        [{ count: 1n }],
+                        1,
                         0,
                         0,
                     ];
@@ -3376,13 +3374,13 @@ describe("enrichment phase controls and completion", () => {
                     return [
                         [{ enrichmentStatus: "completed", _count: 1 }],
                         1,
-                        [{ count: 1n }],
                         1,
                         1,
+                        1,
                         0,
                         0,
                         0,
-                        [{ count: 1n }],
+                        1,
                         0,
                         0,
                     ];
@@ -3847,7 +3845,7 @@ describe("enrichment failure details and retries", () => {
             0,
             0,
             0,
-            [{ count: BigInt(1) }],
+            1,
             0,
             0,
         ]);
@@ -3900,7 +3898,7 @@ describe("enrichment failure details and retries", () => {
             0,
             0,
             0,
-            [{ count: BigInt(1) }],
+            1,
             0,
             0,
         ]);
@@ -3960,7 +3958,7 @@ describe("enrichment failure details and retries", () => {
             0,
             0,
             0,
-            [{ count: BigInt(1) }],
+            1,
             0,
             0,
         ]);
@@ -4020,7 +4018,7 @@ describe("enrichment failure details and retries", () => {
             0,
             0,
             0,
-            [{ count: BigInt(1) }],
+            1,
             0,
             0,
         ]);
