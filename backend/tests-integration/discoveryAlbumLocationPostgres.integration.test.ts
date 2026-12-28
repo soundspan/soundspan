@@ -45,7 +45,8 @@ const suite = url && database ? describe : describe.skip;
 const WEEK = new Date("2026-12-21T00:00:00Z");
 
 let root: string;
-let albumTag: string | undefined;
+/** Tags that differ from the folder names. */
+let tags: { artist?: string; album?: string; mbReleaseGroupId?: string };
 
 function mockReadTags(path: string) {
     const [artist, album, title] = relative(root, path).split("/").slice(-3);
@@ -53,8 +54,9 @@ function mockReadTags(path: string) {
         common: {
             title,
             trackNumber: 1,
-            album: albumTag ?? album,
+            album,
             artist,
+            ...tags,
         },
         format: { duration: 180, codec: "FLAC" },
     };
@@ -112,7 +114,7 @@ suite("discovery album location", () => {
 
     beforeEach(async () => {
         root = await mkdtemp(join(tmpdir(), "discovery-location-"));
-        albumTag = undefined;
+        tags = {};
         await prisma.discoveryAlbum.deleteMany();
         await prisma.downloadJob.deleteMany();
         await prisma.discoveryBatch.deleteMany();
@@ -152,7 +154,7 @@ suite("discovery album location", () => {
 
     it("keeps an untagged song when a recommendation has no album title either", async () => {
         const path = "Wet Leg/Wet Leg/05 Song.flac";
-        albumTag = "Unknown Album";
+        tags = { album: "Unknown Album" };
         await addDiscovery("Lana Del Rey", "Unknown Album");
         await addFile(path);
 
@@ -219,6 +221,45 @@ suite("discovery album location", () => {
         await runDataIntegrityCheck();
 
         expect((await songAt(path))?.album.location).toBe("DISCOVER");
+    });
+
+    it.each([
+        [
+            "release group",
+            "Guest/Other Title/01 Song.flac",
+            { mbReleaseGroupId: "rg-Broods-Evergreen" },
+        ],
+        [
+            "title and artist folder",
+            "Broods/Evergreen/01 Song.flac",
+            { artist: "Guest" },
+        ],
+        [
+            "artist while the library has no other album",
+            "Broods/Conscious/01 Song.flac",
+            {},
+        ],
+    ])("finds a download by its %s", async (_proof, path, fileTags) => {
+        tags = fileTags;
+        await addDiscovery("Broods", "Evergreen", 7);
+        await addFile(path);
+
+        await scan();
+
+        expect((await songAt(path))?.album.location).toBe("DISCOVER");
+    });
+
+    it("puts new music into the library when the library has the downloaded artist", async () => {
+        const owned = "Broods/Conscious/01 Song.flac";
+        const added = "Broods/Space Island/01 Song.flac";
+        await addFile(owned);
+        await scan();
+        await addDiscovery("Broods", "Evergreen", 7);
+        await addFile(added);
+
+        await scan();
+
+        expect((await songAt(added))?.album.location).toBe("LIBRARY");
     });
 
     it("keeps a download in discovery until its playlist exists", async () => {

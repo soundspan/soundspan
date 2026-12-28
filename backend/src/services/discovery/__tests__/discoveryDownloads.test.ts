@@ -1,9 +1,6 @@
-const discoveryAlbum = { findFirst: jest.fn() };
-const album = { findFirst: jest.fn() };
-jest.mock("../../../utils/db", () => ({ prisma: { discoveryAlbum, album } }));
+jest.mock("../../../utils/db", () => ({ prisma: {} }));
 
 import {
-    isDiscoveryDownload,
     isDiscoveryPath,
     matchesDiscoveryJob,
     normalizeDiscoveryName,
@@ -95,78 +92,5 @@ describe("matchesDiscoveryJob", () => {
         ],
     ])("rejects %s", (_name, scanned, other) => {
         expect(matchesDiscoveryJob(scanned, [other])).toBe(false);
-    });
-});
-
-describe("isDiscoveryDownload", () => {
-    beforeEach(() => {
-        discoveryAlbum.findFirst.mockReset().mockResolvedValue(null);
-        album.findFirst.mockReset().mockResolvedValue(null);
-    });
-
-    it("needs the release group, or the title and an artist, of a downloaded album", async () => {
-        discoveryAlbum.findFirst.mockResolvedValueOnce({ id: "download" });
-
-        await expect(
-            isDiscoveryDownload(
-                {
-                    ...release("Guest", "Album", "Artist/Album"),
-                    albumMbid: "rg-album",
-                },
-                [],
-            ),
-        ).resolves.toBe(true);
-
-        const { where } = discoveryAlbum.findFirst.mock.calls[0][0];
-        expect(where).toMatchObject({
-            lidarrAlbumId: { not: null },
-            status: { in: ["ACTIVE", "LIKED"] },
-        });
-        const [byRelease, byName] = where.OR;
-        expect(byRelease).toEqual({ rgMbid: "rg-album" });
-        expect(byName.albumTitle).toEqual({
-            equals: "Album",
-            mode: "insensitive",
-        });
-        expect(
-            byName.OR.map(
-                (option: { artistName: { equals: string } }) =>
-                    option.artistName.equals,
-            ),
-        ).toEqual(["Guest", "Artist", "Album"]);
-    });
-
-    it.each([
-        ["accepts", null, true],
-        ["rejects", { id: "library-album" }, false],
-    ])(
-        "%s other music of a downloaded artist by what the library has",
-        async (_verb, libraryAlbum, expected) => {
-            discoveryAlbum.findFirst
-                .mockResolvedValueOnce(null)
-                .mockResolvedValueOnce({ id: "download" });
-            album.findFirst.mockResolvedValueOnce(libraryAlbum);
-
-            await expect(
-                isDiscoveryDownload(release("Artist", "Other"), []),
-            ).resolves.toBe(expected);
-            expect(
-                discoveryAlbum.findFirst.mock.calls[1][0].where,
-            ).toMatchObject({ lidarrAlbumId: { not: null } });
-        },
-    );
-
-    it("rejects music that no download explains", async () => {
-        await expect(
-            isDiscoveryDownload(release("Artist", "Album"), []),
-        ).resolves.toBe(false);
-        expect(album.findFirst).not.toHaveBeenCalled();
-    });
-
-    it("rejects a release without a name before it asks the database", async () => {
-        await expect(
-            isDiscoveryDownload(release("", "Album"), []),
-        ).resolves.toBe(false);
-        expect(discoveryAlbum.findFirst).not.toHaveBeenCalled();
     });
 });

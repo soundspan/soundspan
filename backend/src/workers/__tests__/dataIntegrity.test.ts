@@ -352,16 +352,6 @@ describe("dataIntegrity worker", () => {
             expect.objectContaining({ releasedAlbums: 1 }),
         );
 
-        expect(prisma.album.findMany.mock.calls[0][0].where).toEqual({
-            location: "DISCOVER",
-            tracks: {
-                some: { origin: "LOCAL", removedAt: null },
-                none: { OR: expect.any(Array) },
-            },
-        });
-        expect(prisma.discoveryAlbum.findMany.mock.calls[0][0].where).toEqual(
-            expect.objectContaining({ lidarrAlbumId: { not: null } }),
-        );
         expect(promoteAlbumOwnership.mock.calls).toEqual([
             [prisma, album, "native_scan"],
         ]);
