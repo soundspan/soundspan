@@ -86,6 +86,22 @@ export const requiredJourneys = [
         ],
     ],
     [
+        "required/windowButtons.journey.ts",
+        "Desktop window buttons",
+        [
+            "the top bar sits below window buttons on the right",
+            "the top bar sits below window buttons on the left",
+            "the top bar clears the window buttons at any text size",
+            "a browser tab keeps its layout and has no drag area",
+            "the skip link and a toast stay below the window buttons",
+            "menus, panels and dialogs open below the window buttons",
+            "the full-screen player opens below the window buttons",
+            "stream info stays below the window buttons in a short window",
+            "the full-screen Vibe map opens below the window buttons",
+            "the login page moves the window",
+        ],
+    ],
+    [
         "playerLayout.spec.ts",
         "Player layout",
         [

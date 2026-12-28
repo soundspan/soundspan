@@ -121,7 +121,8 @@ export function MobileSidebar({
             <div
                 className="fixed inset-y-0 left-0 w-[280px] bg-surface z-50 flex flex-col overflow-hidden transform transition-transform border-r border-white/[0.06] z-100"
                 style={{
-                    paddingTop: "env(safe-area-inset-top)",
+                    paddingTop:
+                        "max(env(safe-area-inset-top, 0px), var(--titlebar-height))",
                 }}
             >
                 {/* Header */}

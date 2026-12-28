@@ -102,7 +102,7 @@ export function Modal({
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 z-[10010] flex items-center justify-center p-4 bg-black/60 ">
+        <div className="fixed inset-0 z-[10010] flex items-center justify-center p-4 pt-[max(1rem,var(--titlebar-height))] bg-black/60 ">
             <div
                 ref={dialogRef}
                 role="dialog"

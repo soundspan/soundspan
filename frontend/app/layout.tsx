@@ -82,6 +82,7 @@ export default async function RootLayout({
                 style={{ fontFamily: "var(--font-montserrat)" }}
             >
                 <Script src="/runtime-config" strategy="beforeInteractive" />
+                <div className="titlebar-strip" aria-hidden="true" />
                 <GlobalErrorBoundary>
                     <AuthProvider>
                         <ServiceWorkerRegistration />
@@ -105,6 +106,10 @@ export default async function RootLayout({
                 <Toaster
                     theme="dark"
                     position="top-right"
+                    offset={{ top: "calc(24px + var(--titlebar-height))" }}
+                    mobileOffset={{
+                        top: "calc(16px + var(--titlebar-height))",
+                    }}
                     toastOptions={{ style: { zIndex: 10020 } }}
                 />
             </body>

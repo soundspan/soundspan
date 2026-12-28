@@ -319,7 +319,10 @@ function OverlayFrame({ onToggle, isOpen, children }: FrameProps) {
             />
             <div
                 className="fixed inset-y-0 right-0 w-full max-w-md bg-surface z-[101] flex flex-col"
-                style={{ paddingTop: "env(safe-area-inset-top)" }}
+                style={{
+                    paddingTop:
+                        "max(env(safe-area-inset-top, 0px), var(--titlebar-height))",
+                }}
             >
                 <PanelHeader overlay onToggle={onToggle} />
                 {children}

@@ -17,7 +17,7 @@ export function VibeMapView({
     containerRef: RefObject<HTMLDivElement | null>;
 }) {
     const className = model.shell.fullscreen
-        ? "fixed inset-0 z-[10005] bg-surface overflow-hidden"
+        ? "fixed inset-0 z-[10005] bg-surface overflow-hidden border-t-[length:var(--titlebar-height)] border-surface"
         : "relative w-full h-full overflow-hidden";
     const bottomInset = model.shell.fullscreen
         ? 0

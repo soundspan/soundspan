@@ -273,7 +273,7 @@ export function MetadataEditor({
 
             {/* Modal */}
             {isOpen && (
-                <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+                <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4 pt-[max(1rem,var(--titlebar-height))]">
                     <div className="bg-surface-sunken rounded-lg max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col">
                         {/* Header */}
                         <div className="flex items-center justify-between p-6 border-b border-white/10">

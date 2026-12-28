@@ -109,10 +109,10 @@ export function TopBar({ isActivityPanelOpen = false }: TopBarProps = {}) {
         <header
             className="fixed top-0 left-0 right-0 bg-black flex items-center px-3 z-50"
             style={{
-                height: isMobileOrTablet ? "58px" : "64px",
+                height: `calc(${isMobileOrTablet ? 58 : 64}px + var(--titlebar-offset))`,
                 paddingTop: isMobileOrTablet
-                    ? "env(safe-area-inset-top)"
-                    : undefined,
+                    ? "max(env(safe-area-inset-top, 0px), var(--titlebar-offset))"
+                    : "var(--titlebar-offset)",
             }}
         >
             {/* Mobile/Tablet Layout: Hamburger + Home + Search + Bell */}

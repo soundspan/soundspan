@@ -338,7 +338,10 @@ export function OverlayPlayer() {
             <div
                 inert={isMobileOrTablet && isDrawerOpen}
                 className="flex-shrink-0 px-4 pt-3 pb-2 touch-none"
-                style={{ paddingTop: "calc(12px + env(safe-area-inset-top))" }}
+                style={{
+                    paddingTop:
+                        "calc(12px + max(env(safe-area-inset-top, 0px), var(--titlebar-height)))",
+                }}
                 onTouchStart={
                     isMobileOrTablet
                         ? overlayHeaderHandlers.onTouchStart
@@ -908,7 +911,7 @@ export function OverlayPlayer() {
                                             className="border-b border-white/[0.08] px-3 pb-2"
                                             style={{
                                                 paddingTop:
-                                                    "calc(10px + env(safe-area-inset-top))",
+                                                    "calc(10px + max(env(safe-area-inset-top, 0px), var(--titlebar-height)))",
                                             }}
                                         >
                                             <div className="mb-1 flex items-center gap-3 px-1 py-1.5">

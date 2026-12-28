@@ -121,7 +121,7 @@ export function AuthenticatedLayout({ children }: { children: ReactNode }) {
                 <PlayerModeWrapper>
                     <a
                         href="#main-content"
-                        className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-[100] focus:px-4 focus:py-2 focus:bg-white focus:text-black focus:rounded-lg focus:font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        className="sr-only focus:not-sr-only focus:absolute focus:top-[calc(1rem+var(--titlebar-height))] focus:left-4 focus:z-[100] focus:px-4 focus:py-2 focus:bg-white focus:text-black focus:rounded-lg focus:font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                         Skip to main content
                     </a>
@@ -149,7 +149,7 @@ export function AuthenticatedLayout({ children }: { children: ReactNode }) {
                                 className="flex-1 bg-gradient-to-b from-surface-hover via-black to-black mx-2 mb-2 rounded-lg overflow-y-auto relative focus:outline-none"
                                 style={{
                                     marginTop:
-                                        "calc(58px + env(safe-area-inset-top, 0px))",
+                                        "calc(58px + env(safe-area-inset-top, 0px) + var(--titlebar-offset))",
                                     marginBottom:
                                         "calc(56px + env(safe-area-inset-bottom, 0px) + 8px)",
                                 }}
@@ -176,13 +176,15 @@ export function AuthenticatedLayout({ children }: { children: ReactNode }) {
             <PlayerModeWrapper>
                 <a
                     href="#main-content"
-                    className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-[100] focus:px-4 focus:py-2 focus:bg-white focus:text-black focus:rounded-lg focus:font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="sr-only focus:not-sr-only focus:absolute focus:top-[calc(1rem+var(--titlebar-height))] focus:left-4 focus:z-[100] focus:px-4 focus:py-2 focus:bg-white focus:text-black focus:rounded-lg focus:font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                     Skip to main content
                 </a>
                 <div
                     className="h-screen bg-black overflow-hidden flex flex-col"
-                    style={{ paddingTop: "64px" }}
+                    style={{
+                        paddingTop: "calc(64px + var(--titlebar-offset))",
+                    }}
                 >
                     <MediaControlsHandler />
                     <TopBar isActivityPanelOpen={activityPanel.isOpen} />

@@ -534,7 +534,7 @@ export default function SharePage() {
 
     return (
         <>
-            <main className="h-screen overflow-hidden bg-gradient-to-b from-[#1a1a2e] via-[#121218] to-[#000000] text-white">
+            <main className="h-screen overflow-hidden pt-[var(--titlebar-height)] bg-gradient-to-b from-[#1a1a2e] via-[#121218] to-[#000000] text-white">
                 <div className="flex h-full flex-col md:flex-row">
                     <div className="flex flex-col items-center justify-center overflow-y-auto px-8 py-12 md:h-full md:w-1/2 md:pl-12 md:pr-6">
                         {data.resourceType === "track" ? (
