@@ -7,7 +7,7 @@ import {
 import { shuffleArray } from "../../utils/shuffle";
 import { discoveryBatchLogger, discoverySeeding } from "../discovery";
 import { discoveryTrackFileSnapshot, discoverWeeklyPrisma } from "./state";
-import { getTierFromSimilarity } from "./helpers";
+import { findAlbumJob, getTierFromSimilarity } from "./helpers";
 import { LidarrCleanupService } from "./lidarrCleanup";
 
 /** Owns final playlist creation and post-scan reconciliation. */
@@ -441,27 +441,7 @@ export class PlaylistPersistenceService extends LidarrCleanupService {
                     let discoveryAlbumId = createdAlbums.get(albumKey);
 
                     if (!discoveryAlbumId) {
-                        // Find the job for this album by artist+album name (case-insensitive)
-                        const job = completedJobs.find((j) => {
-                            const metadata = j.metadata as any;
-                            const jobArtist = (metadata?.artistName || "")
-                                .toLowerCase()
-                                .trim();
-                            const jobAlbum = (metadata?.albumTitle || "")
-                                .toLowerCase()
-                                .trim();
-                            const trackArtist = track.album.artist.name
-                                .toLowerCase()
-                                .trim();
-                            const trackAlbum = track.album.title
-                                .toLowerCase()
-                                .trim();
-                            return (
-                                jobArtist === trackArtist &&
-                                jobAlbum === trackAlbum
-                            );
-                        });
-
+                        const job = findAlbumJob(completedJobs, track.album);
                         const metadata = job?.metadata as any;
 
                         // Use upsert to handle regeneration (records may already exist)
