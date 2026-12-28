@@ -38,7 +38,7 @@ export function RestartModal({
             />
 
             {/* Modal */}
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pt-[max(1rem,var(--titlebar-height))]">
                 <div className="bg-[#111] border border-surface-active rounded-lg shadow-2xl max-w-md w-full">
                     {/* Header */}
                     <div className="flex items-center justify-between p-6 border-b border-surface-active">

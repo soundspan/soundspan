@@ -165,8 +165,8 @@ function StreamDetails({
     // The transformed mini-player bar contains the fixed panel at every width.
     const placement =
         size === "mini"
-            ? "fixed inset-x-0 mx-auto max-h-[calc(100dvh-9rem-env(safe-area-inset-bottom,0px))]"
-            : "absolute left-1/2 -translate-x-1/2 max-h-[calc(100dvh-7rem)]";
+            ? "fixed inset-x-0 mx-auto max-h-[calc(100dvh-9rem-env(safe-area-inset-bottom,0px)-var(--titlebar-height))]"
+            : "absolute left-1/2 -translate-x-1/2 max-h-[calc(100dvh-7rem-var(--titlebar-height))]";
     return (
         <section
             id={id}

@@ -151,7 +151,7 @@ export function PlaylistSelector({
 
     return (
         <div
-            className="fixed inset-0 bg-black/80  flex items-center justify-center z-50 p-4"
+            className="fixed inset-0 bg-black/80  flex items-center justify-center z-50 p-4 pt-[max(1rem,var(--titlebar-height))]"
             onClick={onClose}
         >
             <div

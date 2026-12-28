@@ -104,7 +104,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
             {/* Toast Container */}
             <div
-                className="fixed top-4 right-4 z-[100] space-y-2 max-w-sm w-full px-4 md:px-0"
+                className="fixed top-[calc(1rem+var(--titlebar-height))] right-4 z-[100] space-y-2 max-w-sm w-full px-4 md:px-0"
                 aria-live="polite"
                 aria-atomic="false"
             >

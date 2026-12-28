@@ -230,6 +230,12 @@ A reload keeps shuffle on and keeps the shuffled order. A queue that the server 
 
 Soundspan leaves browser playback entries without an account untouched. It cannot restore an unsynced queue from those entries. Account separation in the player does not encrypt browser storage. Use separate browser profiles to keep locally saved data private from other people who use the device.
 
+## Desktop App Window
+
+Install soundspan from Chrome or Edge on a computer to open it in its own window. The browser shows its title bar at first. Click the arrow beside the window buttons to hide the title bar and give soundspan that space. Click it again to bring the title bar back.
+
+To move the window with the title bar hidden, drag the empty space at the top, beside the window buttons.
+
 ## Continue From Another Device
 
 WARNING: Continuing replaces the queue on the second device. Nothing changes until you confirm.

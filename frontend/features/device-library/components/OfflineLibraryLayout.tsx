@@ -28,7 +28,10 @@ export function OfflineLibraryLayout() {
             <div
                 className="flex h-screen flex-col overflow-hidden bg-black"
                 onClickCapture={keepOfflinePage}
-                style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+                style={{
+                    paddingTop:
+                        "max(env(safe-area-inset-top, 0px), var(--titlebar-height))",
+                }}
             >
                 <MediaControlsHandler />
                 <main

@@ -173,7 +173,7 @@ export function DownloadNotifications() {
         return (
             <div
                 ref={containerRef}
-                className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-auto max-w-[90vw]"
+                className="fixed top-[calc(5rem+var(--titlebar-offset))] left-1/2 -translate-x-1/2 z-50 w-auto max-w-[90vw]"
             >
                 <div className="bg-surface-hover/95 backdrop-blur-xl border border-white/10 rounded-xl shadow-2xl overflow-hidden">
                     {/* Compact Header */}
