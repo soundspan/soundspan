@@ -116,6 +116,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/audioStreaming.ts` | Local and peer playback, bounded FFmpeg execution and byte ranges |
 | `backend/src/services/backup/` | Whole-database backup export and fresh-install restore: archive format, key wrapping, catalog introspection, upload staging, schema reset, migration replay, data load, credential re-encryption, and restart/in-progress barriers |
 | `backend/src/services/browseImageCache.ts` | Core |
+| `backend/src/services/browseImageCacheQuota.ts` | Limits, least-recently-used eviction and cleanup of the browse image directory, which several backend processes can share |
 | `backend/src/services/cacheHelpers.ts` | Core |
 | `backend/src/services/coalescedLibraryScan.ts` | Deployment-wide full-library scan coalescing and follow-up admission |
 | `backend/src/services/coverArt.ts` | Core |
