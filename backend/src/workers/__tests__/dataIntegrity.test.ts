@@ -92,15 +92,7 @@ describe("dataIntegrity worker", () => {
             track: {
                 deleteMany: jest.fn(async () => ({ count: 0 })),
             },
-            $transaction: jest.fn(
-                async (run: (transaction: unknown) => unknown) => run(prisma),
-            ),
         };
-        const promoteAlbumOwnership = jest.fn(async () => undefined);
-        const updateArtistCountsInBatches = jest.fn(async () => ({
-            updated: 0,
-            failed: 0,
-        }));
 
         jest.doMock("../../utils/logger", () => ({ logger }));
         jest.doMock("../../utils/db", () => ({ prisma }));
@@ -109,10 +101,10 @@ describe("dataIntegrity worker", () => {
         }));
         jest.doMock("../../services/albumOwnershipPromotion", () => ({
             DISCOVERY_LIKED_OWNERSHIP_SOURCE: "discovery_liked",
-            promoteAlbumOwnership,
+            promoteAlbumOwnership: jest.fn(),
         }));
         jest.doMock("../../services/artistCountsService", () => ({
-            updateArtistCountsInBatches,
+            updateArtistCountsInBatches: jest.fn(),
         }));
         jest.doMock("../../services/libraryOrphanCleanup", () => ({
             cleanupOrphanedLibraryEntities,
@@ -133,8 +125,6 @@ describe("dataIntegrity worker", () => {
             prisma,
             logger,
             cleanupOrphanedLibraryEntities,
-            promoteAlbumOwnership,
-            updateArtistCountsInBatches,
         };
     }
 
@@ -319,44 +309,6 @@ describe("dataIntegrity worker", () => {
         expect(cleanupOrphanedLibraryEntities).toHaveBeenCalledWith(
             expect.any(Date),
         );
-    });
-
-    it("returns albums without a download to the library and keeps their songs", async () => {
-        const {
-            module,
-            prisma,
-            promoteAlbumOwnership,
-            updateArtistCountsInBatches,
-        } = loadDataIntegrity();
-        const album = {
-            id: "discover-album-1",
-            title: "Greatest Hits",
-            rgMbid: "rg-hits",
-            artistId: "artist-1",
-            artist: { name: "Library Artist", mbid: null },
-        };
-        const moved = {
-            ...album,
-            id: "discover-album-2",
-            artistId: "artist-2",
-        };
-        prisma.album.findMany
-            .mockReset()
-            .mockResolvedValueOnce([album, moved]) // discover albums
-            .mockResolvedValue([]); // library albums
-        prisma.album.updateMany
-            .mockResolvedValueOnce({ count: 1 })
-            .mockResolvedValueOnce({ count: 0 }); // a scan was faster
-
-        await expect(module.runDataIntegrityCheck()).resolves.toEqual(
-            expect.objectContaining({ releasedAlbums: 1 }),
-        );
-
-        expect(promoteAlbumOwnership.mock.calls).toEqual([
-            [prisma, album, "native_scan"],
-        ]);
-        expect(updateArtistCountsInBatches).toHaveBeenCalledWith(["artist-1"]);
-        expect(prisma.track.deleteMany).not.toHaveBeenCalled();
     });
 
     it("keeps an album in discovery when its job started during the check", async () => {

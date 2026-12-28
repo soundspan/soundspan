@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import type { Client } from "pg";
+import { Client } from "pg";
 import { MusicScannerService } from "../src/services/musicScanner";
 import { prisma } from "../src/utils/db";
 import { runDataIntegrityCheck } from "../src/workers/dataIntegrity";
@@ -101,12 +101,40 @@ async function addDiscovery(
     });
 }
 
+/** A library song in the state that older versions left behind. */
+async function addWronglyMarkedSong(path: string) {
+    await addFile(path);
+    await scan();
+    const { id, album } = (await songAt(path))!;
+    await prisma.ownedAlbum.deleteMany();
+    await prisma.album.update({
+        where: { id: album.id },
+        data: { location: "DISCOVER" },
+    });
+    return { id, albumId: album.id };
+}
+
+async function waitForBlockedUpdate(database: Client): Promise<void> {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+        const { rowCount } = await database.query(
+            `SELECT 1 FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        if (rowCount) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error("The data check did not wait for the album");
+}
+
 suite("discovery album location", () => {
     let admin: Client;
+    let other: Client;
 
     beforeAll(async () => {
         admin = await createScaleDatabase(url!, database!);
         await applyScaleMigrations(process.env.DATABASE_URL!);
+        other = new Client({ connectionString: process.env.DATABASE_URL });
+        await other.connect();
         await prisma.user.create({
             data: { id: "listener", username: "listener", passwordHash: "x" },
         });
@@ -128,6 +156,7 @@ suite("discovery album location", () => {
 
     afterAll(async () => {
         await prisma.$disconnect();
+        await other?.end();
         if (admin) await dropScaleDatabase(admin, database!);
     });
 
@@ -179,14 +208,7 @@ suite("discovery album location", () => {
 
     it("returns an album that an older version marked as discovery", async () => {
         const path = "Masta Killa/Balance/01 Song.flac";
-        await addFile(path);
-        await scan();
-        const { id, album } = (await songAt(path))!;
-        await prisma.ownedAlbum.deleteMany();
-        await prisma.album.update({
-            where: { id: album.id },
-            data: { location: "DISCOVER" },
-        });
+        const { id } = await addWronglyMarkedSong(path);
         await addDiscovery("Van Halen", "Balance");
 
         await expect(runDataIntegrityCheck()).resolves.toMatchObject({
@@ -209,6 +231,50 @@ suite("discovery album location", () => {
         await expect(runDataIntegrityCheck()).resolves.toMatchObject({
             releasedAlbums: 0,
             mislocatedAlbums: 0,
+        });
+    });
+
+    it("leaves an album alone that another connection moves first", async () => {
+        const path = "Masta Killa/Balance/01 Song.flac";
+        const { albumId } = await addWronglyMarkedSong(path);
+        await other.query("BEGIN");
+        await other.query(
+            `UPDATE "Album" SET location = 'LIBRARY' WHERE id = $1`,
+            [albumId],
+        );
+
+        const check = runDataIntegrityCheck();
+        try {
+            await waitForBlockedUpdate(other);
+        } finally {
+            await other.query("COMMIT");
+        }
+
+        await expect(check).resolves.toMatchObject({ releasedAlbums: 0 });
+        await expect(prisma.ownedAlbum.count()).resolves.toBe(0);
+    });
+
+    it("moves an album and its ownership together or not at all", async () => {
+        const path = "Masta Killa/Balance/01 Song.flac";
+        await addWronglyMarkedSong(path);
+        await other.query(
+            `ALTER TABLE "OwnedAlbum"
+             ADD CONSTRAINT reject_ownership CHECK (source <> 'native_scan')`,
+        );
+
+        try {
+            await expect(runDataIntegrityCheck()).rejects.toThrow(
+                "reject_ownership",
+            );
+        } finally {
+            await other.query(
+                `ALTER TABLE "OwnedAlbum" DROP CONSTRAINT reject_ownership`,
+            );
+        }
+
+        expect((await songAt(path))?.album).toMatchObject({
+            location: "DISCOVER",
+            ownedBy: [],
         });
     });
 
