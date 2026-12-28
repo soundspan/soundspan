@@ -620,7 +620,7 @@ docker-compose files.
 | Job                                         | Schedule                 | Purpose                                                                                      |
 | ------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------- |
 | Library scan (`library-auto-sync`) | Hourly, no startup run | Queues a full scan of the music folder while `Auto sync library` is on. Skips its turn when another full scan waits or runs. |
-| Data integrity check (`data-integrity-check`) | Startup and daily repeat | Removes expired discovery exclusions, orphaned discovery, album and artist rows and old download jobs, and merges duplicate artists. |
+| Data integrity check (`data-integrity-check`) | Startup and daily repeat | Removes expired discovery exclusions, orphaned discovery, album and artist rows and old download jobs, and merges duplicate artists. Returns albums that Discover Weekly did not download to the library. Never removes songs. |
 | Catalog retention (`catalog-retention-sweep`) | Startup and hourly repeat | Deletes unused catalog albums after `CATALOG_RETENTION_DAYS` (default `180`). |
 | Audio hash backfill (`track-audio-hash-backfill`) | Startup one-shot         | Fills missing durable audio hashes in bounded pages without blocking startup.                |
 | Loudness backfill (`track-loudness-backfill`) | Startup, then every six hours | Queues loudness measurement for tracks that have none, in batches of `LOUDNESS_BACKFILL_BATCH_SIZE`. |

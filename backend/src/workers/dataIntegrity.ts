@@ -4,10 +4,11 @@
  * Periodic cleanup to maintain database health:
  * 1. Remove expired DiscoverExclusion records
  * 2. Clean up orphaned DiscoveryTrack records
- * 3. Clean up orphaned Album records (DISCOVER location with no DiscoveryAlbum)
- * 4. Consolidate duplicate artists (temp MBID vs real MBID)
- * 5. Clean up orphaned artists (no albums)
- * 6. Clean up old completed/failed DownloadJob records
+ * 3. Return albums that Discover Weekly did not download to the library
+ * 4. Move downloaded discovery albums out of the library
+ * 5. Consolidate duplicate artists (temp MBID vs real MBID)
+ * 6. Clean up orphaned albums and artists (no songs, no albums)
+ * 7. Clean up old completed/failed DownloadJob records
  */
 
 import { logger } from "../utils/logger";
@@ -16,19 +17,26 @@ import type { Prisma } from "@prisma/client";
 import { withPrismaRetry } from "../utils/prismaRetry";
 import { config } from "../config";
 import { cleanupOrphanedLibraryEntities } from "../services/libraryOrphanCleanup";
-import { DISCOVERY_LIKED_OWNERSHIP_SOURCE } from "../services/albumOwnershipPromotion";
 import {
-    albumOrphanRetentionGuardWhere,
+    DISCOVERY_LIKED_OWNERSHIP_SOURCE,
+    promoteAlbumOwnership,
+} from "../services/albumOwnershipPromotion";
+import { updateArtistCountsInBatches } from "../services/artistCountsService";
+import {
+    DISCOVERY_FOLDER_TRACK_WHERE,
+    DOWNLOADED_DISCOVERY_ALBUM_WHERE,
+} from "../services/discovery/discoveryDownloads";
+import {
     artistOrphanRetentionGuardWhere,
-    discoveryAlbumOrphanRetentionGuardWhere,
     providerTrackRetentionCutoff,
 } from "../services/providerTrackRetention";
+import { ENRICHABLE_TRACK_WHERE } from "../utils/librarySorting";
 import {
     addDiscoveryAlbumMarkers,
     addDownloadJobMarkers,
     createDiscoveryMarkers,
     findMislocatedAlbums,
-    findUnprotectedDiscoverAlbumIds,
+    findReleasableAlbums,
     type AlbumCandidate,
     type DiscoveryMarkers,
 } from "./dataIntegrityBatches";
@@ -41,6 +49,7 @@ const log = logger.child("DataIntegrity");
 interface IntegrityReport {
     expiredExclusions: number;
     orphanedDiscoveryTracks: number;
+    releasedAlbums: number;
     mislocatedAlbums: number;
     orphanedAlbums: number;
     consolidatedArtists: number;
@@ -91,14 +100,20 @@ async function removeExpiredRows(
     report.orphanedDiscoveryTracks = tracks.count;
 }
 
-async function findDiscoveryReferences(albums: AlbumCandidate[]) {
+async function findDownloadReferences(albums: AlbumCandidate[]) {
     return withPrismaRetry(
         "runDataIntegrityCheck.discoveryAlbum.findMany.activeBatch",
         () =>
             prisma.discoveryAlbum.findMany({
                 where: {
+                    ...DOWNLOADED_DISCOVERY_ALBUM_WHERE,
                     status: { in: ["ACTIVE", "LIKED", "MOVED"] },
                     OR: [
+                        {
+                            catalogAlbumId: {
+                                in: albums.map((album) => album.id),
+                            },
+                        },
                         { rgMbid: { in: albums.map((album) => album.rgMbid) } },
                         ...albums.map((album) => ({
                             albumTitle: {
@@ -112,38 +127,78 @@ async function findDiscoveryReferences(albums: AlbumCandidate[]) {
                         })),
                     ],
                 },
-                select: { rgMbid: true, albumTitle: true, artistName: true },
-            }),
-    );
-}
-
-async function findOwnedReferences(albums: AlbumCandidate[]) {
-    return withPrismaRetry(
-        "runDataIntegrityCheck.ownedAlbum.findMany.batch",
-        () =>
-            prisma.ownedAlbum.findMany({
-                where: {
-                    OR: albums.map((album) => ({
-                        artistId: album.artistId,
-                        rgMbid: album.rgMbid,
-                    })),
+                select: {
+                    catalogAlbumId: true,
+                    rgMbid: true,
+                    albumTitle: true,
+                    artistName: true,
                 },
-                select: { artistId: true, rgMbid: true },
             }),
     );
 }
 
-async function removeOrphanedDiscoverTracks(
-    albumRetentionWhere: Prisma.AlbumWhereInput,
-    cutoff: Date,
-): Promise<void> {
+/** Discovery albums with songs on disk, outside the discovery folders. */
+const RELEASE_CANDIDATE_WHERE = {
+    location: "DISCOVER",
+    tracks: {
+        some: ENRICHABLE_TRACK_WHERE,
+        none: DISCOVERY_FOLDER_TRACK_WHERE,
+    },
+} satisfies Prisma.AlbumWhereInput;
+
+/** Makes one album a library album, unless something else moved it first. */
+async function releaseAlbum(album: AlbumCandidate): Promise<boolean> {
+    return withPrismaRetry("runDataIntegrityCheck.releaseAlbum", () =>
+        prisma.$transaction(async (transaction) => {
+            const claimed = await transaction.album.updateMany({
+                where: {
+                    ...RELEASE_CANDIDATE_WHERE,
+                    id: album.id,
+                    artistId: album.artistId,
+                    rgMbid: album.rgMbid,
+                },
+                data: { location: "LIBRARY" },
+            });
+            if (claimed.count === 0) return false;
+            await promoteAlbumOwnership(transaction, album, "native_scan");
+            return true;
+        }),
+    );
+}
+
+/**
+ * Reads the jobs and downloads after the albums. A download that a scan just
+ * imported has its job by then.
+ */
+async function releaseBatch(albums: AlbumCandidate[]): Promise<number> {
+    const jobMarkers = await collectJobMarkers();
+    const downloads = await findDownloadReferences(albums);
+    const releasable = findReleasableAlbums(albums, downloads, jobMarkers);
+    const artistIds = new Set<string>();
+    let released = 0;
+    for (const album of releasable) {
+        if (!(await releaseAlbum(album))) continue;
+        released += 1;
+        artistIds.add(album.artistId);
+    }
+    if (released > 0) await updateArtistCountsInBatches([...artistIds]);
+    return released;
+}
+
+/**
+ * Returns DISCOVER albums with songs on disk to the library when Discover
+ * Weekly did not download them. This check never deletes songs: the scanner
+ * marks a missing file, and the removal purge deletes its row after the grace
+ * period.
+ */
+async function releaseLibraryAlbums(): Promise<number> {
+    let released = 0;
     await scanBatches(
         "runDataIntegrityCheck.album.findMany.discoverBatch",
         (cursor) =>
             prisma.album.findMany({
                 where: {
-                    location: "DISCOVER",
-                    ...albumRetentionWhere,
+                    ...RELEASE_CANDIDATE_WHERE,
                     ...(cursor ? { id: { gt: cursor } } : {}),
                 },
                 orderBy: { id: "asc" },
@@ -157,33 +212,14 @@ async function removeOrphanedDiscoverTracks(
                 },
             }),
         async (albums) => {
-            const [discovery, owned] = await Promise.all([
-                findDiscoveryReferences(albums),
-                findOwnedReferences(albums),
-            ]);
-            const orphanIds = findUnprotectedDiscoverAlbumIds(
-                albums,
-                discovery,
-                owned,
-            );
-            if (orphanIds.length === 0) return;
-            await withPrismaRetry(
-                "runDataIntegrityCheck.track.deleteMany.orphanedAlbumBatch",
-                () =>
-                    prisma.track.deleteMany({
-                        where: {
-                            albumId: { in: orphanIds },
-                            album: discoveryAlbumOrphanRetentionGuardWhere(
-                                cutoff,
-                            ),
-                        },
-                    }),
-            );
+            released += await releaseBatch(albums);
         },
     );
+    if (released > 0) log.info("Returned albums to the library", { released });
+    return released;
 }
 
-async function collectDiscoveryMarkers(): Promise<DiscoveryMarkers> {
+async function collectJobMarkers(): Promise<DiscoveryMarkers> {
     const markers = createDiscoveryMarkers(DATA_INTEGRITY_MAX_MARKERS);
     await scanBatches(
         "runDataIntegrityCheck.downloadJob.findMany.discoveryBatch",
@@ -196,27 +232,34 @@ async function collectDiscoveryMarkers(): Promise<DiscoveryMarkers> {
                 },
                 orderBy: { id: "asc" },
                 take: DATA_INTEGRITY_BATCH_SIZE,
-                select: { id: true, metadata: true },
+                select: { id: true, targetMbid: true, metadata: true },
             }),
         (jobs) => addDownloadJobMarkers(markers, jobs),
     );
+    return markers;
+}
+
+async function addDownloadedAlbumMarkers(
+    markers: DiscoveryMarkers,
+): Promise<void> {
     await scanBatches(
         "runDataIntegrityCheck.discoveryAlbum.findMany.markerBatch",
         (cursor) =>
             prisma.discoveryAlbum.findMany({
-                where: cursor ? { id: { gt: cursor } } : undefined,
+                where: {
+                    ...DOWNLOADED_DISCOVERY_ALBUM_WHERE,
+                    ...(cursor ? { id: { gt: cursor } } : {}),
+                },
                 orderBy: { id: "asc" },
                 take: DATA_INTEGRITY_BATCH_SIZE,
                 select: {
                     id: true,
-                    albumTitle: true,
                     artistName: true,
                     artistMbid: true,
                 },
             }),
         (albums) => addDiscoveryAlbumMarkers(markers, albums),
     );
-    return markers;
 }
 
 async function findProtectedArtistIds(albums: AlbumCandidate[]) {
@@ -415,12 +458,12 @@ export async function runDataIntegrityCheck(): Promise<IntegrityReport> {
         now,
         config.workers.providerTrackRetentionDays,
     );
-    const albumRetentionWhere = albumOrphanRetentionGuardWhere(cutoff);
     const artistRetentionWhere = artistOrphanRetentionGuardWhere(cutoff);
 
     const report: IntegrityReport = {
         expiredExclusions: 0,
         orphanedDiscoveryTracks: 0,
+        releasedAlbums: 0,
         mislocatedAlbums: 0,
         orphanedAlbums: 0,
         consolidatedArtists: 0,
@@ -429,8 +472,9 @@ export async function runDataIntegrityCheck(): Promise<IntegrityReport> {
     };
 
     await removeExpiredRows(report, now);
-    await removeOrphanedDiscoverTracks(albumRetentionWhere, cutoff);
-    const markers = await collectDiscoveryMarkers();
+    report.releasedAlbums = await releaseLibraryAlbums();
+    const markers = await collectJobMarkers();
+    await addDownloadedAlbumMarkers(markers);
     report.mislocatedAlbums = await fixMislocatedAlbums(markers);
     report.consolidatedArtists =
         await consolidateTempArtists(artistRetentionWhere);

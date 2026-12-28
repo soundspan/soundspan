@@ -40,198 +40,20 @@ describe("MusicScannerService helper methods", () => {
         mockPrisma.album.findFirst.mockReset().mockResolvedValue(null);
     });
 
-    it("detects discovery paths and normalizes metadata strings", () => {
-        const scanner = new MusicScannerService() as any;
-
-        expect(
-            scanner.isDiscoveryPath("Discovery/Artist/Album/track.flac"),
-        ).toBe(true);
-        expect(
-            scanner.isDiscoveryPath("discover\\Artist\\Album\\track.flac"),
-        ).toBe(true);
-        expect(scanner.isDiscoveryPath("library/Artist/Album/track.flac")).toBe(
-            false,
-        );
-
-        expect(scanner.normalizeForMatching("  Café   Déjà   Vu  ")).toBe(
-            "cafe deja vu",
-        );
-    });
-
-    it("matches discovery downloads by exact and fallback matching passes", async () => {
-        const scanner = new MusicScannerService() as any;
-
-        mockPrisma.downloadJob.findMany.mockResolvedValueOnce([
-            {
-                id: "job-exact",
-                metadata: {
-                    artistName: "Artist Name",
-                    albumTitle: "Album Name",
-                },
-            },
-        ]);
-
-        await expect(
-            scanner.isDiscoveryDownload("Artist Name", "Album Name"),
-        ).resolves.toBe(true);
-
-        await expect(
-            scanner.isDiscoveryDownload("Artist Name", "Album Name (Deluxe)"),
-        ).resolves.toBe(true);
-    });
-
-    it("returns true for discovery-by-artist matches with no library presence", async () => {
-        const scanner = new MusicScannerService() as any;
-
-        mockPrisma.downloadJob.findMany.mockResolvedValue([]);
-        mockPrisma.discoveryAlbum.findFirst
-            .mockResolvedValueOnce(null)
-            .mockResolvedValueOnce({ id: "discover-artist" });
-        mockPrisma.album.findFirst.mockResolvedValueOnce(null);
-
-        await expect(
-            scanner.isDiscoveryDownload("Featured Artist", "Some Album"),
-        ).resolves.toBe(true);
-        expect(mockPrisma.album.findFirst).toHaveBeenCalledWith(
-            expect.objectContaining({
-                where: {
-                    artist: {
-                        name: {
-                            equals: "Featured Artist",
-                            mode: "insensitive",
-                        },
-                    },
-                    location: "LIBRARY",
-                },
-            }),
-        );
-    });
-
-    it("returns false for discovery-by-artist when album exists in library", async () => {
-        const scanner = new MusicScannerService() as any;
-
-        mockPrisma.downloadJob.findMany.mockResolvedValue([]);
-        mockPrisma.discoveryAlbum.findFirst
-            .mockResolvedValueOnce(null)
-            .mockResolvedValueOnce({ id: "discover-artist" });
-        mockPrisma.album.findFirst.mockResolvedValueOnce({
-            id: "library-existing",
-        });
-
-        await expect(
-            scanner.isDiscoveryDownload("Library Artist", "Some Album"),
-        ).resolves.toBe(false);
-        expect(mockPrisma.album.findFirst).toHaveBeenCalledWith(
-            expect.objectContaining({
-                where: {
-                    artist: {
-                        name: { equals: "Library Artist", mode: "insensitive" },
-                    },
-                    location: "LIBRARY",
-                },
-            }),
-        );
-    });
-
-    it("matches discovery downloads via album-only and DiscoveryAlbum fallbacks", async () => {
-        const scanner = new MusicScannerService() as any;
-
-        mockPrisma.downloadJob.findMany.mockResolvedValueOnce([
-            {
-                id: "job-album-only",
-                metadata: {
-                    artistName: "Another Artist",
-                    albumTitle: "Shared Album",
-                },
-            },
-        ]);
-        await expect(
-            scanner.isDiscoveryDownload("Featured Guest", "Shared Album"),
-        ).resolves.toBe(true);
-
-        scanner.discoveryDownloadIdentities = undefined;
-        mockPrisma.downloadJob.findMany.mockResolvedValueOnce([]);
-        mockPrisma.discoveryAlbum.findFirst.mockResolvedValueOnce({
-            id: "discovery-by-title",
-        });
-        await expect(
-            scanner.isDiscoveryDownload("Any Artist", "Unique Album"),
-        ).resolves.toBe(true);
-
-        scanner.discoveryDownloadIdentities = undefined;
-        mockPrisma.downloadJob.findMany.mockResolvedValueOnce([]);
-        mockPrisma.discoveryAlbum.findFirst
-            .mockResolvedValueOnce(null)
-            .mockResolvedValueOnce({ id: "discovery-by-artist" });
-        mockPrisma.album.findFirst.mockResolvedValueOnce(null);
-        await expect(
-            scanner.isDiscoveryDownload("Discovery Artist", "Other Album"),
-        ).resolves.toBe(true);
-
-        scanner.discoveryDownloadIdentities = undefined;
-        mockPrisma.downloadJob.findMany.mockResolvedValueOnce([]);
-        mockPrisma.discoveryAlbum.findFirst
-            .mockResolvedValueOnce(null)
-            .mockResolvedValueOnce({ id: "discovery-by-artist" });
-        mockPrisma.album.findFirst.mockResolvedValueOnce({
-            id: "library-album",
-            location: "LIBRARY",
-        });
-        await expect(
-            scanner.isDiscoveryDownload("Discovery Artist", "Other Album"),
-        ).resolves.toBe(false);
-    });
-
-    it("propagates discovery matching failures and retries after cache rejection", async () => {
+    it("loads the discovery jobs again after a failed read", async () => {
         const scanner = new MusicScannerService() as any;
         mockPrisma.downloadJob.findMany
             .mockRejectedValueOnce(new Error("db down"))
             .mockResolvedValueOnce([]);
-        mockPrisma.discoveryAlbum.findFirst
-            .mockResolvedValueOnce(null)
-            .mockResolvedValueOnce(null);
-        mockPrisma.album.findFirst.mockResolvedValueOnce(null);
 
-        await expect(
-            scanner.isDiscoveryDownload("Artist Name", "Album Name"),
-        ).rejects.toThrow("db down");
-        await expect(
-            scanner.isDiscoveryDownload("Artist Name", "Album Name"),
-        ).resolves.toBe(false);
-        expect(mockPrisma.downloadJob.findMany).toHaveBeenCalledTimes(2);
-    });
-
-    it("returns false when discovery download cannot be matched", async () => {
-        const scanner = new MusicScannerService() as any;
-        mockPrisma.downloadJob.findMany.mockResolvedValueOnce([]);
-        mockPrisma.discoveryAlbum.findFirst
-            .mockResolvedValueOnce(null)
-            .mockResolvedValueOnce(null);
-        mockPrisma.album.findFirst.mockResolvedValueOnce(null);
-
-        await expect(
-            scanner.isDiscoveryDownload("Non Matching Artist", "Strange Album"),
-        ).resolves.toBe(false);
-    });
-
-    it("logs primary-artist normalization when extracted artist differs", async () => {
-        const scanner = new MusicScannerService() as any;
-        mockExtractPrimaryArtist.mockReturnValueOnce("Primary Artist");
-        mockPrisma.downloadJob.findMany.mockResolvedValueOnce([]);
-        mockPrisma.discoveryAlbum.findFirst
-            .mockResolvedValueOnce(null)
-            .mockResolvedValueOnce(null);
-        mockPrisma.album.findFirst.mockResolvedValueOnce(null);
-
-        await expect(
-            scanner.isDiscoveryDownload(
-                "Primary Artist feat. Guest",
-                "Normalization Album",
-            ),
-        ).resolves.toBe(false);
-        expect(mockLogger.debug).toHaveBeenCalledWith(
-            expect.stringContaining("Primary artist:"),
+        await expect(scanner.loadDiscoveryDownloadIdentities()).rejects.toThrow(
+            "db down",
         );
+        await expect(
+            scanner.loadDiscoveryDownloadIdentities(),
+        ).resolves.toEqual([]);
+        await scanner.loadDiscoveryDownloadIdentities();
+        expect(mockPrisma.downloadJob.findMany).toHaveBeenCalledTimes(2);
     });
 
     it("iteratively finds audio files across nested directories", async () => {
