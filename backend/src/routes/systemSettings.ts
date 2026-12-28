@@ -212,13 +212,31 @@ async function retryLastFmKey(apiKey: string) {
     lastFmService.forgetRefusal(apiKey);
 }
 
-// Clear all audiobook-related data. A failure doesn't fail the settings save.
+/**
+ * Whether a save turns Audiobookshelf off. The settings page sends every
+ * setting on each save, so an unchanged "off" must not count.
+ */
+async function turnsAudiobookshelfOff(
+    data: SystemSettingsUpdate,
+): Promise<boolean> {
+    if (data.audiobookshelfEnabled !== false) return false;
+    const saved = await prisma.systemSettings.findUnique({
+        where: { id: "default" },
+        select: { audiobookshelfEnabled: true },
+    });
+    return saved?.audiobookshelfEnabled === true;
+}
+
+// Clear the progress in audiobooks of this server. Audiobooks of linked servers
+// keep working without Audiobookshelf. A failure doesn't fail the settings save.
 async function clearAudiobookProgress() {
     logger.debug(
-        "[CLEANUP] Audiobookshelf disabled - clearing all audiobook data from database",
+        "[CLEANUP] Audiobookshelf disabled - clearing progress in local audiobooks",
     );
     try {
-        const deletedProgress = await prisma.audiobookProgress.deleteMany({});
+        const deletedProgress = await prisma.audiobookProgress.deleteMany({
+            where: { audiobook: { peerId: null } },
+        });
         logger.debug(
             `   Deleted ${deletedProgress.count} audiobook progress entries`,
         );
@@ -458,6 +476,7 @@ router.post("/", async (req, res) => {
                 "Connect the TIDAL account before you share it",
             );
 
+        const audiobookshelfOff = await turnsAudiobookshelfOff(data);
         const settings = await prisma.systemSettings.upsert({
             where: { id: "default" },
             create: {
@@ -468,6 +487,7 @@ router.post("/", async (req, res) => {
         });
 
         invalidateSystemSettingsCache();
+        if (audiobookshelfOff) await clearAudiobookProgress();
         invalidateUserProviderProfileCache();
         await applyTidalSharingSettings(savedSharing, settings);
 
@@ -492,9 +512,6 @@ router.post("/", async (req, res) => {
 
         await refreshLastFmKey();
         await disconnectChangedSoulseek(data);
-
-        if (data.audiobookshelfEnabled === false)
-            await clearAudiobookProgress();
 
         await syncEnvironmentFile(data, effectiveSecret);
 
