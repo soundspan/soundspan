@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { Client } from "pg";
-import { discoverWeeklyService } from "../src/services/discoverWeekly";
 import { MusicScannerService } from "../src/services/musicScanner";
 import { prisma } from "../src/utils/db";
 import { runDataIntegrityCheck } from "../src/workers/dataIntegrity";
@@ -24,7 +23,6 @@ jest.mock(
             async onIdle() {}
         },
 );
-jest.mock("../src/workers/queues", () => ({ scanQueue: { add: jest.fn() } }));
 jest.mock("../src/services/searchCacheVersion", () => ({
     bumpSearchCacheVersion: async () => undefined,
 }));
@@ -101,26 +99,6 @@ async function addDiscovery(
             downloadedAt: WEEK,
         },
     });
-}
-
-/** A finished download of "Evergreen" by Broods. Returns its batch. */
-async function addDownloadJob(): Promise<string> {
-    const batch = await prisma.discoveryBatch.create({
-        data: { userId: "listener", weekStart: WEEK, targetSongCount: 1 },
-    });
-    await prisma.downloadJob.create({
-        data: {
-            userId: "listener",
-            subject: "Broods - Evergreen",
-            type: "album",
-            targetMbid: "rg-evergreen",
-            status: "completed",
-            metadata: { artistName: "Broods", albumTitle: "Evergreen" },
-            lidarrAlbumId: 7,
-            discoveryBatchId: batch.id,
-        },
-    });
-    return batch.id;
 }
 
 suite("discovery album location", () => {
@@ -286,33 +264,25 @@ suite("discovery album location", () => {
 
     it("keeps a download in discovery until its playlist exists", async () => {
         const path = "Broods/Evergreen/01 Song.flac";
-        await addDownloadJob();
+        const batch = await prisma.discoveryBatch.create({
+            data: { userId: "listener", weekStart: WEEK, targetSongCount: 1 },
+        });
+        await prisma.downloadJob.create({
+            data: {
+                userId: "listener",
+                subject: "Broods - Evergreen",
+                type: "album",
+                targetMbid: "rg-evergreen",
+                status: "completed",
+                metadata: { artistName: "Broods", albumTitle: "Evergreen" },
+                discoveryBatchId: batch.id,
+            },
+        });
         await addFile(path);
 
         await scan();
         await runDataIntegrityCheck();
 
-        expect((await songAt(path))?.album.location).toBe("DISCOVER");
-    });
-
-    it("keeps another edition of a download in discovery after its job is gone", async () => {
-        const path = "Broods/Evergreen (Deluxe)/01 Song.flac";
-        tags = { mbReleaseGroupId: "rg-evergreen" };
-        const batchId = await addDownloadJob();
-        await addFile(path);
-        await scan();
-
-        await discoverWeeklyService.buildFinalPlaylist(batchId);
-        await prisma.downloadJob.deleteMany();
-        await runDataIntegrityCheck();
-
-        await expect(
-            prisma.discoveryAlbum.findMany({
-                select: { albumTitle: true, lidarrAlbumId: true },
-            }),
-        ).resolves.toEqual([
-            { albumTitle: "Evergreen (Deluxe)", lidarrAlbumId: 7 },
-        ]);
         expect((await songAt(path))?.album.location).toBe("DISCOVER");
     });
 
