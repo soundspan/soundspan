@@ -120,6 +120,7 @@ version cannot restore a backup that includes this migration.
 
 | Upgrading across | Action needed? |
 | ---------------- | -------------- |
+| [**2.11.0**](#2110-arm-images-and-settings-that-start-to-work) | Usually none. No database migrations. **Check before you upgrade:** with Docker Compose, settings in `.env` that had no effect can start to work. **After the upgrade:** if you use Lidarr, save its settings once; Lidarr 2.9.4 or later is needed. The All-in-One image needs an extra step to go back to an earlier version. This release also stops songs from disappearing from the library at night. |
 | [**2.10.0**](#2100-your-music-files-and-discovery-without-lastfm-pro) | Usually none. Update soon: this release stops soundspan from deleting or replacing music files that nobody asked it to touch. Eight database migrations run at startup. Stop all old instances and workers first, and update the TIDAL and YouTube Music sidecar images too. Hourly library scans start unless `Auto sync library` is off: [read the warning](#hourly-library-scans) if part of your music can go offline. |
 | [**2.9.0**](#290-plays-are-counted-when-heard-and-web-plays-scrobble) | Usually none. Six database migrations run at startup. Library songs played in the web player now reach connected Last.fm and ListenBrainz accounts. Stop all old instances first, or some plays can count twice. Reload open player tabs. From a version before 2.8.0, also follow the 2.8.0 row. |
 | [**2.8.0**](#recording-size-migration) | Automatic migration at startup. Back up first. Allow downtime and disk space for table rewrites. Stop old workers before upgrading. |
@@ -146,44 +147,32 @@ Anything not listed: drop-in.
 
 ---
 
-## Unreleased: the API documentation needs a sign-in
+## 2.11.0: ARM images, and settings that start to work
 
-**Who this affects:** everyone who opens `/api/docs` on a published image without
-signing in. On All-in-One (AIO), this page showed the full API description to every
-visitor.
+This release has no database migrations. Existing analysis stays valid.
 
-The page now asks for a sign-in, as `/api/docs.json` already did. Any user can read
-the description, not only administrators. Your API keys and apps work as before.
+1. Back up your database. If you use the All-in-One (AIO) image, read
+   [how to go back](#go-back-to-an-earlier-aio-version) first.
+2. If you use Docker Compose, check your `.env` file. See
+   [Docker Compose passes on your settings](#docker-compose-passes-on-your-settings).
+3. If you use the Helm chart with an Audiobookshelf token, read
+   [the Audiobookshelf setting](#the-audiobookshelf-setting-of-the-helm-chart).
+4. Update all images together and start the new version.
+5. If you use Lidarr, save its settings once. See [Lidarr webhook](#lidarr-webhook).
 
-- To read the page, sign in to the web app. Then open `/api/docs` at the address of
-  the web app in the same browser. This also works when the API has its own address.
-- To keep the page public, set `DOCS_PUBLIC=true` and recreate the container.
+### Songs that disappeared every night
 
-At the separate address of an API, the page cannot use the sign-in. See
-[Webhook and Admin Security](CONFIGURATION_AND_SECURITY.md#webhook-and-admin-security).
+Earlier versions could remove songs from the library every night, although their
+files were still there. This happened when an album had the same title as one that
+Discover Weekly recommended. The next library scan added the songs again, but
+without their likes, ratings and playlist entries.
 
-## Unreleased: Lidarr webhook
+The upgrade needs no steps. When the worker starts, albums that were marked as
+downloads by mistake return to the library. Songs that are missing at that moment
+come back with the next library scan. Likes, ratings and playlist entries that are
+already lost do not come back, unless you restore a backup.
 
-**Who this affects:** everyone who uses Lidarr.
-
-soundspan rejected the calls of the webhook that it set up in Lidarr, because the
-webhook had no secret. New installs could not create the webhook at all. Finished
-downloads were found only by the regular check. soundspan now creates the secret
-and sends it to Lidarr.
-
-1. If your Lidarr is older than 2.9.4, update it. It cannot send the secret. The
-   first stable version that can is 2.9.6.
-2. If you set `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true`, remove it and restart
-   soundspan. While it is set, soundspan does not create a secret.
-3. Open **Admin** → **Download Services** and save the settings, even if nothing
-   changed. This creates or updates the webhook.
-
-A secret that you set yourself stays valid, unless Lidarr cannot send it: it must
-have at most 1024 ASCII characters and no spaces at the start or end.
-`GET /api/system-settings` does not return `lidarrWebhookSecret` anymore. See
-[The webhook](INTEGRATIONS.md#the-webhook).
-
-## Unreleased: Docker Compose passes every documented setting
+### Docker Compose passes on your settings
 
 **Who this affects:** everyone who uses `docker-compose.yml` or
 `docker-compose.aio.yml` and has settings in a `.env` file or in the shell. With
@@ -205,12 +194,13 @@ containers:
 
 | Setting in `.env` | What happens now |
 | --- | --- |
-| `ADMIN_RESET_PASSWORD` | Resets the admin password at every start. Remove it unless you want the reset. |
+| `ADMIN_RESET_PASSWORD` | At every start, resets the password of the first admin account, signs that account out and clears its Subsonic password. Remove it unless you want this. |
 | `TRUST_PROXY_HOPS` | Selects the client address for rate limits. Use the number of reverse proxies in front of soundspan, without the soundspan frontend. A number that is too low makes all users share one limit. |
 | `LOG_LEVEL` | Applies to the backend, to AIO and to the Python services, not only to the worker. Earlier copies of `.env.example` set `LOG_LEVEL=debug`, which writes many log lines. Remove the line for the default. |
-| `JWT_SECRET` (AIO) | Signs all users out once. It needs at least 32 characters, or the backend does not start. |
+| `JWT_SECRET` (AIO) | A value that differs from `SESSION_SECRET` signs all users out once. It needs at least 32 characters, or the backend does not start. An empty value has no effect. |
 | `SECURE_COOKIES=true` | Browsers then refuse the cookies for single sign-on, the queue dashboard and backup downloads on plain HTTP. |
 | `TRACK_REMOVAL_RETENTION_DAYS` | Removed songs are deleted for good after this number of days. With `0`, the next cleanup deletes them. |
+| `VIBE_SPACE_RETIREMENT_GRACE_DAYS` | Vibe data of an old model is deleted for good this many days after a model change. The default is 7. |
 | `DOCS_PUBLIC=true` | Shows the API description without sign-in. |
 | `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` | Accepts Lidarr webhooks from anyone while no webhook secret is set. |
 | `CORS_ALLOW_ALL=true` (AIO) | Lets every website call the API while `ALLOWED_ORIGINS` is not set. It has no effect in the split stack. |
@@ -224,7 +214,34 @@ points at `localhost:5433` replaces the address of the bundled database. Delete 
 line. For AIO, delete `SOUNDSPAN_CALLBACK_URL=http://backend:3006`: that name does
 not exist there, so Lidarr cannot report finished downloads.
 
-## Unreleased: Debian 13 images
+### Lidarr webhook
+
+**Who this affects:** everyone who uses Lidarr.
+
+soundspan rejected the calls of the webhook that it set up in Lidarr, because the
+webhook had no secret. New installs could not create the webhook at all. Finished
+downloads were found only by the regular check. soundspan now creates the secret
+and sends it to Lidarr.
+
+1. If your Lidarr is older than 2.9.4, update it. It cannot send the secret. The
+   first stable version that can is 2.9.6.
+2. If you set `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true`, remove it and restart
+   soundspan. While it is set, soundspan does not create a secret.
+3. In Lidarr, open **Settings** → **Connect**. If another webhook has `soundspan` or
+   `webhooks/lidarr` in its address, note its settings. soundspan can take it for its
+   own and change it.
+4. In soundspan, open **Admin** → **Download Services**. Turn Lidarr on and enter its
+   address and API key there, also if you set them as environment variables. Save the
+   settings, even if nothing changed. This creates or updates the webhook.
+5. In Lidarr, open **Settings** → **Connect** and test the soundspan entry. soundspan
+   saves your settings even when it cannot set up the webhook, and logs the reason.
+
+A secret that you set yourself stays valid, unless Lidarr cannot send it: it must
+have at most 1024 ASCII characters and no spaces at the start or end.
+`GET /api/system-settings` does not return `lidarrWebhookSecret` anymore. See
+[The webhook](INTEGRATIONS.md#the-webhook).
+
+### Debian 13 images
 
 **Who this affects:** everyone who uses the published images. The upgrade needs no
 manual steps. Only a downgrade of the **All-in-One (AIO)** image needs one.
@@ -233,10 +250,15 @@ The AIO, backend and frontend images use Debian 13 and Node.js 26. The AIO image
 PostgreSQL 16 and moves from Redis 7.0 to 8.0. Your database, songs, analysis and
 vibe data stay as they are.
 
-### Go back to an earlier AIO version
+#### Go back to an earlier AIO version
 
 Redis 8 rewrites its data in a format that Redis 7 cannot read. An earlier AIO
 version then logs `exited: redis` and does not become healthy.
+
+WARNING: Version 2.10.0 and earlier can remove songs from your library, with their
+likes, ratings and playlist entries. See
+[Songs that disappeared every night](#songs-that-disappeared-every-night). This can
+happen seconds after the start. Back up your database before you go back.
 
 WARNING: This procedure deletes the Redis data. You lose queued background jobs,
 scrobbles that were not sent yet, live Listen Together sessions, unfinished
@@ -247,12 +269,16 @@ database, you need a backup from before the upgrade and a fresh installation of 
 earlier version. Follow the [restore guide](BACKUP_AND_RESTORE.md#before-you-start)
 instead.
 
+The commands are for the standard `docker-compose.aio.yml`. With Helm or your own
+setup, stop the container and delete only the folder `redis` in the volume that it
+uses for `/data`.
+
 1. Stop the container with `docker compose -f docker-compose.aio.yml down`.
 2. Delete the folder `redis` in the data volume:
    `docker compose -f docker-compose.aio.yml run --rm --entrypoint rm soundspan -rf /data/redis`
 3. Set the earlier version and start the container.
 
-## Unreleased: the Audiobookshelf setting of the Helm chart
+### The Audiobookshelf setting of the Helm chart
 
 **Who this affects:** Helm users who set `config.audiobookshelfUrl` together with
 `config.audiobookshelfToken`, or with an existing Secret and
@@ -273,6 +299,22 @@ If one of them is missing there, check these points before you upgrade:
    `backend.env` or `backendWorker.env` still wins over the chart setting.
 3. If you set `AUDIOBOOKSHELF_URL` in `aio.env`, `backend.env` or
    `backendWorker.env`, make sure that the key belongs to that server.
+
+### The API documentation needs a sign-in
+
+**Who this affects:** everyone who opens `/api/docs` on a published image without
+signing in. On All-in-One (AIO), this page showed the full API description to every
+visitor.
+
+The page now asks for a sign-in, as `/api/docs.json` already did. Any user can read
+the description, not only administrators. Your API keys and apps work as before.
+
+- To read the page, sign in to the web app. Then open `/api/docs` at the address of
+  the web app in the same browser. This also works when the API has its own address.
+- To keep the page public, set `DOCS_PUBLIC=true` and recreate the container.
+
+At the separate address of an API, the page cannot use the sign-in. See
+[Webhook and Admin Security](CONFIGURATION_AND_SECURITY.md#webhook-and-admin-security).
 
 ---
 
@@ -1116,7 +1158,7 @@ and queue library scans. It now returns **401** until a secret is configured
 short-circuit are unchanged.
 
 **Action required:** follow
-[Unreleased: Lidarr webhook](#unreleased-lidarr-webhook). Versions before it have
+[2.11.0: Lidarr webhook](#lidarr-webhook). Versions before it have
 no setting for the secret on the settings page. If you cannot do that yet, set
 `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` to restore the legacy behavior (not recommended).
 
@@ -1252,7 +1294,7 @@ external Lidarr imports still show up automatically. The endpoint still works
 without a secret, but each unauthenticated call now logs a loud warning.
 
 **Strongly recommended.** Set a **webhook secret** so the endpoint is
-authenticated. Follow [Unreleased: Lidarr webhook](#unreleased-lidarr-webhook):
+authenticated. Follow [2.11.0: Lidarr webhook](#lidarr-webhook):
 soundspan creates the secret and sends it to Lidarr. Once set, the webhook is fail-closed (a
 missing/wrong secret is rejected `401`). Until then it remains open but
 throttled.
