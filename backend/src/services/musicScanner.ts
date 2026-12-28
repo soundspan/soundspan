@@ -15,7 +15,6 @@ import {
 import {
     normalizeArtistName,
     normalizeForExactKey,
-    extractPrimaryArtist,
 } from "../utils/artistNormalization";
 import { processBatched } from "../utils/async";
 import { computeAudioStreamHash } from "./audioHash";
@@ -32,6 +31,10 @@ import { recomputeAlbumLoudness } from "./albumLoudness";
 import { persistScannedTrack } from "./scannedTrackPersistence";
 import { promoteAlbumOwnership } from "./albumOwnershipPromotion";
 import { updateArtistCountsInBatches } from "./artistCountsService";
+import {
+    isDiscoveryDownload,
+    isDiscoveryPath,
+} from "./discovery/discoveryDownloads";
 import {
     resolveScannerAlbum,
     resolveScannerArtist,
@@ -158,6 +161,7 @@ const MAX_FEDERATED_DEDUP_TOTAL_CANDIDATES =
     MAX_FEDERATED_DEDUP_TIERS * MAX_FEDERATED_DEDUP_CANDIDATES;
 const DISCOVERY_DOWNLOAD_SELECT = {
     id: true,
+    targetMbid: true,
     metadata: true,
 } satisfies Prisma.DownloadJobSelect;
 type DiscoveryDownloadIdentity = Prisma.DownloadJobGetPayload<{
@@ -1060,37 +1064,6 @@ export class MusicScannerService {
         }
     }
 
-    /**
-     * Check if a file path is within the discovery folder
-     * Discovery albums are stored in paths like "discovery/Artist/Album/track.flac"
-     * or "Discover/Artist/Album/track.flac" (case-insensitive)
-     */
-    private isDiscoveryPath(relativePath: string): boolean {
-        const normalizedPath = relativePath.toLowerCase().replace(/\\/g, "/");
-        // Check if path starts with "discovery/" or "discover/"
-        return (
-            normalizedPath.startsWith("discovery/") ||
-            normalizedPath.startsWith("discover/")
-        );
-    }
-
-    /**
-     * Normalize string for matching - handles encoding differences between
-     * file metadata and database records
-     */
-    private normalizeForMatching(str: string): string {
-        return str
-            .toLowerCase()
-            .trim()
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "") // Remove diacritics (café → cafe)
-            .replace(/[''´`]/g, "'") // Normalize apostrophes
-            .replace(/[""„]/g, '"') // Normalize quotes
-            .replace(/[–—−]/g, "-") // Normalize dashes
-            .replace(/\s+/g, " ") // Collapse whitespace
-            .replace(/[^\w\s'"-]/g, ""); // Remove other special chars
-    }
-
     private loadDiscoveryDownloadIdentities(): Promise<
         DiscoveryDownloadIdentity[]
     > {
@@ -1114,163 +1087,6 @@ export class MusicScannerService {
             });
         this.discoveryDownloadIdentities = identities;
         return identities;
-    }
-
-    /**
-     * Check if an album is part of a discovery download by matching artist name + album title.
-     * Uses multi-pass matching: exact match first, then partial match as fallback.
-     */
-    private async isDiscoveryDownload(
-        artistName: string,
-        albumTitle: string,
-    ): Promise<boolean> {
-        if (!artistName || !albumTitle) return false;
-
-        const normalizedArtist = this.normalizeForMatching(artistName);
-        const normalizedAlbum = this.normalizeForMatching(albumTitle);
-
-        // Also try with primary artist extracted (handles "Artist A feat. Artist B")
-        const primaryArtist = extractPrimaryArtist(artistName);
-        const normalizedPrimaryArtist =
-            this.normalizeForMatching(primaryArtist);
-
-        logger.debug(
-            `[Scanner] Checking discovery: "${artistName}" -> "${normalizedArtist}"`,
-        );
-        if (primaryArtist !== artistName) {
-            logger.debug(
-                `[Scanner]   Primary artist: "${primaryArtist}" -> "${normalizedPrimaryArtist}"`,
-            );
-        }
-        logger.debug(
-            `[Scanner]   Album: "${albumTitle}" -> "${normalizedAlbum}"`,
-        );
-
-        const discoveryJobs = await this.loadDiscoveryDownloadIdentities();
-
-        logger.debug(
-            `[Scanner]   Found ${discoveryJobs.length} discovery jobs to check`,
-        );
-
-        // Pass 1: Exact match after normalization
-        for (const job of discoveryJobs) {
-            const metadata = job.metadata as any;
-            const jobArtist = this.normalizeForMatching(
-                metadata?.artistName || "",
-            );
-            const jobAlbum = this.normalizeForMatching(
-                metadata?.albumTitle || "",
-            );
-
-            if (
-                (jobArtist === normalizedArtist ||
-                    jobArtist === normalizedPrimaryArtist) &&
-                jobAlbum === normalizedAlbum
-            ) {
-                logger.debug(`[Scanner] EXACT MATCH: job ${job.id}`);
-                return true;
-            }
-        }
-
-        // Pass 2: Partial match fallback (handles "Album" vs "Album (Deluxe)")
-        for (const job of discoveryJobs) {
-            const metadata = job.metadata as any;
-            const jobArtist = this.normalizeForMatching(
-                metadata?.artistName || "",
-            );
-            const jobAlbum = this.normalizeForMatching(
-                metadata?.albumTitle || "",
-            );
-
-            // Try matching both full artist name and extracted primary artist
-            const artistMatch =
-                jobArtist === normalizedArtist ||
-                jobArtist === normalizedPrimaryArtist ||
-                normalizedArtist.includes(jobArtist) ||
-                jobArtist.includes(normalizedArtist) ||
-                normalizedPrimaryArtist.includes(jobArtist) ||
-                jobArtist.includes(normalizedPrimaryArtist);
-            const albumMatch =
-                jobAlbum === normalizedAlbum ||
-                normalizedAlbum.includes(jobAlbum) ||
-                jobAlbum.includes(normalizedAlbum);
-
-            if (artistMatch && albumMatch) {
-                logger.debug(`[Scanner] PARTIAL MATCH: job ${job.id}`);
-                logger.debug(`[Scanner]   Job: "${jobArtist}" - "${jobAlbum}"`);
-                return true;
-            }
-        }
-
-        // Pass 3: Album-only match (handles featured artists on discovery albums)
-        // If the album title matches exactly, this track is likely a featured artist on a discovery album
-        for (const job of discoveryJobs) {
-            const metadata = job.metadata as any;
-            const jobAlbum = this.normalizeForMatching(
-                metadata?.albumTitle || "",
-            );
-
-            if (jobAlbum === normalizedAlbum && normalizedAlbum.length > 3) {
-                logger.debug(
-                    `[Scanner] ALBUM-ONLY MATCH (featured artist): job ${job.id}`,
-                );
-                logger.debug(
-                    `[Scanner]   Track artist "${normalizedArtist}" is likely featured on "${jobAlbum}"`,
-                );
-                return true;
-            }
-        }
-
-        // Pass 4: Check DiscoveryAlbum table (for already processed albums) by album title
-        const discoveryAlbumByTitle = await prisma.discoveryAlbum.findFirst({
-            where: {
-                albumTitle: { equals: albumTitle, mode: "insensitive" },
-                status: { in: ["ACTIVE", "LIKED"] },
-            },
-        });
-
-        if (discoveryAlbumByTitle) {
-            logger.debug(
-                `[Scanner] DiscoveryAlbum match (by title): ${discoveryAlbumByTitle.id}`,
-            );
-            return true;
-        }
-
-        // Pass 5: Check if artist name matches any discovery album
-        // This catches cases where Lidarr downloads a different album than requested
-        // e.g., requested "Broods - Broods" but got "Broods - Evergreen"
-        const discoveryAlbumByArtist = await prisma.discoveryAlbum.findFirst({
-            where: {
-                artistName: { equals: artistName, mode: "insensitive" },
-                status: { in: ["ACTIVE", "LIKED", "DELETED"] }, // Include DELETED to catch cleanup scenarios
-            },
-        });
-
-        if (discoveryAlbumByArtist) {
-            // Double-check: only match if this artist has NO library albums yet
-            // This prevents marking albums from artists that exist in both library and discovery
-            const existingLibraryAlbum = await prisma.album.findFirst({
-                where: {
-                    artist: {
-                        name: { equals: artistName, mode: "insensitive" },
-                    },
-                    location: "LIBRARY",
-                },
-            });
-
-            if (!existingLibraryAlbum) {
-                logger.debug(
-                    `[Scanner] DiscoveryAlbum match (by artist): ${discoveryAlbumByArtist.id}`,
-                );
-                logger.debug(
-                    `[Scanner]   Artist "${artistName}" is a discovery-only artist`,
-                );
-                return true;
-            }
-        }
-
-        logger.debug(`[Scanner] No discovery match found`);
-        return false;
     }
 
     /**
@@ -1326,13 +1142,15 @@ export class MusicScannerService {
     private async isDiscoveryRelease(
         relativePath: string,
         artist: ScanArtist,
-        albumTitle: string,
+        { albumMbid, albumTitle }: ScanRecording,
     ): Promise<boolean> {
-        const fromJob = await this.isDiscoveryDownload(
-            artist.artistName,
-            albumTitle,
+        if (isDiscoveryPath(relativePath)) return true;
+        const { artistName } = artist;
+        const downloaded = await isDiscoveryDownload(
+            { artistName, albumTitle, albumMbid, relativePath },
+            await this.loadDiscoveryDownloadIdentities(),
         );
-        if (this.isDiscoveryPath(relativePath) || fromJob) return true;
+        if (downloaded) return true;
         const albums = await prisma.album.groupBy({
             where: {
                 artistId: artist.artistId,
@@ -1381,7 +1199,7 @@ export class MusicScannerService {
         const { artistId, artistName } = artist;
         const isDiscoveryAlbum =
             !intoLibrary &&
-            (await this.isDiscoveryRelease(paths.relative, artist, albumTitle));
+            (await this.isDiscoveryRelease(paths.relative, artist, recording));
         const key = albumMbid
             ? `mbid:${albumMbid}`
             : `title:${artistId}:${normalizeForExactKey(albumTitle)}`;

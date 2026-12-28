@@ -1,9 +1,13 @@
-import { resolveDownloadJobMetadata } from "../utils/downloadJobMetadata";
+import { asPlainObject } from "../utils/plainObject";
 
+/**
+ * Artists and releases that Discover Weekly downloads. An album title is no
+ * marker, because many artists have a "Greatest Hits" or a "Live".
+ */
 export interface DiscoveryMarkers {
-    albumTitles: Set<string>;
     artistNames: Set<string>;
     artistMbids: Set<string>;
+    releaseMbids: Set<string>;
     maxEntries: number;
 }
 
@@ -16,14 +20,10 @@ export interface AlbumCandidate {
 }
 
 interface DiscoveryReference {
+    catalogAlbumId: string | null;
     rgMbid: string;
     albumTitle: string;
     artistName: string;
-}
-
-interface OwnedReference {
-    artistId: string;
-    rgMbid: string;
 }
 
 function normalize(value: string): string {
@@ -32,9 +32,9 @@ function normalize(value: string): string {
 
 function totalMarkerEntries(markers: DiscoveryMarkers): number {
     return (
-        markers.albumTitles.size +
         markers.artistNames.size +
-        markers.artistMbids.size
+        markers.artistMbids.size +
+        markers.releaseMbids.size
     );
 }
 
@@ -50,20 +50,18 @@ export function createDiscoveryMarkers(maxEntries: number): DiscoveryMarkers {
         throw new Error("maxEntries must be a positive integer");
     }
     return {
-        albumTitles: new Set(),
         artistNames: new Set(),
         artistMbids: new Set(),
+        releaseMbids: new Set(),
         maxEntries,
     };
 }
 
 function addMarkerValues(
     markers: DiscoveryMarkers,
-    albumTitle?: string,
     artistName?: string,
     artistMbid?: string | null,
 ): void {
-    if (albumTitle) markers.albumTitles.add(normalize(albumTitle));
     if (artistName) markers.artistNames.add(normalize(artistName));
     if (artistMbid) markers.artistMbids.add(artistMbid);
     assertMarkerBound(markers);
@@ -72,35 +70,29 @@ function addMarkerValues(
 /** Adds selected discovery-download metadata to the bounded marker sets. */
 export function addDownloadJobMarkers(
     markers: DiscoveryMarkers,
-    jobs: ReadonlyArray<{ metadata: unknown }>,
+    jobs: ReadonlyArray<{ targetMbid: string; metadata: unknown }>,
 ): void {
     for (const job of jobs) {
-        const metadata = resolveDownloadJobMetadata(job.metadata);
+        const { artistName, artistMbid } = asPlainObject(job.metadata);
+        markers.releaseMbids.add(job.targetMbid);
         addMarkerValues(
             markers,
-            metadata.normalizedAlbumTitle,
-            metadata.normalizedArtistName,
-            metadata.artistMbid,
+            typeof artistName === "string" ? artistName : undefined,
+            typeof artistMbid === "string" ? artistMbid : undefined,
         );
     }
 }
 
-/** Adds selected DiscoveryAlbum fields to the bounded marker sets. */
+/** Adds the artists of downloaded discovery albums to the marker sets. */
 export function addDiscoveryAlbumMarkers(
     markers: DiscoveryMarkers,
     albums: ReadonlyArray<{
-        albumTitle: string;
         artistName: string;
         artistMbid: string | null;
     }>,
 ): void {
     for (const album of albums) {
-        addMarkerValues(
-            markers,
-            album.albumTitle,
-            album.artistName,
-            album.artistMbid,
-        );
+        addMarkerValues(markers, album.artistName, album.artistMbid);
     }
 }
 
@@ -109,7 +101,7 @@ function matchesDiscovery(
     markers: DiscoveryMarkers,
 ): boolean {
     return (
-        markers.albumTitles.has(normalize(album.title)) ||
+        markers.releaseMbids.has(album.rgMbid) ||
         markers.artistNames.has(normalize(album.artist.name)) ||
         (album.artist.mbid !== null &&
             markers.artistMbids.has(album.artist.mbid))
@@ -136,29 +128,25 @@ function titleArtistKey(title: string, artist: string): string {
     return `${normalize(artist)}|${normalize(title)}`;
 }
 
-/** Selects DISCOVER album IDs lacking an exact active or owned reference. */
-export function findUnprotectedDiscoverAlbumIds(
+/**
+ * Selects DISCOVER albums that Discover Weekly did not download: they have no
+ * downloaded discovery album, and no recent job downloads them or their artist.
+ */
+export function findReleasableAlbums(
     albums: ReadonlyArray<AlbumCandidate>,
-    discoveryReferences: ReadonlyArray<DiscoveryReference>,
-    ownedReferences: ReadonlyArray<OwnedReference>,
-): string[] {
-    const activeMbids = new Set(discoveryReferences.map((row) => row.rgMbid));
-    const activeTitles = new Set(
-        discoveryReferences.map((row) =>
-            titleArtistKey(row.albumTitle, row.artistName),
-        ),
+    downloads: ReadonlyArray<DiscoveryReference>,
+    jobMarkers: DiscoveryMarkers,
+): AlbumCandidate[] {
+    const linkedIds = new Set(downloads.map((row) => row.catalogAlbumId));
+    const mbids = new Set(downloads.map((row) => row.rgMbid));
+    const titles = new Set(
+        downloads.map((row) => titleArtistKey(row.albumTitle, row.artistName)),
     );
-    const ownedKeys = new Set(
-        ownedReferences.map((row) => `${row.artistId}|${row.rgMbid}`),
+    return albums.filter(
+        (album) =>
+            !linkedIds.has(album.id) &&
+            !mbids.has(album.rgMbid) &&
+            !titles.has(titleArtistKey(album.title, album.artist.name)) &&
+            !matchesDiscovery(album, jobMarkers),
     );
-    return albums
-        .filter(
-            (album) =>
-                !activeMbids.has(album.rgMbid) &&
-                !activeTitles.has(
-                    titleArtistKey(album.title, album.artist.name),
-                ) &&
-                !ownedKeys.has(`${album.artistId}|${album.rgMbid}`),
-        )
-        .map((album) => album.id);
 }

@@ -796,7 +796,7 @@ describe("MusicScannerService.scanLibrary", () => {
                 discoveryBatchId: { not: null },
                 status: { in: ["pending", "processing", "completed"] },
             },
-            select: { id: true, metadata: true },
+            select: { id: true, targetMbid: true, metadata: true },
         });
 
         await scanner.scanLibrary("/music");
