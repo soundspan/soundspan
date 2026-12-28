@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **TIDAL and YouTube Music covers load faster while browsing.** With a full image cache, each new cover read the whole cache folder first, and all other covers waited in line behind it, also those already in the cache. On network storage, that could take a second for each new cover. Now a new cover checks only the images it replaces, and cached covers do not wait. Two backend processes that share the folder no longer delete each other's unfinished images, which could leave a cover missing (#1338).
-- **The desktop app window no longer hides controls or gets stuck in place.** With the title bar hidden, the window buttons covered the notifications and user menu, and nothing could move the window. The top bar and the page now start a little lower, below the buttons, and you can drag the space beside the buttons to move the window. The full-screen player, menus, panels and dialogs start below them too. See [the desktop app window](docs/USAGE_GUIDE.md#desktop-app-window).
+- **The desktop app window no longer hides controls or gets stuck in place.** With the title bar hidden, the window buttons covered the notifications and user menu, and nothing could move the window. The top bar and the page now start a little lower, below the buttons, and you can drag the space beside the buttons to move the window. The full-screen player, menus, panels and dialogs start below them too. See [the desktop app window](docs/USAGE_GUIDE.md#desktop-app-window) (#1339).
 
 ## [2.11.0] - 2026-12-28
 
