@@ -2,7 +2,7 @@
  * Discover Weekly scheduler + processor
  *
  * Uses Bull repeatable jobs (claim-first queue ownership) instead of in-process
- * node-cron timers so only one worker processes each tick across replicas.
+ * timers so only one worker processes each tick across replicas.
  */
 
 import { logger } from "../utils/logger";
