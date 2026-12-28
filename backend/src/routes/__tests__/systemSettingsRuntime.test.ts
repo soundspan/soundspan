@@ -981,7 +981,6 @@ function settingsPersistenceTests() {
         expect(mockWriteEnvFile).toHaveBeenCalled();
         expect(mockLastFmService.refreshApiKey).toHaveBeenCalled();
         expect(mockSoulseekService.disconnect).toHaveBeenCalled();
-        expect(mockAudiobookProgressDeleteMany).toHaveBeenCalled();
         expect(mockAxiosPut).toHaveBeenCalled();
         expect(res.statusCode).toBe(200);
         expect(res.body.success).toBe(true);
@@ -1250,6 +1249,9 @@ function settingsPersistenceTests() {
     });
 
     it("continues saving when audiobooks cleanup fails", async () => {
+        mockSystemSettingsFindUnique.mockResolvedValue({
+            audiobookshelfEnabled: true,
+        });
         mockAudiobookProgressDeleteMany.mockRejectedValueOnce(
             new Error("cleanup unavailable"),
         );
@@ -1266,6 +1268,7 @@ function settingsPersistenceTests() {
         await postSettingsHandler(req, res);
 
         expect(res.statusCode).toBe(200);
+        expect(mockAudiobookProgressDeleteMany).toHaveBeenCalled();
         expect(res.body.success).toBe(true);
     });
 
