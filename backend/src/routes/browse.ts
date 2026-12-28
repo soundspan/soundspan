@@ -16,8 +16,9 @@ import {
     getBrowseImageFromCache,
     fetchAndCacheBrowseImage,
     getBrowseImageCacheRoot,
+    type BrowseImageCacheEntry,
 } from "../services/browseImageCache";
-import { sendFileFromRoot } from "../utils/sendFileFromRoot";
+import { sendFileFromRootIfPresent } from "../utils/sendFileFromRoot";
 import { config } from "../config";
 import {
     resolveYtMusicHttpStatus,
@@ -147,6 +148,34 @@ function isBrowseImageHostAllowed(hostname: string): boolean {
     return BROWSE_IMAGE_ALLOWED_HOSTS.some((suffix) => lower.endsWith(suffix));
 }
 
+function sendBrowseImage(
+    res: Response,
+    image: BrowseImageCacheEntry,
+): Promise<boolean> {
+    return sendFileFromRootIfPresent(
+        res,
+        image.filePath,
+        getBrowseImageCacheRoot(),
+        {
+            "Content-Type": image.contentType,
+            "Cache-Control": "public, max-age=604800, immutable",
+        },
+    );
+}
+
+/**
+ * Serves a provider image from the disk cache and fetches it when it is
+ * missing. An image evicted between the lookup and the send counts as missing.
+ */
+async function serveBrowseImage(res: Response, url: string): Promise<void> {
+    const cached = await getBrowseImageFromCache(browseImageCacheKey(url));
+    if (cached && (await sendBrowseImage(res, cached))) return;
+
+    const fetched = await fetchAndCacheBrowseImage(url);
+    if (fetched && (await sendBrowseImage(res, fetched))) return;
+    res.status(404).json({ error: "Failed to fetch image" });
+}
+
 /**
  * @openapi
  * /api/browse/ytmusic/image:
@@ -199,29 +228,7 @@ router.get(
             return res.status(400).json({ error: "URL host not allowed" });
         }
 
-        const key = browseImageCacheKey(rawUrl);
-
-        // Check disk cache
-        const cached = await getBrowseImageFromCache(key);
-        if (cached) {
-            res.set("Content-Type", cached.contentType);
-            res.set("Cache-Control", "public, max-age=604800, immutable");
-            return sendFileFromRoot(
-                res,
-                cached.filePath,
-                getBrowseImageCacheRoot(),
-            );
-        }
-
-        // Fetch, cache, and serve
-        const entry = await fetchAndCacheBrowseImage(rawUrl);
-        if (!entry) {
-            return res.status(404).json({ error: "Failed to fetch image" });
-        }
-
-        res.set("Content-Type", entry.contentType);
-        res.set("Cache-Control", "public, max-age=604800, immutable");
-        return sendFileFromRoot(res, entry.filePath, getBrowseImageCacheRoot());
+        return serveBrowseImage(res, rawUrl);
     },
 );
 
@@ -1012,29 +1019,7 @@ router.get(
             return res.status(400).json({ error: "URL host not allowed" });
         }
 
-        const key = browseImageCacheKey(rawUrl);
-
-        // Check disk cache
-        const cached = await getBrowseImageFromCache(key);
-        if (cached) {
-            res.set("Content-Type", cached.contentType);
-            res.set("Cache-Control", "public, max-age=604800, immutable");
-            return sendFileFromRoot(
-                res,
-                cached.filePath,
-                getBrowseImageCacheRoot(),
-            );
-        }
-
-        // Fetch, cache, and serve
-        const entry = await fetchAndCacheBrowseImage(rawUrl);
-        if (!entry) {
-            return res.status(404).json({ error: "Failed to fetch image" });
-        }
-
-        res.set("Content-Type", entry.contentType);
-        res.set("Cache-Control", "public, max-age=604800, immutable");
-        return sendFileFromRoot(res, entry.filePath, getBrowseImageCacheRoot());
+        return serveBrowseImage(res, rawUrl);
     },
 );
 

@@ -317,6 +317,57 @@ describe("browse branch coverage", () => {
             expect(res.body).toEqual({ error: "Failed to fetch image" });
         });
 
+        it.each([
+            "ytmusic/image?url=https://i.ytimg.com/vi/evicted/default.jpg",
+            "tidal/image?url=https://resources.tidal.com/images/evicted.jpg",
+        ])(
+            "fetches %s again when it is evicted before the send",
+            async (url) => {
+                const filePath = makeTempImagePath();
+                getBrowseImageFromCache.mockReturnValueOnce({
+                    filePath: `${filePath}.evicted`,
+                    contentType: "image/webp",
+                });
+                fetchAndCacheBrowseImage.mockResolvedValueOnce({
+                    filePath,
+                    contentType: "image/png",
+                });
+
+                try {
+                    const res = await request(app)
+                        .get(`/api/browse/${url}`)
+                        .set(AUTH_HEADER, AUTH_VALUE);
+
+                    expect(res.status).toBe(200);
+                    expect(res.headers["content-type"]).toBe("image/png");
+                    expect(Number(res.headers["content-length"])).toBe(
+                        fs.statSync(filePath).size,
+                    );
+                } finally {
+                    fs.rmSync(filePath, { force: true });
+                }
+            },
+        );
+
+        it("returns an uncached 404 when a fetched image is evicted before the send", async () => {
+            const filePath = makeTempImagePath();
+            fs.rmSync(filePath);
+            fetchAndCacheBrowseImage.mockResolvedValueOnce({
+                filePath,
+                contentType: "image/jpeg",
+            });
+
+            const res = await request(app)
+                .get(
+                    "/api/browse/ytmusic/image?url=https://i.ytimg.com/vi/gone/default.jpg",
+                )
+                .set(AUTH_HEADER, AUTH_VALUE);
+
+            expect(res.status).toBe(404);
+            expect(res.body).toEqual({ error: "Failed to fetch image" });
+            expect(res.headers["cache-control"]).toBeUndefined();
+        });
+
         it("returns 400 for invalid tidal image URL", async () => {
             const res = await request(app)
                 .get("/api/browse/tidal/image?url=not-a-valid-url")

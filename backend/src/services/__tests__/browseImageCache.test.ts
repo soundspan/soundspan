@@ -112,6 +112,24 @@ describe("browseImageCache", () => {
         expect(mockRecordBrowseImageCacheResult).toHaveBeenCalledWith("hit");
     });
 
+    it("reports a miss when the image is evicted during the lookup", async () => {
+        const { browseImageCacheKey, getBrowseImageFromCache } =
+            await loadBrowseImageCache();
+        const key = browseImageCacheKey("https://images.example/evicted.webp");
+        await seedCacheEntry(key, "image/webp");
+        const readFile = jest
+            .spyOn(fs, "readFile")
+            .mockImplementationOnce(async () => {
+                await fs.unlink(path.join(cacheDir, `${key}.img`));
+                return "image/webp";
+            });
+
+        await expect(getBrowseImageFromCache(key)).resolves.toBeNull();
+        readFile.mockRestore();
+
+        expect(mockRecordBrowseImageCacheResult.mock.calls).toEqual([["miss"]]);
+    });
+
     it.each([undefined, "   "])(
         "defaults missing or empty metadata to image/jpeg",
         async (metadata) => {

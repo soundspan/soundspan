@@ -50,3 +50,48 @@ export function sendFileFromRoot(
         res.sendFile(relativePath, rootPinnedOptions);
     }
 }
+
+/** The client closed the connection. Express ignores these errors too. */
+function isClosedConnectionError(error: NodeJS.ErrnoException): boolean {
+    return error.code === "ECONNABORTED" || error.syscall === "write";
+}
+
+/** Undoes the headers and status that an unsent file left on the response. */
+function resetUnsentResponse(res: Response, earlierHeaders: Set<string>): void {
+    for (const name of res.getHeaderNames()) {
+        if (!earlierHeaders.has(name)) res.removeHeader(name);
+    }
+    res.status(200);
+}
+
+/**
+ * Sends a file that can disappear at any time, such as a cached image.
+ * Resolves to false when the file is missing, and rejects on other failures.
+ * In both cases an unsent response has none of the file headers, so the caller
+ * can still answer the request.
+ */
+export function sendFileFromRootIfPresent(
+    res: Response,
+    filePath: string,
+    rootDir: string,
+    headers: Record<string, string>,
+): Promise<boolean> {
+    const earlierHeaders = new Set(res.getHeaderNames());
+    res.set(headers);
+    return new Promise((resolve, reject) => {
+        sendFileFromRoot(res, filePath, rootDir, {}, (error) => {
+            const failure = error as NodeJS.ErrnoException | undefined;
+            if (!failure || isClosedConnectionError(failure)) {
+                resolve(true);
+                return;
+            }
+            if (res.headersSent) {
+                reject(failure);
+                return;
+            }
+            resetUnsentResponse(res, earlierHeaders);
+            if (failure.code === "ENOENT") resolve(false);
+            else reject(failure);
+        });
+    });
+}

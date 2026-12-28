@@ -5,6 +5,12 @@ import { config } from "../config";
 import { logger } from "../utils/logger";
 import { coalesceInFlightByKey } from "../utils/singleflight";
 import { fetchExternalImage } from "./imageProxy";
+import {
+    BrowseImageCacheQuota,
+    browseImageCachePaths,
+    isMissingFileError,
+    removeFileIfPresent,
+} from "./browseImageCacheQuota";
 import { recordBrowseImageCacheResult } from "../metrics";
 
 const MIN_IMAGE_BYTES = 500;
@@ -15,22 +21,12 @@ const QUERYLESS_THUMBNAIL_HOST_SUFFIXES = [
     ".ytimg.com",
 ];
 const QUERYLESS_THUMBNAIL_HOSTS = new Set(["resources.tidal.com"]);
-const CACHE_FILE_PATTERN = /^([a-f0-9]{64})\.(img|meta)$/;
 const browseImageCacheLogger = logger.child("BrowseImageCache");
 const inFlightFetches = new Map<
     string,
     Promise<BrowseImageCacheEntry | null>
 >();
-let cacheDirPromise: Promise<string> | null = null;
-let mutationTail: Promise<void> = Promise.resolve();
-
-interface DiskCacheEntry {
-    key: string;
-    imagePath: string;
-    metaPath: string;
-    totalBytes: number;
-    lastAccessedMs: number;
-}
+let cacheQuotaPromise: Promise<BrowseImageCacheQuota> | null = null;
 
 /**
  * Returns the canonical root used for server-managed browse images.
@@ -39,27 +35,23 @@ export function getBrowseImageCacheRoot(): string {
     return path.resolve(config.music.transcodeCachePath, "../covers/browse");
 }
 
-/** Resolves the browse image cache root, creating it lazily on first call. */
-function ensureCacheDir(): Promise<string> {
-    if (cacheDirPromise) return cacheDirPromise;
-    const cacheDir = getBrowseImageCacheRoot();
-    cacheDirPromise = fs
-        .mkdir(cacheDir, { recursive: true })
-        .then(() => cacheDir);
-    return cacheDirPromise;
+/**
+ * Creates the cache directory and its quota tracker lazily on first call. The
+ * first sync starts here, so it is usually done when the first write needs it.
+ */
+function openCache(): Promise<BrowseImageCacheQuota> {
+    cacheQuotaPromise ??= createCache(getBrowseImageCacheRoot());
+    return cacheQuotaPromise;
 }
 
-function isMissingFileError(error: unknown): boolean {
-    return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
-}
-
-function runCacheMutation<T>(work: () => Promise<T>): Promise<T> {
-    const result = mutationTail.then(work, work);
-    mutationTail = result.then(
-        () => undefined,
-        () => undefined,
+async function createCache(cacheDir: string): Promise<BrowseImageCacheQuota> {
+    await fs.mkdir(cacheDir, { recursive: true });
+    const quota = new BrowseImageCacheQuota(
+        cacheDir,
+        () => config.browseImageCache,
     );
-    return result;
+    quota.startFirstSync();
+    return quota;
 }
 
 function isQuerylessThumbnailHost(hostname: string): boolean {
@@ -107,35 +99,34 @@ export interface BrowseImageCacheEntry {
 
 /**
  * Returns the cached image entry if the file exists on disk, or null.
+ * Lookups never wait for writes or evictions of other images. The file can
+ * still be evicted before the caller opens it.
  */
 export async function getBrowseImageFromCache(
     key: string,
 ): Promise<BrowseImageCacheEntry | null> {
-    return runCacheMutation(async () => {
-        const dir = await ensureCacheDir();
-        const entry = await readCachedEntry(dir, key, true);
-        recordBrowseImageCacheResult(entry ? "hit" : "miss");
-        return entry;
-    });
+    const quota = await openCache();
+    const entry = await readCachedEntry(quota, key);
+    recordBrowseImageCacheResult(entry ? "hit" : "miss");
+    return entry;
 }
 
 async function readCachedEntry(
-    dir: string,
+    quota: BrowseImageCacheQuota,
     key: string,
-    touch: boolean,
 ): Promise<BrowseImageCacheEntry | null> {
-    const filePath = path.join(dir, `${key}.img`);
-    const metaPath = path.join(dir, `${key}.meta`);
+    const { imagePath, metaPath } = browseImageCachePaths(quota.dir, key);
     try {
-        await fs.access(filePath);
+        const { size } = await fs.stat(imagePath);
+        const contentType = await readContentType(metaPath);
+        const accessedMs = await touchCachePair(imagePath, metaPath);
+        const bytes = size + Buffer.byteLength(contentType);
+        quota.recordAccess(key, bytes, accessedMs);
+        return { filePath: imagePath, contentType };
     } catch (error) {
         if (isMissingFileError(error)) return null;
         throw error;
     }
-
-    const contentType = await readContentType(metaPath);
-    if (touch) await touchCachePair(filePath, metaPath);
-    return { filePath, contentType };
 }
 
 async function readContentType(metaPath: string): Promise<string> {
@@ -152,10 +143,11 @@ async function readContentType(metaPath: string): Promise<string> {
     }
 }
 
+/** Stores the current time as the last access and returns it. */
 async function touchCachePair(
     imagePath: string,
     metaPath: string,
-): Promise<void> {
+): Promise<number> {
     const now = new Date();
     const results = await Promise.allSettled([
         fs.utimes(imagePath, now, now),
@@ -163,129 +155,33 @@ async function touchCachePair(
     ]);
     const imageTouch = results[0];
     if (imageTouch.status === "rejected") throw imageTouch.reason;
+    return now.getTime();
 }
 
-async function statCacheEntry(
-    dir: string,
-    key: string,
-): Promise<DiskCacheEntry | null> {
-    const imagePath = path.join(dir, `${key}.img`);
-    const metaPath = path.join(dir, `${key}.meta`);
-    try {
-        const imageStat = await fs.stat(imagePath);
-        const metaStat = await fs.stat(metaPath).catch((error: unknown) => {
-            if (isMissingFileError(error)) return null;
-            throw error;
-        });
-        return {
-            key,
-            imagePath,
-            metaPath,
-            totalBytes: imageStat.size + (metaStat?.size ?? 0),
-            lastAccessedMs: Math.max(
-                imageStat.mtimeMs,
-                metaStat?.mtimeMs ?? imageStat.mtimeMs,
-            ),
-        };
-    } catch (error) {
-        if (isMissingFileError(error)) return null;
-        throw error;
-    }
-}
-
-async function removeFileIfPresent(filePath: string): Promise<void> {
-    try {
-        await fs.unlink(filePath);
-    } catch (error) {
-        if (!isMissingFileError(error)) throw error;
-    }
-}
-
-async function removeCacheEntry(entry: DiskCacheEntry): Promise<void> {
-    await removeFileIfPresent(entry.imagePath);
-    await removeFileIfPresent(entry.metaPath);
-}
-
-async function listCacheEntries(dir: string): Promise<DiskCacheEntry[]> {
-    const directoryEntries = await fs.readdir(dir, { withFileTypes: true });
-    const fileNames = new Set(
-        directoryEntries
-            .filter((entry) => entry.isFile())
-            .map((entry) => entry.name),
-    );
-    const entries: DiskCacheEntry[] = [];
-
-    for (const fileName of fileNames) {
-        if (fileName.endsWith(".tmp")) {
-            await removeFileIfPresent(path.join(dir, fileName));
-            continue;
-        }
-        const match = CACHE_FILE_PATTERN.exec(fileName);
-        if (!match || match[2] !== "img") continue;
-        const entry = await statCacheEntry(dir, match[1]);
-        if (entry) entries.push(entry);
-    }
-
-    for (const fileName of fileNames) {
-        const match = CACHE_FILE_PATTERN.exec(fileName);
-        if (!match || match[2] !== "meta") continue;
-        if (!fileNames.has(`${match[1]}.img`)) {
-            await removeFileIfPresent(path.join(dir, fileName));
-        }
-    }
-    return entries;
-}
-
-function isWithinQuota(entryCount: number, totalBytes: number): boolean {
-    return (
-        entryCount <= config.browseImageCache.maxEntries &&
-        totalBytes <= config.browseImageCache.maxBytes
-    );
-}
-
-async function makeRoomForEntry(
-    dir: string,
-    incomingBytes: number,
-): Promise<boolean> {
-    if (!isWithinQuota(1, incomingBytes)) return false;
-    const entries = await listCacheEntries(dir);
-    entries.sort(
-        (left, right) =>
-            left.lastAccessedMs - right.lastAccessedMs ||
-            left.key.localeCompare(right.key),
-    );
-    let totalBytes = entries.reduce((sum, entry) => sum + entry.totalBytes, 0);
-    let entryCount = entries.length;
-    for (const entry of entries) {
-        if (isWithinQuota(entryCount + 1, totalBytes + incomingBytes)) break;
-        await removeCacheEntry(entry);
-        totalBytes -= entry.totalBytes;
-        entryCount -= 1;
-    }
-    return isWithinQuota(entryCount + 1, totalBytes + incomingBytes);
-}
-
+/**
+ * Stores a fetched image. The response waits for this short write: it serves
+ * the same root-pinned file as a hit, and no image waits in memory behind a
+ * slow disk.
+ */
 async function writeCacheEntry(
     key: string,
     buffer: Buffer,
     contentType: string,
 ): Promise<BrowseImageCacheEntry | null> {
-    return runCacheMutation(async () => {
-        const dir = await ensureCacheDir();
-        const existing = await readCachedEntry(dir, key, true);
-        if (existing) return existing;
-        const incomingBytes = buffer.length + Buffer.byteLength(contentType);
-        if (!(await makeRoomForEntry(dir, incomingBytes))) {
-            browseImageCacheLogger.warn(
-                "Image exceeds configured cache quota",
-                {
-                    incomingBytes,
-                },
-            );
-            return null;
-        }
-        return persistCacheEntry(dir, key, buffer, contentType);
-    });
+    const quota = await openCache();
+    const existing = await readCachedEntry(quota, key);
+    if (existing) return existing;
+    const incomingBytes = buffer.length + Buffer.byteLength(contentType);
+    if (!(await quota.reserve(key, incomingBytes))) {
+        browseImageCacheLogger.warn("Image exceeds configured cache quota", {
+            incomingBytes,
+        });
+        return null;
+    }
+    const entry = await persistCacheEntry(quota.dir, key, buffer, contentType);
+    if (entry) await quota.commit(key, incomingBytes);
+    else quota.release(key);
+    return entry;
 }
 
 async function persistCacheEntry(
@@ -294,8 +190,7 @@ async function persistCacheEntry(
     buffer: Buffer,
     contentType: string,
 ): Promise<BrowseImageCacheEntry | null> {
-    const filePath = path.join(dir, `${key}.img`);
-    const metaPath = path.join(dir, `${key}.meta`);
+    const { imagePath, metaPath } = browseImageCachePaths(dir, key);
     const tempId = `${key}.${process.pid}.${crypto.randomUUID()}`;
     const imageTempPath = path.join(dir, `${tempId}.img.tmp`);
     const metaTempPath = path.join(dir, `${tempId}.meta.tmp`);
@@ -303,8 +198,8 @@ async function persistCacheEntry(
         await fs.writeFile(imageTempPath, buffer, { flag: "wx" });
         await fs.writeFile(metaTempPath, contentType, { flag: "wx" });
         await fs.rename(metaTempPath, metaPath);
-        await fs.rename(imageTempPath, filePath);
-        return { filePath, contentType };
+        await fs.rename(imageTempPath, imagePath);
+        return { filePath: imagePath, contentType };
     } catch (error) {
         browseImageCacheLogger.error("Failed to write cache entry", { error });
         await Promise.allSettled([

@@ -255,6 +255,7 @@
                 "routes": ["browse.ts", "browseTidal.ts", "homepage.ts"],
                 "services": [
                     "browseImageCache.ts",
+                    "browseImageCacheQuota.ts",
                     "youtubeMusic.ts",
                     "tidal.ts",
                     "radioPlaylistService.ts",

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **TIDAL and YouTube Music covers load faster while browsing.** With a full image cache, each new cover read the whole cache folder first, and all other covers waited in line behind it, also those already in the cache. On network storage, that could take a second for each new cover. Now a new cover checks only the images it replaces, and cached covers do not wait. Two backend processes that share the folder no longer delete each other's unfinished images, which could leave a cover missing (#1338).
+
 ## [2.11.0] - 2026-12-28
 
 ### Added
