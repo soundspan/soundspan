@@ -6,13 +6,12 @@ Repository contract for soundspan.
 
 1. Read this file for repo rules and conventions.
 2. See [CONTRIBUTING.md](CONTRIBUTING.md) for build, test, and PR workflow.
-3. If your agent runtime provides AWM, see [.awm/AGENTS-AWM.md](.awm/AGENTS-AWM.md) for the enhanced workflow. If you are unaware or unsure of what AWM is, do not read the file.
-4. If using Claude, also read [CLAUDE.md](CLAUDE.md).
+3. If using Claude, also read [CLAUDE.md](CLAUDE.md).
 
 ## Source Of Truth
 
 - Follow this file first.
-- `CLAUDE.md` and `.claude/awm-broker/**` are tool-specific companions. If they disagree with this file, this file wins.
+- `CLAUDE.md` is a tool-specific companion. If it disagrees with this file, this file wins.
 
 ## Coding Standards & Handbook
 
@@ -36,7 +35,8 @@ Repository contract for soundspan.
 - **Test the behavior you change.** A change to observable behavior needs a test that fails without it. Observable behavior is an API response, persisted data, an authorization or security decision, input parsing, concurrency, a migration, or an external integration. Write that test first, then implement until it passes. Cover the negative and error paths at those boundaries. Skipping the test for such a change requires explicit user approval. A refactor that keeps behavior needs no new test; the existing tests are its proof. Non-executable work (docs, config review, planning, workflow governance) is exempt.
 - **One home per rule.** Before adding a test, find the suite that already proves the rule and extend it there. Prove database behavior (constraints, locks, transactions, raw SQL) in `backend/tests-integration/`, without a mocked copy in the unit suites. Do not add a test that exists only to raise coverage, that can fail only when its own mocks change, or that pins file layout, module wiring or exact log wording. [`docs/TESTING.md`](docs/TESTING.md#what-to-test) has the details.
 - **No invented requirements.** Do not invent product requirements, compatibility guarantees, or migration behavior when the repo does not define them. Surface the decision and wait for direction.
-- **Target tests while iterating.** Run only the files and suites relevant to the current change during development, then run the full backend `test:coverage` gate once before opening a PR.
+- **Target tests while iterating.** Run only the files and suites relevant to the current change during development, then run the full backend `test:coverage` gate once before opening a PR. Never run two full suites at the same time, because they can use all available RAM.
+- **Stop after three failed fixes.** If three attempts to fix one issue fail, stop. Write down what you tried and why it failed, and reassess the cause before you continue. Ask if the cause is still unclear.
 - **Prefer small, reviewable changes** over broad cleanup.
 
 ## Repository-Specific Rules
@@ -75,7 +75,6 @@ Repository contract for soundspan.
 - **Docs are timeless:** documentation describes released code as it exists now. No point-in-time framing — "since X.Y.Z", "new/recently", "now/no longer" change-voice, version-scoped or date-stamped headings, issue-number provenance in operator-facing prose. The only exceptions are `docs/UPGRADING*.md` and `docs/release-notes/`, which are inherently point-in-time. Fold new content into each document's timeless structure. Design docs under `docs/designs/` carry a `Status:` marker (`design phase` / `shipped` / `shipped (partial: ...)` / `superseded`) kept current as work lands.
 - **Env vars ship on every surface:** a new environment variable lands in one PR across the code default, `.env.example`, `docker-compose.yml` (every backend-code service), `docker-compose.aio.yml`, the Helm chart (values + workload templates + chart README; null default, emit-only-when-set), and `docs/ENVIRONMENT_VARIABLES.md` — plus `ENV_CATEGORIES` in `backend/src/utils/envWriter.ts` when AIO-settings-relevant. `scripts/ci/check-env-docs.mjs` checks the docs and the environment of every Compose container that runs the reading code. It needs an entry that the host can set. It does not check defaults or the Helm chart. Fix a gap, or record it with a reason in `scripts/ci/env-docs-exceptions.mjs`.
 - **Documentation coverage:** Exported TypeScript symbols, runtime Python modules, and implemented OpenAPI routes should remain fully documented when touched. **Exemption:** the Subsonic-compatible `/rest` surface (`backend/src/routes/subsonic/`, re-exported through `backend/src/routes/subsonic.ts`) is contract-documented in [`docs/OPENSUBSONIC_COMPATIBILITY.md`](docs/OPENSUBSONIC_COMPATIBILITY.md) instead of per-endpoint OpenAPI annotations; keep that document current in lieu of `@openapi` blocks for `/rest`.
-- **Storage:** SQLite at `.awm/context.db` by default. Configure `AWM_PG_DSN` for multi-agent coordination.
 
 ## Local Setup & Pre-PR Verification
 

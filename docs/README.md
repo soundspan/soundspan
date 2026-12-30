@@ -29,7 +29,7 @@ This index is the central navigation page for all project documentation under `d
 2. Read [`DATA_MODEL.md`](DATA_MODEL.md) for entity relationships and resolution chains
 3. Use [`TEST_MATRIX.md`](TEST_MATRIX.md) for fast, targeted test commands by domain
 4. Use [`TESTING.md`](TESTING.md) for test framework/layout/command standards
-5. Use [`../AGENTS.md`](../AGENTS.md) for the active AWM repo contract
+5. Use [`../AGENTS.md`](../AGENTS.md) for the repo contract
 6. Use domain start-here guides in [`../backend/src/routes/README.md`](../backend/src/routes/README.md), [`../backend/src/services/README.md`](../backend/src/services/README.md), and [`../frontend/features/README.md`](../frontend/features/README.md)
 7. Use [`FEATURE_INDEX.json`](FEATURE_INDEX.json) for machine-readable feature-to-code mapping
 8. Use [`maintainers/README.md`](maintainers/README.md) for retained maintainer-only guidance
@@ -72,8 +72,7 @@ This index is the central navigation page for all project documentation under `d
 | [`TESTING.md`](TESTING.md)                                                       | Contributors/operators   | Test frameworks, directory structure, commands, CI coverage visibility, and manual-vs-automated boundaries                                     |
 | [`SECURITY.md`](SECURITY.md)                                                     | Contributors             | Security reporting, supported versions, and contributor security requirements                                                                  |
 | [`DEPENDENCY_OVERRIDES.md`](DEPENDENCY_OVERRIDES.md)                             | Contributors/maintainers | Active npm override register, add-new-override policy, removal conditions, and monthly shed procedure                                            |
-| [`../AGENTS.md`](../AGENTS.md)                                                   | Contributors/agents      | Active AWM repo contract and task loop                                                                                                         |
-| [`AWM_FEATURE_PLANS.md`](AWM_FEATURE_PLANS.md)                                   | Contributors/agents      | Visible repo-local schema for formal feature plans stored in AWM                                                                               |
+| [`../AGENTS.md`](../AGENTS.md)                                                   | Contributors/agents      | Repo contract for contributors and agents                                                                                                         |
 | [`modernization-roadmap.md`](modernization-roadmap.md)                           | Contributors/maintainers | Canonical index of modernization review findings (F1-F54), grouped into epics, with per-finding status tracking                                |
 | [`maintainers/README.md`](maintainers/README.md)                                 | Maintainers              | Index of retained maintainer-only guidance                                                                                                     |
 | [`maintainers/LOGGING_STANDARDS.md`](maintainers/LOGGING_STANDARDS.md)           | Maintainers              | Current shared logging guidance for runtime code                                                                                               |
@@ -108,17 +107,3 @@ This index is the central navigation page for all project documentation under `d
 | [`OPENSUBSONIC_COMPATIBILITY.md`](OPENSUBSONIC_COMPATIBILITY.md) | Supported `/rest` compatibility contract, known gaps, and validation evidence                                                   |
 | [`SUBSONIC_CLIENTS.md`](SUBSONIC_CLIENTS.md) | Mobile positioning, per-client compatibility matrix, connection quickstart, and extension roadmap |
 | [`BRAND_POLICY.md`](BRAND_POLICY.md)                             | Brand usage rules, naming constraints, and attribution guidance for soundspan                                                   |
-
----
-
-Key AWM helper commands:
-
-- `awm context --project soundspan --task-text "<task>" --phase plan` starts scoped work.
-- `awm verify --project soundspan --phase review --file-changed <path>` runs repo-defined verification; backend changes stay receipt-scoped and targeted here.
-- `awm review --run --project soundspan --receipt-id <receipt-id>` satisfies repo-defined workflow gates when `.awm/awm-workflows.yaml` selects the current task.
-- AWM does not run the full backend `build` or `test:coverage`. Run `npm --prefix backend run build` and `npm run verify:backend`.
-- `awm verify --project soundspan --receipt-id <receipt-id> --phase review --file-changed <path>` selects `awm-feature-plan-validate` for feature-relevant work and runs it with active receipt/plan context.
-- `python3 scripts/awm-feature-plan-validate.py` is the repo-local validator behind that verify check and can be run directly for debugging.
-- `awm health --project soundspan --include-details` checks AWM index/rules health.
-- `awm work search --project soundspan --scope all --query "<topic>"` finds current and historical work by topic.
-- `awm work list --project soundspan --scope all` lists the broader work inventory when you need to browse history.

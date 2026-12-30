@@ -40,18 +40,6 @@ npm --prefix frontend run build
 npm --prefix frontend run test:component:coverage
 ```
 
-### Governance
-
-```bash
-# Receipt-scoped, targeted verify
-awm verify --project soundspan --phase review --file-changed <path>
-
-# Cross-model review of the changed files. It runs no build and no tests
-awm review --run --project soundspan --receipt-id <receipt-id>
-
-awm health --project soundspan --include-details
-```
-
 ## Domain-to-Test Map
 
 ### Backend Route Tests (`backend/src/routes/__tests__/`)

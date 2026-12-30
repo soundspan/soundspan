@@ -147,9 +147,6 @@ frontend/test-*.tsx
 .agents
 .agents/
 .agents/**
-.awm/context.db
-.awm/context.db-shm
-.awm/context.db-wal
 .claudeignore
 
 # Internal Documentation (public docs are in project root)
