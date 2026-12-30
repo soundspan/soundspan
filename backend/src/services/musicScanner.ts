@@ -1216,7 +1216,7 @@ export class MusicScannerService {
                     year,
                 }),
         );
-        if (wasMissing) {
+        if (wasMissing || album.location === "CATALOG") {
             await this.fillMissingCover(paths.absolute, album, {
                 artistName,
                 albumTitle,

@@ -1072,6 +1072,32 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         );
     });
 
+    it("extracts artwork when importing into a cached catalogue album", async () => {
+        const scanner = new MusicScannerService(undefined, "/tmp/covers") as any;
+        mockParseFile.mockResolvedValue({
+            common: { title: "Song", artist: "Artist", album: "Release" },
+            format: { duration: 180, codec: "audio/flac" },
+        } as any);
+        mockPrisma.album.findMany.mockResolvedValue([
+            {
+                id: "cached",
+                title: "Release",
+                location: "CATALOG",
+                coverUrl: null,
+                rgMbid: "cached-release",
+                _count: { tracks: 4 },
+            },
+        ]);
+        mockExtractCoverArt.mockResolvedValueOnce("embedded.jpg");
+
+        await scanner.processAudioFile("/music/Song.flac", "Song.flac");
+
+        expect(mockPrisma.album.update).toHaveBeenCalledWith({
+            where: { id: "cached" },
+            data: { coverUrl: "native:embedded.jpg" },
+        });
+    });
+
     it("retries native cover extraction when cached extractor image is missing", async () => {
         const scanner = new MusicScannerService(
             undefined,
