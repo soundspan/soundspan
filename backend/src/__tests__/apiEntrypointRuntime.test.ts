@@ -1493,6 +1493,8 @@ describe("api entrypoint runtime behavior", () => {
                 message: "api-uncaught-exception",
             }),
         );
+        expect(process.exit).toHaveBeenCalledTimes(1);
+        expect(process.exit).toHaveBeenCalledWith(1);
     });
 
     it("runs interval dependency checks and reconnects PostgreSQL when unhealthy", async () => {

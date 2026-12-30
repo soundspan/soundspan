@@ -772,8 +772,8 @@ describe("worker entrypoint behavior", () => {
         );
     });
 
-    it("logs uncaught exceptions and triggers graceful shutdown", async () => {
-        const { logger } = setupWorkerRuntime();
+    it("exits with a failure after an uncaught exception", async () => {
+        const { exitMock, logger } = setupWorkerRuntime();
 
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         require("../worker");
@@ -790,6 +790,11 @@ describe("worker entrypoint behavior", () => {
                 message: "uncaught-boom",
             }),
         );
+        for (let tick = 0; tick < 20 && !exitMock.mock.calls.length; tick++) {
+            await flushWorkerTicks();
+        }
+        expect(exitMock).toHaveBeenCalledTimes(1);
+        expect(exitMock).toHaveBeenCalledWith(1);
     });
 
     it("returns ready=503 when startup has not completed yet", async () => {
