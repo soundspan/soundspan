@@ -728,7 +728,7 @@ async function closeHttpServerWithTimeout(timeoutMs: number): Promise<void> {
     });
 }
 
-async function gracefulShutdown(signal: string) {
+async function gracefulShutdown(signal: string, exitCode = 0) {
     if (isShuttingDown) {
         logger.debug("Shutdown already in progress...");
         return;
@@ -790,7 +790,7 @@ async function gracefulShutdown(signal: string) {
         await prisma.$disconnect();
 
         logger.debug("Graceful shutdown complete");
-        process.exit(0);
+        process.exit(exitCode);
     } catch (error) {
         logger.error("Error during shutdown:", error);
         process.exit(1);
@@ -816,8 +816,8 @@ process.on("uncaughtException", (error) => {
         "Uncaught Exception - initiating graceful shutdown:",
         runtimeErrorContext(error, "message"),
     );
-    // Attempt graceful shutdown for uncaught exceptions
-    gracefulShutdown("uncaughtException").catch(() => {
+    // Drain first, then report failure. A supervisor does not restart a process that exits with 0.
+    gracefulShutdown("uncaughtException", 1).catch(() => {
         process.exit(1);
     });
 });

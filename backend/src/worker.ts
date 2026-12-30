@@ -267,7 +267,7 @@ async function startWorkerRuntime() {
     isStartupComplete = true;
 }
 
-async function gracefulShutdown(signal: string) {
+async function gracefulShutdown(signal: string, exitCode = 0) {
     if (isShuttingDown) {
         log.debug("Shutdown already in progress...");
         return;
@@ -297,7 +297,7 @@ async function gracefulShutdown(signal: string) {
 
         await stopHealthServer();
         log.debug("Graceful worker shutdown complete");
-        process.exit(0);
+        process.exit(exitCode);
     } catch (error) {
         log.error("Error during worker shutdown:", error);
         process.exit(1);
@@ -319,7 +319,8 @@ process.on("uncaughtException", (error) => {
         "Uncaught Exception - initiating graceful worker shutdown:",
         runtimeErrorContext(error, "message"),
     );
-    gracefulShutdown("uncaughtException").catch(() => {
+    // Drain first, then report failure. A supervisor does not restart a process that exits with 0.
+    gracefulShutdown("uncaughtException", 1).catch(() => {
         process.exit(1);
     });
 });
