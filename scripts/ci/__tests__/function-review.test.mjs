@@ -183,7 +183,7 @@ test("classifies test directories and basenames case-sensitively", () => {
         ["scripts/ci/dockerfile-hygiene.test.mjs", true],
         ["thing.spec.tsx", true],
         ["services/conftest.py", true],
-        ["scripts/test_awm_cross_review.py", true],
+        ["scripts/test_release_helper.py", true],
         ["backend/src/utils/latest.ts", false],
         ["backend/src/latest/x.ts", false],
         ["backend/src/contests/x.ts", false],

@@ -21,8 +21,6 @@ mkdir -p .githooks
 git config core.hooksPath .githooks
 ```
 
-Your local hook can run `awm verify` on staged code files before each commit.
-
 ## Branch Strategy
 
 All development happens on the `main` branch:
@@ -239,34 +237,6 @@ The workflow summary includes:
 - lowest-coverage files
 - zero-percent coverage file list
 - the coverage gate result when the gate is on
-
-## AWM Repo Contract
-
-[AWM](https://github.com/bonztm/agent-workflow-manager) is an optional tool for people who work with coding agents. You do not need it to contribute, and CI does not run it. If you do not use it, skip this section.
-
-- Repo contract: `AGENTS.md`
-- AWM rules: `.awm/awm-rules.yaml`
-- AWM tests: `.awm/awm-tests.yaml`
-- AWM workflow gates: `.awm/awm-workflows.yaml`
-- AWM feature plan schema: `docs/AWM_FEATURE_PLANS.md`
-
-With AWM installed, run before pushing:
-
-```bash
-awm sync --project soundspan --mode working_tree --insert-new-candidates --project-root .
-awm verify --project soundspan --phase review --file-changed <path>
-awm health --project soundspan --include-details
-```
-
-For backend or `packages/media-metadata-contract/` changes, `awm verify` remains receipt-scoped and targeted. It does not run the full backend build or coverage. Run `npm --prefix backend run build` and `npm run verify:backend` yourself before you open a pull request.
-
-When the active receipt matches a repo-defined review gate, also start the cross-model review. It reads the changes and runs no build or tests:
-
-```bash
-awm review --run --project soundspan --receipt-id <receipt-id>
-```
-
-For net-new feature work, use the repo-local AWM feature plan schema from `docs/AWM_FEATURE_PLANS.md`: root plans use `kind=feature`, split execution streams use `kind=feature_stream`, and `awm verify` enforces the required hierarchy and metadata through `scripts/awm-feature-plan-validate.py`.
 
 ## Pull Request Process
 
