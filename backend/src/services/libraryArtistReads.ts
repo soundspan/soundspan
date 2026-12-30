@@ -16,6 +16,7 @@ export interface LibraryArtistLookup {
 export interface LibraryArtistReadOptions {
     lookup: LibraryArtistLookup;
     albumLocations: readonly AlbumLocation[];
+    trackWhere?: Prisma.TrackWhereInput;
     /** Includes REMOTE albums liked by this user when REMOTE is requested. */
     likedRemoteAlbumsUserId?: string;
     requireVisibleAlbum: boolean;
@@ -37,8 +38,8 @@ export function buildLibraryTrackWhere(
 /** Builds the visible album predicate shared by library artist consumers. */
 export function buildLibraryAlbumWhere(
     albumLocations: readonly AlbumLocation[],
+    trackWhere = buildLibraryTrackWhere(albumLocations),
 ): Prisma.AlbumWhereInput {
-    const trackWhere = buildLibraryTrackWhere(albumLocations);
     return {
         location: { in: [...albumLocations] },
         tracks: { some: trackWhere },
@@ -58,7 +59,10 @@ function buildLikedRemoteAlbumWhere(userId: string): Prisma.AlbumWhereInput {
 function buildArtistAlbumWhere(
     options: LibraryArtistReadOptions,
 ): Prisma.AlbumWhereInput {
-    const albumWhere = buildLibraryAlbumWhere(options.albumLocations);
+    const albumWhere = buildLibraryAlbumWhere(
+        options.albumLocations,
+        options.trackWhere,
+    );
     const userId = options.likedRemoteAlbumsUserId;
     if (!userId || !options.albumLocations.includes("REMOTE")) {
         return albumWhere;
@@ -153,7 +157,8 @@ function buildAlbumRead(
  * Callers own transport parsing and response mapping.
  */
 export async function readLibraryArtist(options: LibraryArtistReadOptions) {
-    const trackWhere = buildLibraryTrackWhere(options.albumLocations);
+    const trackWhere =
+        options.trackWhere ?? buildLibraryTrackWhere(options.albumLocations);
     const albumWhere = buildArtistAlbumWhere(options);
     return prisma.artist.findFirst({
         where: buildArtistWhere(options, albumWhere),

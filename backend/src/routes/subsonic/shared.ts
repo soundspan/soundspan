@@ -33,14 +33,18 @@ const LIBRARY_LOCATION = "LIBRARY";
 const SUBSONIC_ALBUM_LOCATION_WHERE: Prisma.EnumAlbumLocationFilter = {
     in: [LIBRARY_LOCATION, "FEDERATED"],
 };
-const LIBRARY_TRACK_WHERE = {
-    ...TRACK_VISIBLE_WHERE,
-    ...TRACK_BROWSE_WHERE,
-    album: { location: SUBSONIC_ALBUM_LOCATION_WHERE },
-} satisfies Prisma.TrackWhereInput;
 const PLAYLIST_TRACK_WHERE = {
     ...TRACK_VISIBLE_WHERE,
     ...TRACK_BROWSE_WHERE,
+    NOT: {
+        origin: "LOCAL",
+        filePath: null,
+        id: { startsWith: "catalog-track:" },
+    },
+} satisfies Prisma.TrackWhereInput;
+const LIBRARY_TRACK_WHERE = {
+    ...PLAYLIST_TRACK_WHERE,
+    album: { location: SUBSONIC_ALBUM_LOCATION_WHERE },
 } satisfies Prisma.TrackWhereInput;
 
 /**

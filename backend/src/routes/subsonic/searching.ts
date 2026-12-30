@@ -83,6 +83,7 @@ export async function handleSearch3(
         const { artists, albums, tracks } = await searchLibraryMusic({
             query,
             albumLocations: ["LIBRARY", "FEDERATED"],
+            trackWhere: LIBRARY_TRACK_WHERE,
             artists: { limit: artistCount, offset: artistOffset },
             albums: { limit: albumCount, offset: albumOffset },
             tracks: { limit: songCount, offset: songOffset },

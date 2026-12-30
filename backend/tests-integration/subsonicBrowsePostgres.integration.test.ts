@@ -1,7 +1,12 @@
 import type { Client } from "pg";
 import { updateMultipleArtistCounts } from "../src/services/artistCountsService";
 import { prisma } from "../src/utils/db";
-import { LIBRARY_ALBUM_WHERE } from "../src/routes/subsonic/shared";
+import { readLibraryArtist } from "../src/services/libraryArtistReads";
+import { searchLibraryMusic } from "../src/services/librarySearchReads";
+import {
+    LIBRARY_ALBUM_WHERE,
+    LIBRARY_TRACK_WHERE,
+} from "../src/routes/subsonic/shared";
 import {
     applyScaleMigrations,
     createScaleDatabase,
@@ -86,6 +91,7 @@ async function seedFixtureTracks(): Promise<void> {
         ),
     );
     await Promise.all([
+        seedTrack("catalog-track:duplicate", ALBUM_IDS[0], 1),
         seedTrack(
             "subsonic-removed-track",
             ALBUM_IDS[1],
@@ -142,4 +148,33 @@ describeWithPostgres("Subsonic browse PostgreSQL behavior", () => {
         expect(countsDerived).toEqual(predicateDerived);
         expect(countsDerived).toEqual([{ id: ARTIST_IDS[0] }]);
     });
+
+    it("omits catalogue duplicates from artist totals and search results", async () => {
+        const expected = ["subsonic-jazz-track", ...ROCK_TRACK_IDS];
+        const scope = {
+            albumLocations: ["LIBRARY", "FEDERATED"] as const,
+            trackWhere: LIBRARY_TRACK_WHERE,
+        };
+        const artist = await readLibraryArtist({
+            ...scope,
+            lookup: { id: ARTIST_IDS[0] },
+            requireVisibleAlbum: true,
+            albumOrder: "year-title",
+        });
+        expect(artist?.albums[0].tracks).toHaveLength(expected.length);
+
+        const page = { limit: 20, offset: 0 };
+        const results = await searchLibraryMusic({
+            ...scope,
+            query: ARTIST_IDS[0],
+            artists: page,
+            albums: page,
+            tracks: page,
+        });
+        expect(results.tracks.map((track) => track.id).sort()).toEqual(
+            expected,
+        );
+        expect(results.albums[0].songCount).toBe(expected.length);
+    });
+
 });

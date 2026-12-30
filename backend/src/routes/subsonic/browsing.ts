@@ -215,6 +215,7 @@ export async function handleGetArtist(
         const artist = await readLibraryArtist({
             lookup: { id: artistId },
             albumLocations: ["LIBRARY", "FEDERATED"],
+            trackWhere: LIBRARY_TRACK_WHERE,
             requireVisibleAlbum: true,
             albumOrder: "year-title",
         });
