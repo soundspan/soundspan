@@ -12,8 +12,16 @@ jest.mock("../../utils/logger", () => ({
     logger: mockLogger,
 }));
 
+jest.mock("../../config", () => ({ config: { catalogPersistence: { enabled: true } } }));
+jest.mock("../musicScannerIdentity", () => ({
+    resolveScannerArtist: async () => ({ artist: { id: "artist" } }),
+}));
+jest.mock("../../metrics", () => ({ recordCatalogWrite: jest.fn() }));
+
 jest.mock("../../utils/db", () => ({
     prisma: {
+        album: { upsert: jest.fn() },
+        track: { upsert: jest.fn() },
         downloadJob: {
             findUnique: jest.fn(),
             updateMany: jest.fn(),
@@ -248,17 +256,35 @@ describe("youtubeLibraryDownload", () => {
     });
 
     it("uses the provider result count to fail an incomplete album", async () => {
+        const targetMbid = "01234567-89ab-cdef-0123-456789abcdef";
+        mockFindUnique.mockResolvedValue({ targetMbid, metadata: {} });
+        (prisma.album.upsert as jest.Mock).mockResolvedValueOnce({ id: "album", tracks: [] });
         mockGetExpectedTrackCount.mockResolvedValueOnce(10);
+        mockGetAlbumStatus.mockResolvedValueOnce({
+            ...completedStatus,
+            errors: [{ title: "Second song", trackNo: 2, videoId: "video", error: "private" }],
+        });
 
         await processYoutubeDownload("job-1", "Artist", "Album", "user-1");
 
+        expect(prisma.album.upsert).toHaveBeenCalledWith(expect.objectContaining({
+            where: { rgMbid: targetMbid },
+            create: expect.objectContaining({ rgMbid: targetMbid, location: "CATALOG" }),
+        }));
+        expect(prisma.track.upsert).toHaveBeenCalledWith(expect.objectContaining({
+            create: expect.objectContaining({
+                albumId: "album", title: "Second song", trackNo: 2, filePath: null,
+            }),
+        }));
+        expect((prisma.track.upsert as jest.Mock).mock.invocationCallOrder[0])
+            .toBeLessThan(mockScan.mock.invocationCallOrder[0]);
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
                 data: expect.objectContaining({
                     status: "failed",
-                    error: "Partial download: 9/10 tracks",
+                    error: "Partial download: 9/10 tracks. Failed: Second song",
                     metadata: expect.objectContaining({
-                        statusText: "Partial download: 9/10 tracks",
+                        statusText: "Partial download: 9/10 tracks. Failed: Second song",
                         partial: true,
                         expectedTracks: 10,
                     }),
@@ -472,7 +498,7 @@ describe("youtubeLibraryDownload", () => {
             await processYoutubeDownload("job-1", "Lorde", "Royals", "user-1");
 
             expect(mockStartAlbum.mock.calls).toEqual(
-                browseId === null ? [] : [[browseId]],
+                browseId === null ? [] : [[browseId, undefined, undefined, "rg-1"]],
             );
         },
     );
@@ -489,7 +515,7 @@ describe("youtubeLibraryDownload", () => {
     it("completes the job and queues a youtube-download library scan", async () => {
         await processYoutubeDownload("job-1", "Artist", "Album", "user-1");
 
-        expect(mockStartAlbum).toHaveBeenCalledWith("MPRE123");
+        expect(mockStartAlbum).toHaveBeenCalledWith("MPRE123", undefined, undefined, "rg-1");
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
                 where: expect.objectContaining({

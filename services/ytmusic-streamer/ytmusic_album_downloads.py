@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, Query
+from mutagen.mp4 import MP4
 from yt_download import (
     _build_album_track_tmp_path,
     _read_embedded_video_id,
@@ -334,13 +335,21 @@ def _tag_album_track(
     album_artist: str,
     year: str,
     video_id: str,
+    release_group_id: str | None = None,
 ) -> None:
     """Stamp scanner-compatible tags and require readable track identity."""
-    _stamp_audio_tags(
-        str(tmp_path),
-        _album_track_tags(track, index, album_title, album_artist, year),
-        log,
-    )
+    tags = _album_track_tags(track, index, album_title, album_artist, year)
+    if release_group_id and tmp_path.suffix != ".m4a":
+        key = (
+            "MusicBrainz Release Group Id" if tmp_path.suffix == ".mp3" else "MUSICBRAINZ_RELEASEGROUPID"
+        )
+        tags[key] = release_group_id
+    _stamp_audio_tags(str(tmp_path), tags, log)
+    if release_group_id and tmp_path.suffix == ".m4a":
+        # FFmpeg drops freeform iTunes tags.
+        audio = MP4(tmp_path)
+        audio["----:com.apple.iTunes:MusicBrainz Release Group Id"] = [release_group_id.encode()]
+        audio.save()
     if _read_embedded_video_id(tmp_path) == video_id:
         return
     raise ValueError("Track identity metadata could not be embedded")
@@ -394,6 +403,7 @@ def _download_album_track_sync(
             album_artist,
             year,
             video_id,
+            job.get("release_group_id"),
         )
         installed_path = _install_album_track(
             job,
@@ -419,13 +429,19 @@ def _log_album_failure(job: JsonObject, reason: str, video_id: str = "") -> None
     )
 
 
-def _record_track_failure(job: JsonObject, track: JsonObject, exc: Exception) -> str:
+def _record_track_failure(job: JsonObject, track: JsonObject, index: int, exc: Exception) -> str:
     """Store the track identity and a safe failure reason."""
     video_id = track["videoId"] if isinstance(track.get("videoId"), str) else ""
     title = track.get("title") if isinstance(track.get("title"), str) else ""
     errors = job.get("errors")
     if isinstance(errors, list):
-        errors.append({"video_id": video_id, "title": title, "error": "Track download failed"})
+        number = track.get("trackNumber")
+        errors.append({
+            "video_id": video_id,
+            "title": title,
+            "track_no": number if isinstance(number, int) and number > 0 else index,
+            "error": "Track download failed",
+        })
     job["failed"] = int(job.get("failed") or 0) + 1
     reason = failure_reason("Album download failed", exc)
     _log_album_failure(job, reason, video_id)
@@ -473,7 +489,7 @@ async def _download_album_tracks(
             if _album_tasks.cancelled(job):
                 job["status"] = "cancelled"
                 return
-            last_error = _record_track_failure(job, track, exc)
+            last_error = _record_track_failure(job, track, index, exc)
         _update_completed_track_progress(job)
     if not job.get("downloaded"):
         job["error"] = last_error
@@ -528,6 +544,8 @@ async def yt_album_download(req: YtAlbumDownloadRequest) -> JsonObject:
     """Start an isolated background YouTube Music album download job."""
     _album_tasks.ensure_open()
     job = _new_yt_album_download_job(req.browse_id)
+    if req.release_group_id:
+        job["release_group_id"] = str(req.release_group_id)
     work = partial(_run_yt_album_download_job, job, req.format, req.quality, MUSIC_PATH)
     _album_tasks.start(job, work)
     return {"job_id": job["job_id"], "status": job["status"]}

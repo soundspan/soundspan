@@ -7,6 +7,7 @@ import {
 import { asyncHandler } from "../../middleware/asyncHandler";
 import { prisma, Prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
+import { normalizeForExactKey } from "../../utils/artistNormalization";
 import { withFederatedTrackPlayback } from "../../services/federatedTrackPayload";
 import {
     applyTrackPreferenceOrderBias,
@@ -463,9 +464,16 @@ type AlbumWithTracks = NonNullable<
 type AlbumDetailRequest = Request<{ id: string }>;
 
 function formatLocalAlbumTracks(album: AlbumWithTracks) {
-    return album.tracks.map(({ federationPeer, ...track }) =>
-        withFederatedTrackPlayback(track, federationPeer),
-    );
+    const key = (track: AlbumWithTracks["tracks"][number]) =>
+        JSON.stringify([track.discNo, track.trackNo, normalizeForExactKey(track.title) || track.title]);
+    const files = new Set(album.tracks.filter((track) => track.filePath).map(key));
+    return album.tracks
+        .filter((track) =>
+            !track.id.startsWith("catalog-track:") || track.filePath || !files.has(key(track)),
+        )
+        .map(({ federationPeer, ...track }) =>
+            withFederatedTrackPlayback(track, federationPeer),
+        );
 }
 
 function formatTidalAlbumTracks(album: AlbumWithTracks) {

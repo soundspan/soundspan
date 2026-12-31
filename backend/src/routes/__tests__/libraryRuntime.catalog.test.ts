@@ -2195,6 +2195,23 @@ describe("library catalog list runtime coverage", () => {
         expect(JSON.stringify(res.body)).not.toContain("album list failed");
     });
 
+    it("keeps only unmatched catalogue tracks beside local files", async () => {
+        const song = { discNo: 1, trackNo: 1, title: "Song", fileSize: 0n };
+        mockAlbumFindFirst.mockResolvedValueOnce({
+            ...albumDetailRow("album", "LIBRARY", null),
+            tracks: [
+                { ...song, id: "catalog-track:one" },
+                { ...song, id: "file", filePath: "one.mp3" },
+                { ...song, id: "catalog-track:two", trackNo: 2 },
+            ],
+        });
+        const res = createRes();
+        await albumByIdHandler({ params: { id: "album" }, query: {} } as any, res);
+        expect(res.body.tracks.map(({ id }: { id: string }) => id)).toEqual([
+            "file", "catalog-track:two",
+        ]);
+    });
+
     it("handles album lookup by id, includeTracks flag, and ownership", async () => {
         mockAlbumFindFirst
             .mockResolvedValueOnce(null)

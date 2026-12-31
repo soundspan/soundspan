@@ -13,6 +13,7 @@ import https from "node:https";
 import { config } from "../config";
 import { logger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
+import { isValidMbid } from "../utils/musicIds";
 import { asPlainObject } from "../utils/plainObject";
 import {
     type AlbumReleaseKind,
@@ -132,7 +133,7 @@ export interface YtAlbumDownloadJobStatus {
     totalTracks: number;
     downloaded: number;
     failed: number;
-    errors: Array<{ videoId: string; title: string; error: string }>;
+    errors: Array<{ videoId: string; title: string; trackNo?: number; error: string }>;
     error: string | null;
     createdAt: number | null;
 }
@@ -388,11 +389,13 @@ class YouTubeDownloadService {
         browseId: string,
         format: string = "mp3",
         quality: string = "HIGH",
+        albumMbid?: string | null,
     ): Promise<YtDownloadJobStart> {
         const response = await this.client.post<unknown>(
             "/yt/download/album",
             {
                 browse_id: requireBrowseId(browseId),
+                ...(isValidMbid(albumMbid) && { release_group_id: albumMbid }),
                 format,
                 quality,
             },
