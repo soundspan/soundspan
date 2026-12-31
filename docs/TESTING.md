@@ -433,13 +433,36 @@ The suite exercises the real frontend, browser storage, layout and native audio 
 
 The reporter matches all 53 cases by suite-relative path and title. Keep the expected cases in `frontend/tests/e2e/required/assessment.ts` in sync with intentional changes to the suite. A missing or extra case, a skip, a retry or an interrupted run fails the gate. The workflow publishes fixed labels, counts, durations and run status. It retains the summary artifact for one day. It uploads no traces, videos, screenshots, request bodies or raw test output.
 
-The Next server enforces the [content security policy](CONFIGURATION_AND_SECURITY.md#browser-content-security-policy) in every case. The configuration runs `next start`, not the custom production server `frontend/server.js`. The journeys therefore do not prove the streaming proxy, HTTPS, a real backend or installed apps.
+The Next server enforces the [content security policy](CONFIGURATION_AND_SECURITY.md#browser-content-security-policy) in every case. The configuration runs `next start`, not the custom production server `frontend/server.js`. The journeys therefore do not prove the streaming proxy, HTTPS, a real backend or installed apps. The [disposable full stack](#disposable-full-stack) covers the real backend and the custom server.
 
 For a local failure, read `frontend/test-results/required/summary.md`. To diagnose one journey against the existing build, use the list reporter locally. Filtering or replacing the reporter bypasses the complete-suite check. Run the full command again before pushing.
 
 ```bash
 (cd frontend && npm exec -- playwright test --config=playwright.required.config.ts --reporter=list playback.journey.ts)
 ```
+
+### Disposable full stack
+
+`scripts/verify-runtime.sh` proves a change against a real backend. It starts PostgreSQL, Redis, the backend with its workers and the production frontend on free loopback ports. Then it creates the first account, scans 16 generated FLAC files and runs the predeploy suite. At the end it removes its processes and containers. It does not touch the Compose stacks, their volumes or your library. It ignores the variables of your shell and `backend/.env`, so it cannot reach your Lidarr or Audiobookshelf.
+
+You need Docker, ffmpeg, jq, `npm run setup:ci` and the [Chromium headless shell](#required-chromium-journeys).
+
+```bash
+scripts/verify-runtime.sh                              # everything
+scripts/verify-runtime.sh tests/e2e/predeploy/auth.spec.ts   # one journey
+scripts/verify-runtime.sh --keep                       # stay up for manual checks until Ctrl-C
+```
+
+Each line is `PASS`, `FAIL` or `SKIP`, the check and its evidence file. A skipped journey proves nothing. The last line names the evidence folder, which holds the logs, API responses, screenshots and traces. Set `EVIDENCE_DIR` to choose it. Start one run at a time in each checkout, because every run builds into `frontend/.next`. Exit 1 means that a check failed. Exit 2 means that nothing was proven.
+
+The run does not prove these parts:
+
+- the Audiobookshelf, Lidarr and Soulseek connection journeys, which skip without credentials
+- the queue centering journey, which skips when the window shows fewer than nine queue rows
+- streaming services, the audio analyzer and the vibe provider
+- the container images, Helm chart, HTTPS and more than one replica
+
+For a bug fix, run the journey on the base commit too. A journey that passes on both sides proves nothing about the fix.
 
 ### Frontend E2E on host-run +1 ports (recommended)
 
