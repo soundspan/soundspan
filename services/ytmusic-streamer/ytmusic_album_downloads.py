@@ -24,7 +24,12 @@ from ytmusic_download_queue import TERMINAL_DOWNLOAD_STATUSES, DownloadTasks, re
 from ytmusic_library import get_public_album_metadata
 from ytmusic_models import YtAlbumDownloadRequest
 from ytmusic_runtime import _USER_AGENT, JsonObject, _sanitized_http_error, app, log
-from ytmusic_stream import YTDLP_SOCKET_TIMEOUT, _browse_public_bounded, _extract_pacer
+from ytmusic_stream import (
+    YTDLP_SOCKET_TIMEOUT,
+    YTMUSIC_INFO_PLAYER_CLIENTS,
+    _browse_public_bounded,
+    _extract_pacer,
+)
 
 from services.common.download_identity import resolve_identity_path
 from services.common.job_registry import JobRegistry
@@ -309,6 +314,7 @@ def _extract_album_track(
         YTDLP_SOCKET_TIMEOUT,
         hook,
     )
+    options["extractor_args"] = {"youtube": {"player_client": list(YTMUSIC_INFO_PLAYER_CLIENTS)}}
     options |= option_overrides or {}
     if tasks.cancelled(job):
         raise yt_dlp.utils.DownloadCancelled("cancelled by user")
