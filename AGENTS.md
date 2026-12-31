@@ -144,6 +144,9 @@ Notes:
 - Never use: "should work", "probably fine", "looks correct", "appears to pass".
 - Evidence is stale after any subsequent code change. Re-verify after edits.
 - If verification fails, fix the issue OR report the failure honestly. Never claim success.
+- The CI gates prove the code, not the program. For a change that a listener or an operator can notice, also use the running app. Start it with [`scripts/verify-runtime.sh`](docs/TESTING.md#disposable-full-stack), drive the changed path, and keep the evidence.
+- For a bug fix, show the failure on the base commit first.
+- End with the list of what you did not verify. Write "none" if it is empty.
 
 ## Debugging Protocol
 

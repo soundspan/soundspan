@@ -31,8 +31,14 @@ test.describe("Media Contract", () => {
         if (!baseURL) return;
 
         const requestOrigin = new URL(baseURL).origin;
+        // The API reads the bearer token, which page.request does not send.
+        const token = await page.evaluate(() =>
+            localStorage.getItem("auth_token"),
+        );
+        const authorization = { Authorization: `Bearer ${token}` };
         const tracksResponse = await page.request.get(
             "/api/library/tracks?limit=1&origin=local",
+            { headers: authorization },
         );
         expect(tracksResponse.ok()).toBeTruthy();
 
@@ -49,6 +55,7 @@ test.describe("Media Contract", () => {
             `/api/library/tracks/${encodeURIComponent(trackId)}/stream?quality=original`,
             {
                 headers: {
+                    ...authorization,
                     Range: "bytes=0-262143",
                     Origin: requestOrigin,
                 },
@@ -92,6 +99,7 @@ test.describe("Media Contract", () => {
         const removedSessionResponse = await page.request.post(
             "/api/streaming/v1/sessions",
             {
+                headers: authorization,
                 data: {
                     trackId,
                     sourceType: "local",

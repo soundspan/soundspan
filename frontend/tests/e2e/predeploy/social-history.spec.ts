@@ -43,30 +43,22 @@ test.describe("Social and History", () => {
         ).toBeVisible({ timeout: 10000 });
 
         const emptyState = page.getByText("No listening history yet");
-        const playNowButton = page
-            .getByRole("button", { name: "Play now" })
+        const recentPlay = page
+            .getByRole("button", { name: /^Play .+ by .+/ })
             .first();
+        await expect(emptyState.or(recentPlay)).toBeVisible({ timeout: 10000 });
+        if (await emptyState.isVisible()) return;
 
-        const resolvedState = await Promise.race([
-            emptyState
-                .waitFor({ state: "visible", timeout: 10000 })
-                .then(() => "empty" as const),
-            playNowButton
-                .waitFor({ state: "visible", timeout: 10000 })
-                .then(() => "actions" as const),
-        ]);
-
-        if (resolvedState === "empty") {
-            await expect(emptyState).toBeVisible();
-            return;
-        }
-
-        await expect(playNowButton).toBeVisible({ timeout: 5000 });
+        await page
+            .getByRole("main")
+            .getByRole("button", { name: "Track actions" })
+            .first()
+            .click();
         await expect(
-            page.getByRole("button", { name: "Add to queue" }).first(),
+            page.getByRole("menuitem", { name: "Add to queue" }),
         ).toBeVisible({ timeout: 5000 });
         await expect(
-            page.getByRole("button", { name: "Add to playlist" }).first(),
+            page.getByRole("menuitem", { name: "Add to playlist" }),
         ).toBeVisible({ timeout: 5000 });
     });
 
