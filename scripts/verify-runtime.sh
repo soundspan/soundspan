@@ -31,6 +31,11 @@ set -m
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 evidence="${EVIDENCE_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/soundspan-evidence.XXXXXX")}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/soundspan-verify.XXXXXX")"
+# Without this check, an empty path would point below the root folder.
+if [ -z "$evidence" ] || [ ! -d "$work" ]; then
+    echo "verify-runtime: cannot create a temporary folder" >&2
+    exit 2
+fi
 name="soundspan-verify-$$"
 # The journeys sign in as a listener, because one of them checks that a listener
 # does not see the administrator tabs.
@@ -44,13 +49,22 @@ die() {
     exit 2
 }
 
+# stop_group <pid>: ends the whole process group, also a member that ignores SIGTERM.
+stop_group() {
+    local try
+    kill -TERM -- "-$1" 2>/dev/null
+    for try in {1..100}; do
+        kill -0 -- "-$1" 2>/dev/null || break
+        [ "$try" -lt 100 ] || kill -KILL -- "-$1" 2>/dev/null
+        sleep 0.1
+    done
+    wait "$1" 2>/dev/null
+}
+
 cleanup() {
     local pid
     for pid in "${pids[@]:-}"; do
-        [ -n "$pid" ] && kill -TERM -- "-$pid" 2>/dev/null
-    done
-    for pid in "${pids[@]:-}"; do
-        [ -n "$pid" ] && wait "$pid" 2>/dev/null
+        if [ -n "$pid" ]; then stop_group "$pid"; fi
     done
     docker rm -f "$name-postgres" "$name-redis" >/dev/null 2>&1
     rm -rf -- "$work"
@@ -142,6 +156,19 @@ configure_backend() {
     export MUSIC_PATH="$work/music" TRANSCODE_CACHE_PATH="$work/transcodes" ALLOWED_ORIGINS="$web"
 }
 
+# Both servers listen on 0.0.0.0, and this run has published passwords. The preload
+# keeps them on loopback without a change to the product.
+restrict_to_loopback() {
+    mkdir -p "$work/run" "$work/home"
+    cat >"$work/loopback.cjs" <<'NODE'
+const net = require("node:net");
+const listen = net.Server.prototype.listen;
+net.Server.prototype.listen = function (...args) {
+    return listen.apply(this, args.map((arg) => (arg === "0.0.0.0" ? "127.0.0.1" : arg)));
+};
+NODE
+}
+
 start_backend() {
     # -h 127.0.0.1 skips the server that only runs the init scripts.
     wait_for 60 PostgreSQL docker exec "$name-postgres" pg_isready -h 127.0.0.1 -U soundspan -d soundspan
@@ -149,16 +176,16 @@ start_backend() {
         >"$evidence/migrate.log" 2>&1 || die "the migration failed; see $evidence/migrate.log"
     # The backend loads .env from its working directory. A developer's file can name a
     # real Lidarr or Audiobookshelf, so it starts in an empty folder.
-    mkdir -p "$work/run"
-    (cd "$work/run" && PORT="${api##*:}" TSX_TSCONFIG_PATH="$repo/backend/tsconfig.json" exec node \
-        --import "$repo/backend/node_modules/tsx/dist/loader.mjs" "$repo/backend/src/index.ts") \
+    (cd "$work/run" && HOME="$work/home" PORT="${api##*:}" TSX_TSCONFIG_PATH="$repo/backend/tsconfig.json" exec node \
+        --require "$work/loopback.cjs" --import "$repo/backend/node_modules/tsx/dist/loader.mjs" "$repo/backend/src/index.ts") \
         >"$evidence/backend.log" 2>&1 &
     pids+=("$!")
     wait_for 90 "the backend" curl -fsS -m 3 "$api/api/health/ready"
 }
 
 start_frontend() {
-    (cd "$repo/frontend" && NODE_ENV=production PORT="${web##*:}" BACKEND_URL="$api" exec node server.js) \
+    (cd "$repo/frontend" && HOME="$work/home" NODE_ENV=production PORT="${web##*:}" BACKEND_URL="$api" \
+        exec node --require "$work/loopback.cjs" server.js) \
         >"$evidence/frontend.log" 2>&1 &
     pids+=("$!")
     wait_for 60 "the frontend" curl -fsS -m 3 "$web/login"
@@ -254,6 +281,7 @@ api="http://127.0.0.1:$(free_port)"
 web="http://127.0.0.1:$(free_port)"
 prepare
 configure_backend
+restrict_to_loopback
 start_backend
 start_frontend
 register_owner
