@@ -5,6 +5,9 @@ process.env.SETTINGS_ENCRYPTION_KEY =
     "device-link-test-pepper-1234567890123456";
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret";
 
+// The route compares with the real clock, so a fixed date expires one day.
+const NOT_EXPIRED = new Date(Date.now() + 60 * 60 * 1000);
+
 jest.mock("../../middleware/auth", () => ({
     requireAuthOrToken: (_req: any, _res: any, next: () => void) => next(),
     requireInteractiveSession: jest.requireActual("../../middleware/auth")
@@ -312,7 +315,7 @@ describe("deviceLink routes runtime", () => {
             code: "ABC123",
             userId: "u1",
             usedAt: null,
-            expiresAt: new Date("2026-12-31T00:00:00.000Z"),
+            expiresAt: NOT_EXPIRED,
             user: { username: "alice" },
         });
 
@@ -366,7 +369,7 @@ describe("deviceLink routes runtime", () => {
             code: "ABC123",
             userId: "u1",
             usedAt: null,
-            expiresAt: new Date("2026-12-31T00:00:00.000Z"),
+            expiresAt: NOT_EXPIRED,
             user: { username: "alice" },
         });
         // ...but the atomic claim finds the code already taken, as if a
@@ -448,7 +451,7 @@ describe("deviceLink routes runtime", () => {
             code: "ABC123",
             usedAt: new Date("2026-02-17T00:00:00.000Z"),
             deviceName: "Phone",
-            expiresAt: new Date("2026-12-31T00:00:00.000Z"),
+            expiresAt: NOT_EXPIRED,
         });
         const usedRes = createRes();
         await getStatus(invalidReq, usedRes);
@@ -463,14 +466,14 @@ describe("deviceLink routes runtime", () => {
             id: "link-1",
             code: "ABC123",
             usedAt: null,
-            expiresAt: new Date("2026-12-31T00:00:00.000Z"),
+            expiresAt: NOT_EXPIRED,
         });
         const pendingRes = createRes();
         await getStatus(invalidReq, pendingRes);
         expect(pendingRes.statusCode).toBe(200);
         expect(pendingRes.body).toEqual({
             status: "pending",
-            expiresAt: new Date("2026-12-31T00:00:00.000Z"),
+            expiresAt: NOT_EXPIRED,
         });
 
         mockDeviceCodeFindUnique.mockRejectedValueOnce(new Error("db down"));
