@@ -40,7 +40,12 @@ function isStudioRelease(rg: any): boolean {
 async function readReleaseGroups(mbid: string): Promise<any[]> {
     const catalog = await findFreshCatalogReleaseGroups(mbid);
     if (catalog !== null) return catalog;
-    const releaseGroups = await musicBrainzService.getReleaseGroups(mbid);
+    const releaseGroups = await musicBrainzService.getReleaseGroups(
+        mbid,
+        ["album", "ep"],
+        100,
+        { strict: true },
+    );
     void persistCatalogReleaseGroups({
         artistMbid: mbid,
         releaseGroups,
@@ -78,7 +83,7 @@ async function describeAlbum(artistName: string, rg: any, index: number) {
     };
 }
 
-/** Studio albums and EPs, newest first. Empty when the lookup fails. */
+/** Studio albums and EPs, newest first. Null when the lookup fails. */
 export async function loadDiscoveryAlbums(artistName: string, mbid: string) {
     try {
         const releaseGroups = await readReleaseGroups(mbid);
@@ -91,7 +96,7 @@ export async function loadDiscoveryAlbums(artistName: string, mbid: string) {
         return albums.sort((a, b) => (b.year || 0) - (a.year || 0));
     } catch (error) {
         logger.error(`Failed to get discography for ${artistName}:`, error);
-        return [];
+        return null;
     }
 }
 

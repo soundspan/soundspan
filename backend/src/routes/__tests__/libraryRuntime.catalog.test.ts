@@ -1081,11 +1081,13 @@ describe("library catalog list runtime coverage", () => {
         expect(mockMusicBrainzSearchArtist).toHaveBeenCalledWith(
             "Artist One",
             1,
+            { strict: true },
         );
         expect(mockMusicBrainzGetReleaseGroups).toHaveBeenCalledWith(
             "artist-real-mbid",
             ["album", "ep"],
             100,
+            { strict: true },
         );
         expect(JSON.parse(JSON.stringify(res.body)).albums).toContainEqual(
             expect.objectContaining({
@@ -1206,6 +1208,30 @@ describe("library catalog list runtime coverage", () => {
         );
     });
 
+    it("marks a requested discography incomplete when artist lookup returns no ID", async () => {
+        mockArtistFindFirst.mockResolvedValueOnce({
+            ...matchedArtistDetail(),
+            albums: [],
+        });
+        mockMusicBrainzSearchArtist.mockResolvedValueOnce([]);
+        const res = createRes();
+
+        await artistByIdHandler(
+            {
+                params: { id: "artist-matched" },
+                query: {
+                    includeDiscography: "true",
+                    includeTopTracks: "false",
+                    includeSimilarArtists: "false",
+                },
+                user: { id: "user-1" },
+            } as any,
+            res,
+        );
+
+        expect(res.body.discographyComplete).toBe(false);
+    });
+
     it("falls back to local artist data when external lookups fail", async () => {
         const transientError = Object.assign(new Error("timeout"), {
             code: "ETIMEDOUT",
@@ -1275,10 +1301,10 @@ describe("library catalog list runtime coverage", () => {
         await artistByIdHandler(req, res);
 
         expect(res.statusCode).toBe(200);
-        expect(mockRedisSetEx).toHaveBeenCalledWith(
+        expect(mockRedisSetEx).not.toHaveBeenCalledWith(
             "discography:mbid-error",
-            120,
-            "[]",
+            expect.any(Number),
+            expect.any(String),
         );
         expect(res.body).toEqual(
             expect.objectContaining({
@@ -1743,11 +1769,13 @@ describe("library catalog list runtime coverage", () => {
         expect(mockMusicBrainzSearchArtist).toHaveBeenCalledWith(
             "Artist Unknown",
             1,
+            { strict: true },
         );
         expect(mockMusicBrainzGetReleaseGroups).toHaveBeenCalledWith(
             "artist-unknown-resolved",
             ["album", "ep"],
             100,
+            { strict: true },
         );
         expect(mockPlayGroupBy).toHaveBeenCalled();
         expect(mockLastFmGetArtistTopTracks).toHaveBeenCalled();
