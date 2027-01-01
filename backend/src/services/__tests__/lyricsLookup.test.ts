@@ -9,6 +9,7 @@ import * as path from "path";
  *   start of the second entry, as the ID3 specification allows
  * - frame-times-sylt.mp3: the same frame type with times in MPEG frames
  * - synced-lrc.flac: LRC text in the LYRICS comment
+ * - empty-times-lrc.flac: LRC text whose time tags have no words
  * - untagged.mp3: a title, but no lyrics
  */
 const FIXTURES = path.join(__dirname, "fixtures/lyrics");
@@ -202,6 +203,17 @@ describe("lyrics in music files", () => {
         });
     });
 
+    it("reads plain lyrics when no time tag has words", async () => {
+        addFileTrack("empty-times-lrc.flac");
+
+        await expect(getLyrics("track")).resolves.toEqual({
+            syncedLyrics: null,
+            plainLyrics: "First line\nSecond line",
+            source: "embedded",
+            synced: false,
+        });
+    });
+
     it("finds lyrics in the file although a recent miss is stored", async () => {
         addFileTrack("plain-uslt.mp3");
         storeMiss("track", 1000);
@@ -275,10 +287,13 @@ describe("LRCLIB answers and failures", () => {
         expect(redisValues.has(PAUSE_KEY)).toBe(false);
     });
 
-    it("searches for a song whose duration LRCLIB rejects with 400", async () => {
+    it.each([
+        ["400, as for a long duration", 400],
+        ["414, as for a long title", 414],
+    ])("treats %s as an answer about the song", async (_name, status) => {
         addTrack("track", { duration: 4000 });
         mockAxiosGet.mockImplementation(async (url: string) => {
-            if (url.endsWith("/get")) throw httpError(400);
+            if (url.endsWith("/get")) throw httpError(status);
             return { data: [] };
         });
 

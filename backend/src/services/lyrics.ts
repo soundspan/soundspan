@@ -342,10 +342,11 @@ async function shouldSkipLrclibRequest(requestLabel: string): Promise<boolean> {
 
 /**
  * LRCLIB answers 404 for an unknown song and 400 for a request that it cannot
- * serve, such as a duration above one hour. Both are about the song only.
+ * serve, such as a duration above one hour. A very long title can get 414.
+ * All of them are about the song only.
  */
 function isLrclibMissStatus(status: unknown): boolean {
-    return status === 404 || status === 400;
+    return status === 404 || status === 400 || status === 414;
 }
 
 async function applyLrclibBackoffForError(
@@ -715,10 +716,15 @@ async function extractEmbeddedLyrics(
             const entry = lyricsTag[0];
 
             // Synchronized lyrics (SYLT, or LRC text in any lyrics tag)
-            const lrc = entry.syncText?.length ? lyricsToLrc(entry) : undefined;
-            const lrcText = lrc?.replace(/^\[\d+:\d{2}\.\d{3}\]/gm, "");
-            if (lrc && lrcText?.trim()) {
-                return { syncedLyrics: lrc, plainLyrics: lrcText };
+            const hasTimedWords = entry.syncText?.some((line) =>
+                line.text.trim(),
+            );
+            const lrc = hasTimedWords ? lyricsToLrc(entry) : undefined;
+            if (lrc) {
+                return {
+                    syncedLyrics: lrc,
+                    plainLyrics: lrc.replace(/^\[\d+:\d{2}\.\d{3}\]/gm, ""),
+                };
             }
 
             // Fall back to unsynchronized text (USLT / Vorbis LYRICS / MP4 ©lyr)
