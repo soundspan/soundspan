@@ -506,11 +506,7 @@ async function runCyclePhases(run: CycleRun): Promise<boolean> {
     if (tracks === null) return false;
     run.counts.tracks = tracks;
     run.processed ||= tracks > 0;
-    if (!(await runAnalysisPhases(run))) return false;
-    const podcasts = await runPhase("podcasts", executePodcastRefreshPhase);
-    if (podcasts === null) return false;
-    run.processed ||= podcasts > 0;
-    return true;
+    return runAnalysisPhases(run);
 }
 
 function logCycleProgress(progress: CycleProgress, showVibe: boolean): void {
@@ -983,7 +979,7 @@ async function shouldHaltCycle(): Promise<boolean> {
  * Run a phase and return result. Returns null if cycle should halt.
  */
 async function runPhase(
-    phaseName: "artists" | "tracks" | "audio" | "vibe" | "podcasts",
+    phaseName: "artists" | "tracks" | "audio" | "vibe",
     executor: () => Promise<number>,
 ): Promise<number | null> {
     if (!(await cycleControl.setPhase(phaseName))) return null;
@@ -1028,66 +1024,6 @@ async function executeAudioPhase(): Promise<number> {
     }
 
     return queueAudioAnalysis();
-}
-
-async function executePodcastRefreshPhase(): Promise<number> {
-    const podcastCount = await withPrismaRetry(
-        "executePodcastRefreshPhase.podcast.count",
-        () => prisma.podcast.count(),
-        enrichmentPrismaRetryOptions,
-    );
-    if (podcastCount === 0) return 0;
-
-    // Only refresh once per hour (check oldest lastRefreshed)
-    const ONE_HOUR = 60 * 60 * 1000;
-    const staleThreshold = new Date(Date.now() - ONE_HOUR);
-    const stalePodcasts = await withPrismaRetry(
-        "executePodcastRefreshPhase.podcast.findMany",
-        () =>
-            prisma.podcast.findMany({
-                where: {
-                    lastRefreshed: { lt: staleThreshold },
-                },
-                select: { id: true, title: true },
-            }),
-        enrichmentPrismaRetryOptions,
-    );
-
-    if (stalePodcasts.length === 0) return 0;
-
-    log.debug(`Refreshing ${stalePodcasts.length} podcast feeds...`);
-
-    const { refreshPodcastFeed } = await import("../routes/podcasts");
-    let refreshed = 0;
-
-    for (const podcast of stalePodcasts) {
-        if (cycleControl.paused || isStopping) break;
-
-        try {
-            const result = await withTimeout(
-                refreshPodcastFeed(podcast.id),
-                30000,
-                `Timeout refreshing podcast: ${podcast.title}`,
-            );
-            if (result.newEpisodesCount > 0) {
-                log.debug(
-                    `   [Podcast] ${podcast.title}: ${result.newEpisodesCount} new episodes`,
-                );
-            }
-            refreshed++;
-        } catch (error) {
-            log.error(
-                `   [Podcast] Failed to refresh ${podcast.title}:`,
-                error,
-            );
-        }
-    }
-
-    if (refreshed > 0) {
-        log.debug(`Refreshed ${refreshed} podcast feeds`);
-    }
-
-    return refreshed;
 }
 
 async function executeVibePhase(): Promise<number> {

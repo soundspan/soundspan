@@ -94,6 +94,7 @@ import { processCatalogRetention } from "./processors/catalogRetentionProcessor"
 import { processListenerSuggestions } from "./processors/listenerSuggestionsProcessor";
 import { processTrendingChart } from "./processors/trendingChartProcessor";
 import { processLibraryAutoSync } from "./processors/libraryAutoSyncProcessor";
+import { processPodcastFeedRefresh } from "./processors/podcastFeedRefreshProcessor";
 import {
     isFiveMinuteRepeat,
     removeFailedStartupJob,
@@ -971,6 +972,8 @@ async function processMaintenanceSchedulerJob(
             return processReleaseLookupSchedule();
         case SCHEDULER_JOB_TYPES.trendingChart:
             return processTrendingChart();
+        case SCHEDULER_JOB_TYPES.podcastFeedRefresh:
+            return processPodcastFeedRefresh();
         case SCHEDULER_JOB_TYPES.libraryAutoSync:
             return processLibraryAutoSync();
         case REQUEST_FULFILLMENT_JOB_NAME:

@@ -253,6 +253,10 @@ function mockMaintenanceProcessors() {
     jest.doMock("../processors/libraryAutoSyncProcessor", () => ({
         processLibraryAutoSync,
     }));
+    const processPodcastFeedRefresh = jest.fn(async () => true);
+    jest.doMock("../processors/podcastFeedRefreshProcessor", () => ({
+        processPodcastFeedRefresh,
+    }));
     jest.doMock("../processors/releaseLookupProcessor", () => ({
         processReleaseLookup: jest.fn(async () => 0),
     }));
@@ -276,6 +280,7 @@ function mockMaintenanceProcessors() {
         processCatalogRetention,
         queueReleaseLookups,
         processLibraryAutoSync,
+        processPodcastFeedRefresh,
         registerRecoveryJobs,
     };
 }
@@ -1338,6 +1343,43 @@ describe("workers runtime behavior", () => {
         await handler({ name: "library-auto-sync", data: { mode: "repeat" } });
 
         expect(mocks.processLibraryAutoSync).toHaveBeenCalledTimes(1);
+    });
+
+    it("refreshes podcast feeds on a schedule without the enrichment cycle", async () => {
+        process.env = { ...originalEnv };
+        const mocks = setupWorkerModuleMocks();
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        loadWorkers();
+        await flushPromises();
+        expect(mocks.schedulerMaintenanceQueue.add).toHaveBeenCalledWith(
+            "podcast-feed-refresh",
+            { mode: "startup" },
+            expect.objectContaining({
+                jobId: "scheduler:podcast-feed-refresh:startup",
+                delay: 60_000,
+            }),
+        );
+        expect(mocks.schedulerMaintenanceQueue.add).toHaveBeenCalledWith(
+            "podcast-feed-refresh",
+            { mode: "repeat" },
+            expect.objectContaining({
+                jobId: "scheduler:podcast-feed-refresh:repeat",
+                repeat: {
+                    cron: expect.stringMatching(/^\d+ \*\/5 \* \* \* \*$/),
+                },
+            }),
+        );
+        const [, , handler] =
+            mocks.schedulerMaintenanceQueue.process.mock.calls.find(
+                ([jobName]) => jobName === "podcast-feed-refresh",
+            )!;
+        await handler({
+            name: "podcast-feed-refresh",
+            data: { mode: "repeat" },
+        });
+
+        expect(mocks.processPodcastFeedRefresh).toHaveBeenCalledTimes(1);
     });
 
     it("removes the persisted Discover Weekly repeatable job and reports backlog when discovery is disabled", async () => {

@@ -120,6 +120,8 @@ interface ParsedPodcastFeed {
 
 interface RSSFeedRequestOptions {
     headers?: Record<string, string>;
+    /** Ends the request, also while the body arrives. */
+    signal?: AbortSignal;
 }
 
 type FeedMetadata = ParsedPodcastFeed["feedMetadata"];
@@ -179,6 +181,7 @@ class RSSParserService {
                 responseType: "stream",
                 timeout: 60000,
                 maxRedirects: 0,
+                ...(options.signal && { signal: options.signal }),
                 headers: {
                     Accept: "application/rss+xml",
                     "User-Agent": "rss-parser",

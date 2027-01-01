@@ -35,6 +35,13 @@ describe("enrichment snapshots", () => {
         );
     });
 
+    it("reads the podcast phase that a worker of an older release stores", () => {
+        const stored = { ...initial, currentPhase: "podcasts" };
+        expect(
+            readEnrichmentSnapshot(JSON.stringify(stored))?.currentPhase,
+        ).toBe("podcasts");
+    });
+
     it.each([
         "",
         "test-private-marker",

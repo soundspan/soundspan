@@ -25,6 +25,8 @@ export const SCHEDULER_JOB_IDS = {
     cacheWarmupStartup: "scheduler:cache-warmup:startup",
     podcastCleanupStartup: "scheduler:podcast-cleanup:startup",
     podcastCleanupRepeat: "scheduler:podcast-cleanup:repeat",
+    podcastFeedRefreshStartup: "scheduler:podcast-feed-refresh:startup",
+    podcastFeedRefreshRepeat: "scheduler:podcast-feed-refresh:repeat",
     audiobookAutoSyncStartup: "scheduler:audiobook-auto-sync:startup",
     audiobookAutoSyncRepeat: "scheduler:audiobook-auto-sync:repeat",
     downloadQueueReconcileStartup: "scheduler:download-queue-reconcile:startup",
@@ -236,6 +238,26 @@ export function buildSchedulerJobs(): SchedulerRegistration[] {
             opts: {
                 jobId: SCHEDULER_JOB_IDS.podcastCleanupRepeat,
                 repeat: { every: 24 * ONE_HOUR_MS },
+                removeOnComplete: true,
+                removeOnFail: 10,
+            },
+        },
+        {
+            type: SCHEDULER_JOB_TYPES.podcastFeedRefresh,
+            data: { mode: "startup" },
+            opts: {
+                jobId: SCHEDULER_JOB_IDS.podcastFeedRefreshStartup,
+                delay: ONE_MINUTE_MS,
+                removeOnComplete: true,
+                removeOnFail: 10,
+            },
+        },
+        {
+            type: SCHEDULER_JOB_TYPES.podcastFeedRefresh,
+            data: { mode: "repeat" },
+            opts: {
+                jobId: SCHEDULER_JOB_IDS.podcastFeedRefreshRepeat,
+                repeat: { every: 5 * ONE_MINUTE_MS },
                 removeOnComplete: true,
                 removeOnFail: 10,
             },

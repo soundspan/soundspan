@@ -7,6 +7,7 @@ export const SCHEDULER_JOB_TYPES = {
     lidarrCleanup: "lidarr-cleanup-cycle",
     cacheWarmup: "cache-warmup-startup",
     podcastCleanup: "podcast-cache-cleanup",
+    podcastFeedRefresh: "podcast-feed-refresh",
     audiobookAutoSync: "audiobook-auto-sync-startup",
     downloadQueueReconcile: "download-queue-reconcile-startup",
     artistCountsBackfill: "artist-counts-backfill-startup",

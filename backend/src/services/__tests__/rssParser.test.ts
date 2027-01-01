@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { inspect } from "node:util";
 
@@ -955,6 +958,38 @@ describe("rssParserService", () => {
         await expect(
             rssParserService.parseFeed("https://example.com/unbounded.xml"),
         ).rejects.toThrow("Podcast feed exceeds maximum episode count");
+    });
+
+    it("closes the connection when the caller cancels a feed that stops half way", async () => {
+        const server = createServer((_req, res) => {
+            res.writeHead(200);
+            res.write("<rss>");
+        }).listen(0, "127.0.0.1");
+        try {
+            await once(server, "listening");
+            const { port } = server.address() as AddressInfo;
+            // Only the address is replaced. Loopback feeds are refused.
+            mockAxiosGet.mockImplementationOnce((_url, options) =>
+                jest
+                    .requireActual("axios")
+                    .default.get(`http://127.0.0.1:${port}`, options),
+            );
+            const cancel = new AbortController();
+            const closed = once(server, "request").then(([, res]) => {
+                setTimeout(() => cancel.abort(), 50);
+                return once(res, "close");
+            });
+            await expect(
+                rssParserService.parseFeed("https://example.com/stuck.xml", {
+                    signal: cancel.signal,
+                }),
+            ).rejects.toThrow("request failed: ERR_CANCELED");
+            await closed;
+            expect(mockParseString).not.toHaveBeenCalled();
+        } finally {
+            server.closeAllConnections();
+            server.close();
+        }
     });
 
     it("excludes episodes whose declared enclosure size exceeds the media limit", async () => {
