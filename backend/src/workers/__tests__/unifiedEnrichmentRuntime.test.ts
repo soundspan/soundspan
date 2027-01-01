@@ -60,10 +60,6 @@ function databaseFixture() {
         enrichmentFailure: {
             count: jest.fn(async () => 1),
         },
-        podcast: {
-            count: jest.fn(async () => 0),
-            findMany: jest.fn(async () => []),
-        },
         user: {
             findMany: jest.fn(async () => []),
         },
@@ -180,9 +176,6 @@ function serviceFixtures() {
         getTrackInfo: jest.fn(async () => null),
     };
     const enrichSimilarArtist = jest.fn(async () => undefined);
-    const refreshPodcastFeed = jest.fn(async () => ({
-        newEpisodesCount: 0,
-    }));
     const logger = {
         debug: jest.fn(),
         info: jest.fn(),
@@ -235,9 +228,6 @@ function serviceFixtures() {
     jest.doMock("../../services/notificationService", () => ({
         notificationService,
     }));
-    jest.doMock("../../routes/podcasts", () => ({
-        refreshPodcastFeed,
-    }));
     return {
         logger,
         enrichmentStateService,
@@ -249,7 +239,6 @@ function serviceFixtures() {
         moodBucketService,
         notificationService,
         enrichSimilarArtist,
-        refreshPodcastFeed,
     };
 }
 
@@ -821,13 +810,13 @@ describe("enrichment startup and progress", () => {
         ).mock.calls
             .map(([update]) => update.currentPhase)
             .filter(Boolean);
-        expect(phases.slice(0, 5)).toEqual([
+        expect(phases.slice(0, 4)).toEqual([
             "artists",
             "tracks",
             "audio",
             "vibe",
-            "podcasts",
         ]);
+        expect(phases).not.toContain("podcasts");
     });
 
     it("memoizes repeated progress reads inside the three-second TTL", async () => {
@@ -1625,39 +1614,6 @@ describe("enrichment phases and reruns", () => {
         });
     });
 
-    it("refreshes stale podcast feeds during the podcast phase", async () => {
-        const { claimRedisPrimary, prisma, getFeatures, refreshPodcastFeed } =
-            setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        getFeatures.mockResolvedValue({ vibeEmbeddings: false });
-        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockImplementation(
-            async (query?: any) => {
-                if (query?.include?.album) return [];
-                if (
-                    query?.where?.analysisStatus === "pending" &&
-                    query?.select?.filePath
-                ) {
-                    return [];
-                }
-                return [];
-            },
-        );
-        (prisma.podcast.count as jest.Mock).mockResolvedValueOnce(1);
-        (prisma.podcast.findMany as jest.Mock).mockResolvedValueOnce([
-            { id: "podcast-1", title: "Podcast One" },
-        ]);
-        (refreshPodcastFeed as jest.Mock).mockResolvedValueOnce({
-            newEpisodesCount: 2,
-        });
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        await enrichment.runFullEnrichment();
-
-        expect(refreshPodcastFeed).toHaveBeenCalledWith("podcast-1");
-    });
-
     it("handles non-retryable claim redis errors by skipping the cycle", async () => {
         const { claimRedisPrimary, logger } = setupUnifiedEnrichmentMocks();
         (claimRedisPrimary.set as jest.Mock).mockRejectedValueOnce(
@@ -2226,36 +2182,6 @@ describe("enrichment completion and recovery", () => {
         );
     });
 
-    it("logs podcast refresh failures and continues the cycle", async () => {
-        const {
-            claimRedisPrimary,
-            prisma,
-            getFeatures,
-            refreshPodcastFeed,
-            logger,
-        } = setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        getFeatures.mockResolvedValue({ vibeEmbeddings: false });
-        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockResolvedValue(async () => []);
-        (prisma.podcast.count as jest.Mock).mockResolvedValueOnce(1);
-        (prisma.podcast.findMany as jest.Mock).mockResolvedValueOnce([
-            { id: "podcast-bad", title: "Broken Podcast" },
-        ]);
-        (refreshPodcastFeed as jest.Mock).mockRejectedValueOnce(
-            new Error("feed timeout"),
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        await enrichment.runFullEnrichment();
-
-        expect(logger.error).toHaveBeenCalledWith(
-            "   [Podcast] Failed to refresh Broken Podcast:",
-            expect.any(Error),
-        );
-    });
-
     it("warns and skips the vibe phase after two unavailable audio queue reads", async () => {
         const { queueRedisPrimary, queueRedisRecovery, logger, getFeatures } =
             setupUnifiedEnrichmentMocks();
@@ -2693,7 +2619,7 @@ describe("enrichment phase controls and completion", () => {
         expect(worker.__getRuntimeStateForTests().isPaused).toBe(false);
     });
 
-    it.each(["artists", "tracks", "podcasts", "audio"])(
+    it.each(["artists", "tracks", "audio"])(
         "holds a stored stop at %s across the next scheduled cycle",
         async (phase) => {
             const { prisma, enrichmentStateService: state } =
@@ -3078,9 +3004,6 @@ describe("enrichment phase controls and completion", () => {
         expect(enrichmentStateService.updateState).not.toHaveBeenCalledWith(
             expect.objectContaining({ currentPhase: "vibe" }),
         );
-        expect(enrichmentStateService.updateState).not.toHaveBeenCalledWith(
-            expect.objectContaining({ currentPhase: "podcasts" }),
-        );
     });
 
     it("returns partial results when runEnrichmentCycle halts after track, audio, and vibe phases", async () => {
@@ -3190,7 +3113,7 @@ describe("enrichment phase controls and completion", () => {
         ["pause", true],
         ["stop", true],
     ] as const)(
-        "skips completion work after podcast %s with complete=%s",
+        "skips completion work after %s in the last phase with complete=%s",
         async (control, complete) => {
             const {
                 prisma,
@@ -3224,17 +3147,17 @@ describe("enrichment phase controls and completion", () => {
             state.getState.mockResolvedValue(active);
             const { __unifiedEnrichmentTestables: runtime } =
                 await import("../unifiedEnrichment");
-            prisma.podcast.count.mockImplementationOnce(async () => {
+            prisma.track.findMany.mockImplementationOnce(async () => {
                 runtime.__setRuntimeStateForTests({
                     isPaused: true,
                     isStopping: control === "stop",
                 });
                 state.updateState.mockClear();
-                return 0;
+                return [];
             });
             const result = await runtime.runEnrichmentCycle(true);
             expect(result).toEqual({ artists: 0, tracks: 0, audioQueued: 0 });
-            expect(prisma.podcast.count).toHaveBeenCalledTimes(1);
+            expect(prisma.track.findMany).toHaveBeenCalledTimes(1);
             expect(moodBucketService.backfillAllTracks).not.toHaveBeenCalled();
             expect(prisma.user.findMany).not.toHaveBeenCalled();
             expect(queueRedisPrimary.scan).not.toHaveBeenCalled();
@@ -3246,7 +3169,7 @@ describe("enrichment phase controls and completion", () => {
         },
     );
 
-    it("keeps the completed phase counts when another claim is denied during podcasts", async () => {
+    it("keeps the completed phase counts when another claim is denied during the last phase", async () => {
         const { prisma, enrichmentStateService: state } =
             setupUnifiedEnrichmentMocks({
                 configFeatures: { audioAnalysis: false },
@@ -3255,9 +3178,9 @@ describe("enrichment phase controls and completion", () => {
             { id: "a", name: "One", mbid: "a-1" },
         ]);
         const worker = await import("../unifiedEnrichment");
-        prisma.podcast.count.mockImplementationOnce(async () => {
+        prisma.track.findMany.mockImplementationOnce(async () => {
             await worker.triggerEnrichmentNow();
-            return 0;
+            return [];
         });
         const result =
             await worker.__unifiedEnrichmentTestables.runEnrichmentCycle(true);
@@ -3772,50 +3695,6 @@ describe("enrichment failure details and retries", () => {
         await expect(retryPromise).resolves.toBe("recovered-after-reconnect");
         expect(prisma.$disconnect).toHaveBeenCalledTimes(1);
         expect(prisma.$connect).toHaveBeenCalledTimes(1);
-    });
-
-    it("short-circuits podcast phase when no stale feeds exist", async () => {
-        const { claimRedisPrimary, prisma, getFeatures, refreshPodcastFeed } =
-            setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        getFeatures.mockResolvedValue({ vibeEmbeddings: false });
-        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockResolvedValue(async () => []);
-        (prisma.podcast.count as jest.Mock).mockResolvedValueOnce(1);
-        (prisma.podcast.findMany as jest.Mock).mockResolvedValueOnce([]);
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        await enrichment.runFullEnrichment();
-
-        expect(refreshPodcastFeed).not.toHaveBeenCalled();
-    });
-
-    it("breaks podcast refresh loop when paused during iteration and handles zero new-episode refreshes", async () => {
-        const { claimRedisPrimary, prisma, getFeatures, refreshPodcastFeed } =
-            setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        getFeatures.mockResolvedValue({ vibeEmbeddings: false });
-        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockResolvedValue(async () => []);
-        (prisma.podcast.count as jest.Mock).mockResolvedValueOnce(1);
-        (prisma.podcast.findMany as jest.Mock).mockResolvedValueOnce([
-            { id: "podcast-1", title: "Podcast One" },
-            { id: "podcast-2", title: "Podcast Two" },
-        ]);
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        (refreshPodcastFeed as jest.Mock).mockImplementationOnce(async () => {
-            enrichment.__unifiedEnrichmentTestables.__setRuntimeStateForTests({
-                isPaused: true,
-            });
-            return { newEpisodesCount: 0 };
-        });
-
-        await enrichment.runFullEnrichment();
-
-        expect(refreshPodcastFeed).toHaveBeenCalledTimes(1);
     });
 
     it("returns immediately from runEnrichmentCycle when already paused without syncing state first", async () => {

@@ -23,6 +23,7 @@ const snapshot = z.object({
     startedAt: time.optional(),
     pausedAt: time.optional(),
     stoppedAt: time.optional(),
+    // Workers of an older release still store "podcasts" during a rolling update.
     currentPhase: z
         .enum(["artists", "tracks", "audio", "vibe", "podcasts"])
         .nullable(),

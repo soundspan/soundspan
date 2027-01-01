@@ -115,13 +115,17 @@ async function saveFeed(feed: StoredFeed, parsed: ParsedFeed, stamp: Date) {
     return { newEpisodesCount: created.count, totalEpisodes };
 }
 
-async function refreshObservedFeed(feed: StoredFeed, signal: AbortSignal) {
+async function refreshObservedFeed(
+    feed: StoredFeed,
+    signal: AbortSignal,
+    cancellable: boolean,
+) {
     let parsed: ParsedFeed;
     try {
-        parsed = await rssParserService.parseFeed(
-            feed.feedUrl,
-            requestOptions(feed),
-        );
+        parsed = await rssParserService.parseFeed(feed.feedUrl, {
+            ...requestOptions(feed),
+            ...(cancellable && { signal }),
+        });
     } catch (error) {
         if (!(error instanceof RSSFeedNotModifiedError)) throw error;
         signal.throwIfAborted();
@@ -135,15 +139,21 @@ async function refreshObservedFeed(feed: StoredFeed, signal: AbortSignal) {
     return saveFeed(feed, parsed, stamp);
 }
 
-/** Refresh a stored podcast. Read the winner of a concurrent refresh without replaying writes. */
+/**
+ * Refresh a stored podcast. Read the winner of a concurrent refresh without
+ * replaying writes. With a cancel signal, an abort or a shutdown also ends the
+ * feed request.
+ */
 export async function refreshPodcastFeed(
     podcastId: string,
+    cancel?: AbortSignal,
 ): Promise<{ newEpisodesCount: number; totalEpisodes: number }> {
-    const signal = getRuntimeDrainSignal();
+    const drain = getRuntimeDrainSignal();
+    const signal = cancel ? AbortSignal.any([drain, cancel]) : drain;
     const feed = await loadFeed(podcastId, signal);
     signal.throwIfAborted();
     try {
-        return await refreshObservedFeed(feed, signal);
+        return await refreshObservedFeed(feed, signal, cancel !== undefined);
     } catch (error) {
         if (
             !error ||

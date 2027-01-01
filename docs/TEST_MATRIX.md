@@ -160,6 +160,7 @@ Programmatic playlist service behavior is covered by
 - `npm --prefix backend test -- --runInBand rssParser.test.ts` covers redirect checks, limits, validators, response disposal and privacy of parser diagnostics.
 - `npm --prefix backend test -- --runInBand podcastsCoreRuntime.test.ts podcastsBranchCoverage.test.ts` covers conditional requests, read retries, failure mapping and cancellation.
 - Use the [disposable PostgreSQL procedure](TESTING.md#backend-postgresql-integration) for `tests-integration/podcastFeedRefreshPostgres.integration.test.ts`. It checks episode counts, rollback and competing refreshes.
+- `npm --prefix backend test -- --runInBand podcastFeedRefreshProcessor.test.ts` covers the scheduled refresh: failed and hanging feeds, the time budget and shutdown. Run `tests-integration/podcastFeedRefreshJobPostgres.integration.test.ts` against disposable PostgreSQL and Redis for due feeds and two workers at once.
 - Run `tests-integration/podcastSubscriptionPostgres.integration.test.ts` in the same isolated environment for failed subscription writes, concurrent listeners, duplicate episode IDs and conflicting feed identifiers.
 - `npm --prefix backend test -- --runInBand podcastsStreamingRuntime.test.ts` checks range handling, redirect limits, media headers, private diagnostics and disconnect cleanup.
 - `npm --prefix backend test -- --runInBand podcastDownloadRuntime.test.ts` checks the cache queue, size limits, redirects, early stream closure, file errors, idle timeout and download log privacy.

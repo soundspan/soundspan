@@ -59,7 +59,7 @@ export class EnrichmentCycleControl {
         }
     }
 
-    /** Show the outstanding background stage after the podcast phase. */
+    /** Show the outstanding background stage after the last phase. */
     async repointBackgroundPhase(progress: {
         audioAnalysis: { pending: number; processing: number };
     }): Promise<void> {

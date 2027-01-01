@@ -617,6 +617,13 @@ docker-compose files.
 | Federation sync (`federation-sync` queue: `sync-tick` → `peer-sync`) | Startup after 10 seconds and every `FEDERATION_SYNC_INTERVAL_MINUTES` (default 15) | Enqueue one coalesced, bounded catalog sync for each non-revoked consumer peer. The sync processor runs with concurrency 2. |
 | Federation health (`federation-sync` queue: `peer-health`)           | Startup and hourly                                                                 | Ping consumer-peer manifests and update peer `ACTIVE`/`OFFLINE` status. Health work runs with concurrency 1.                |
 
+### Scheduled Podcast Jobs
+
+| Job | Schedule | Purpose |
+| --- | --- | --- |
+| Podcast feed refresh (`podcast-feed-refresh`) | One minute after startup, then every five minutes | Refreshes each feed whose last successful refresh is more than one hour old, one feed at a time. A claim lets one worker refresh at a time. A feed is cancelled after 30 seconds and stays due when it fails. A run starts no more feeds after five minutes, and the next run of that worker continues behind the last feed that it tried. The state of music enrichment has no effect. |
+| Podcast cache cleanup (`podcast-cache-cleanup`) | Startup and daily repeat | Removes cached episode audio that has expired. |
+
 ### Scheduled Library Maintenance Jobs
 
 | Job                                         | Schedule                 | Purpose                                                                                      |
