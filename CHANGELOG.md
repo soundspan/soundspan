@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Security updates of dependencies.** The backend and frontend move to `ws` 8.23.4. A client could send a message in very small parts and block the backend while it read them. The backend also moves to `js-yaml` 4.3.3, `glob` 15.0.20 and `minimatch` 11.0.31. No change in behavior is intended.
+
 ### Fixed
 
 - **TIDAL albums no longer contain broken songs.** When TIDAL refused a track or sent only a part of it, soundspan saved the answer as the song, reported a success, and kept the broken file at the next try. Every track now must play and have its full length, as for single songs. A track that fails counts as failed and leaves no file, and the rest of the album continues. The next download of an album also replaces broken files from before, and moves the old ones to `.soundspan-replaced`. See [broken files](docs/INTEGRATIONS.md#broken-files).
