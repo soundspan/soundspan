@@ -794,6 +794,10 @@ The uninstall keeps the objects that hold your data. Their names start with
 | claim `<fullname>-ytmusic-data` | deleted | copies of the YouTube Music sign-ins, which the backend restores from the database |
 | everything else | deleted | Deployments, Services and other objects without data |
 
+Keep `YT_DOWNLOAD_DIR` of the YouTube Music sidecar on the music volume, as it is by
+default. Downloads that you send to `/data` are on the `<fullname>-ytmusic-data` claim,
+and an uninstall deletes them.
+
 The chart never deletes a claim or Secret that you set with `existingClaim` or
 `existingSecret`. Deleting the namespace deletes all claims and Secrets in it.
 
@@ -832,6 +836,7 @@ of the `aio` setting.
 ```yaml
 secrets:
   existingSecret: soundspan
+  apiKeysInExistingSecret: true # the kept Secret also holds the API keys from config
 music:
   persistence:
     existingClaim: soundspan-music
@@ -844,9 +849,14 @@ aio:
 ### Delete the data
 
 > **Warning:** This deletes the accounts, the play history and the music files on the
-> chart-created volume. You cannot undo it. Save a
+> chart-created volume. You cannot undo it. If you can need them again, first save a
 > [backup](https://github.com/soundspan/soundspan/blob/main/docs/BACKUP_AND_RESTORE.md)
-> first if you can need the data again.
+> of the database, and copy the music files separately. The backup does not contain them.
+
+> **Warning:** Delete the Secret only when you keep no database that uses it. Check for
+> both the `<fullname>-data` and the `<fullname>-postgresql` claim, because a change of
+> `deploymentMode` leaves one of each, and for an external PostgreSQL server. Without
+> the encryption key, soundspan cannot read the saved credentials in the database.
 
 1. Uninstall the release.
 2. List the claims and Secrets that stayed:
@@ -855,15 +865,17 @@ aio:
    kubectl get pvc,secret -l app.kubernetes.io/instance=soundspan
    ```
 
-3. Delete the ones that you do not need. For example, in AIO mode:
+3. Delete the claims that you do not need:
 
    ```bash
-   kubectl delete pvc soundspan-data soundspan-music
-   kubectl delete secret soundspan
+   kubectl delete pvc soundspan-data soundspan-postgresql soundspan-music --ignore-not-found
    ```
 
-Do not delete the Secret while you keep a database. Without the encryption key,
-soundspan cannot read the saved credentials in it.
+4. If no database is left, delete the Secret:
+
+   ```bash
+   kubectl delete secret soundspan
+   ```
 
 If the storage class has the reclaim policy `Retain`, the volume stays after you
 delete its claim. Delete the volume too.
