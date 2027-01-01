@@ -1,11 +1,14 @@
-"""Save one TIDAL song without touching any file that is already in the library."""
+"""Download, check and file TIDAL tracks for albums, admin downloads and saved plays."""
 
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
+from tidal_broken_files import BrokenFile, is_broken, making_room, split_existing
 from tidal_downloads import (
     _DASH_MANIFEST_MIME_TYPE,
     _DASH_NS,
@@ -27,7 +30,7 @@ from tiddl.core.metadata import Cover
 from tiddl.core.utils import parse_track_stream
 from tiddl.core.utils.format import format_template
 
-from services.common.audio_completeness import require_complete_audio
+from services.common.audio_completeness import IncompleteAudioError, require_complete_audio
 from services.common.download_paths import sanitize_download_relative_path
 from services.common.library_publish import FiledTrack, LibraryTarget, staging_directory
 from services.common.logging_utils import exception_diagnostics
@@ -128,6 +131,7 @@ def _publish_new_song(
     track: Any,
     album: Any,
     require_lossless: bool,
+    publish: Callable[[Path], FiledTrack],
 ) -> FiledTrack:
     """Fetch, check and tag a song in staging, then publish it as a new library file."""
     urls, file_extension = parse_track_stream(stream)
@@ -149,7 +153,21 @@ def _publish_new_song(
         if _read_embedded_tidal_id(staged) != track_id:
             raise ValueError("Track identity metadata could not be embedded")
         with _DOWNLOAD_INSTALL_LOCK:
-            return target.publish(staged)
+            return publish(staged)
+
+
+def _publish_over_broken(
+    staged: Path,
+    target: LibraryTarget[int],
+    broken: Sequence[BrokenFile],
+    expected_seconds: int | None,
+) -> FiledTrack:
+    """Publish a checked track in the place of broken files, or leave them as they were."""
+    with making_room(target, broken):
+        filed = target.publish(staged, allow_copy=True)
+        if filed.existing_file is not None and is_broken(filed, expected_seconds):
+            raise IncompleteAudioError("A library file that does not play has the track's place")
+        return filed
 
 
 def _download_song_sync(
@@ -178,7 +196,44 @@ def _download_song_sync(
     if filed is None:
         if require_lossless and stream.audioQuality not in _LOSSLESS_QUALITIES:
             raise LosslessUnavailableError
-        filed = _publish_new_song(stream, target, track_id, track, album, require_lossless)
+        filed = _publish_new_song(
+            stream, target, track_id, track, album, require_lossless, target.publish
+        )
+    relative_file = filed.path.relative_to(destination_root)
+    result = _build_download_result(track, album, stream, track_id, filed.path, relative_file)
+    return {**result, "existing_file": filed.existing_file}
+
+
+def _download_track_sync(
+    api: TrackDownloadAPIProtocol,
+    track_id: int,
+    quality: str,
+    output_template: str,
+    dest_base: Path,
+) -> JsonObject:
+    """Download one album or admin track, unless the library has a file that plays."""
+    track = api.get_track(track_id)
+    album = api.get_album(track.album.id)
+    relative_path = format_template(
+        template=output_template,
+        item=track,
+        album=album,
+        with_asterisk_ext=False,
+    )
+    relative_stem = sanitize_download_relative_path(relative_path)
+    stream = api.get_track_stream(track_id=track_id, quality=quality)
+
+    destination_root = dest_base.resolve()
+    target = _build_library_target(relative_stem, destination_root, track_id)
+    seconds = _track_duration(track)
+    filed, broken = split_existing(target, seconds)
+    if filed is None:
+        publish = partial(
+            _publish_over_broken, target=target, broken=broken, expected_seconds=seconds
+        )
+        filed = _publish_new_song(stream, target, track_id, track, album, False, publish)
+    if filed.existing_file is not None:
+        log.info("Keeping the library file for track_id=%s", track_id)
     relative_file = filed.path.relative_to(destination_root)
     result = _build_download_result(track, album, stream, track_id, filed.path, relative_file)
     return {**result, "existing_file": filed.existing_file}

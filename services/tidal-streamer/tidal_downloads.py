@@ -1,4 +1,4 @@
-"""TIDAL track downloads and shared DASH manifest handling."""
+"""Shared steps of TIDAL downloads, album orchestration and DASH manifest handling."""
 
 from __future__ import annotations
 
@@ -7,24 +7,19 @@ import logging
 import threading
 from base64 import b64decode
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any, Protocol
 from xml.etree.ElementTree import Element
 from xml.etree.ElementTree import fromstring as xml_fromstring
 
 from mutagen.easymp4 import EasyMP4
 from mutagen.flac import FLAC
 from tidal_album_artist import _album_primary_artist_name
-from tiddl.core.metadata import Cover, add_track_metadata
-from tiddl.core.utils import parse_track_stream
-from tiddl.core.utils.format import format_template
+from tiddl.core.metadata import add_track_metadata
 
 from services.common.download_paths import (
     require_contained_download_path as _require_contained_download_path,
 )
-from services.common.download_paths import (
-    sanitize_download_relative_path as _sanitize_download_relative_path,
-)
-from services.common.library_publish import FiledTrack, LibraryTarget, staging_directory
+from services.common.library_publish import LibraryTarget
 from services.common.logging_utils import exception_diagnostics, redact_diagnostic
 from services.common.sidecar_runtime_utils import env_float
 
@@ -34,7 +29,6 @@ __all__ = (
     "AlbumAPIProtocol",
     "TrackDownloadAPIProtocol",
     "_download_album_tracks",
-    "_download_track_sync",
     "_extract_dash_init_url",
     "_get_album_tracks",
     "_get_album_with_tracks",
@@ -152,23 +146,11 @@ def _extract_staged_codec(tmp_path: Path, file_extension: str, track_id: int) ->
             return _require_regular_converted_path(extract_flac(tmp_path), tmp_path.parent)
         except (FFmpegError, FileNotFoundError, ValueError) as error:
             log.warning(
-                "FLAC extraction failed for track %s: %s: %s; keeping the original audio",
+                "FLAC extraction failed for track %s: %s: %s; checking the original audio",
                 track_id,
                 *exception_diagnostics(error)[:2],
             )
     return tmp_path.replace(tmp_path.with_suffix(file_extension))
-
-
-def _fetch_download_cover(album: Any, track_id: int) -> tuple[bool, bytes | None]:
-    """Fetch optional cover bytes before installation without failing the audio download."""
-    if not album.cover:
-        return True, None
-    try:
-        return True, cast(bytes, Cover(album.cover).fetch_data())
-    except Exception as error:
-        name, message, _ = exception_diagnostics(error)
-        log.warning("Failed to embed metadata track_id=%s: %s: %s", track_id, name, message)
-        return False, None
 
 
 def _resolve_album_artist(album: Any, track: Any) -> str:
@@ -188,7 +170,7 @@ def _embed_download_metadata(
     track_id: int,
     cover_data: bytes | None,
 ) -> None:
-    """Embed metadata and retain the completed audio when tagging fails."""
+    """Embed metadata. The caller checks the identity tag, because a failure only logs."""
     try:
         add_track_metadata(
             path=path,
@@ -201,29 +183,6 @@ def _embed_download_metadata(
     except Exception as error:
         name, message, _ = exception_diagnostics(error)
         log.warning("Failed to embed metadata track_id=%s: %s: %s", track_id, name, message)
-
-
-def _publish_new_track(
-    urls: list[str],
-    file_extension: str,
-    target: LibraryTarget[int],
-    track_id: int,
-    track: Any,
-    album: Any,
-) -> FiledTrack:
-    """Fetch and tag a track in staging, then publish it as a new library file."""
-    from tiddl.core.utils.download import download as download_bytes
-
-    stream_data = download_bytes(urls)
-    with staging_directory(target.planned_paths[0].parent, log) as staging:
-        tmp_path = staging / "audio.tmp"
-        tmp_path.write_bytes(stream_data)
-        staged = _extract_staged_codec(tmp_path, file_extension, track_id)
-        cover_fetched, cover_data = _fetch_download_cover(album, track_id)
-        if cover_fetched:
-            _embed_download_metadata(staged, track, album, track_id, cover_data)
-        with _DOWNLOAD_INSTALL_LOCK:
-            return target.publish(staged, allow_copy=True)
 
 
 def _build_download_result(
@@ -245,39 +204,6 @@ def _build_download_result(
         "relative_path": relative_file.as_posix(),
         "file_size": file_path.stat().st_size,
     }
-
-
-def _download_track_sync(
-    api: TrackDownloadAPIProtocol,
-    track_id: int,
-    quality: str,
-    output_template: str,
-    dest_base: Path,
-) -> JsonObject:
-    """Download one track, or describe the library file that already holds its place."""
-    track = api.get_track(track_id)
-    album = api.get_album(track.album.id)
-    relative_path = format_template(
-        template=output_template,
-        item=track,
-        album=album,
-        with_asterisk_ext=False,
-    )
-    relative_stem = _sanitize_download_relative_path(relative_path)
-    stream = api.get_track_stream(track_id=track_id, quality=quality)
-    urls, file_extension = parse_track_stream(stream)
-    urls = _prepend_dash_init_segment(stream, urls, track_id)
-
-    destination_root = dest_base.resolve()
-    target = _build_library_target(relative_stem, destination_root, track_id)
-    filed = target.find_existing() or _publish_new_track(
-        urls, file_extension, target, track_id, track, album
-    )
-    if filed.existing_file is not None:
-        log.info("Keeping the library file for track_id=%s", track_id)
-    relative_file = filed.path.relative_to(destination_root)
-    result = _build_download_result(track, album, stream, track_id, filed.path, relative_file)
-    return {**result, "existing_file": filed.existing_file}
 
 
 # Maximum decoded manifest size we're willing to parse (1 MiB).

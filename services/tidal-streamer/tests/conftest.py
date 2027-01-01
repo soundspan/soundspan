@@ -95,6 +95,7 @@ APP_MODULES = (
     "app",
     "tidal_auth",
     "tidal_album_artist",
+    "tidal_broken_files",
     "tidal_browse",
     "tidal_cache",
     "tidal_download_routes",

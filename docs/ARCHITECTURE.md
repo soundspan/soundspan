@@ -315,10 +315,12 @@ The two entry points use different TIDAL endpoints on purpose:
 
 | Endpoint | Used by | Existing files |
 | -------- | ------- | -------------- |
-| `POST /download/track` | Admin action | Keeps a file that is already there. Without hard links or no-replace renames, it copies to a free name |
+| `POST /download/track` | Admin action | Keeps a file that is already there. Moves a broken one to `.soundspan-replaced/` once its replacement has passed the checks. Without hard links or no-replace renames, it copies to a free name |
 | `POST /download/song` | Saved plays | Never changes a file. Reports `existing_file` and keeps it |
 
 There is no fallback between them. A sidecar without `/download/song` answers 404, which ends the job. Songs from YouTube Music use `POST /yt/download/song`, with the same rule. Both sidecars prepare the audio in a hidden folder, compare its decoded length with the provider's, write the tags, and then publish it with a hard link or a no-replace rename. For saved plays, a filesystem with neither ends the job with `no_safe_publish`.
+
+`POST /download/album` sends each track through the same steps as `POST /download/track`. A track that fails is listed in `errors`, leaves no file, and does not stop the others.
 
 ### Saving Finished Plays
 

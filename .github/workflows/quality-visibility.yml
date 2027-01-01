@@ -350,6 +350,13 @@ jobs:
       - name: Install test dependencies
         run: pip install -r services/${{ matrix.service }}/requirements-test.txt
 
+      - name: Install ffmpeg
+        # The download checks decode real audio. Without ffmpeg, their tests skip.
+        if: matrix.service == 'tidal-streamer'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       - name: Run sidecar tests
         run: pytest services/${{ matrix.service }}/tests -q
 

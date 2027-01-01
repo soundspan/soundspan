@@ -7,7 +7,6 @@ from tidal_album_artist import _album_primary_artist_name
 from tidal_auth import require_admin_credentials
 from tidal_downloads import (
     _download_album_tracks,
-    _download_track_sync,
     _get_album_with_tracks,
 )
 from tidal_models import (
@@ -17,7 +16,11 @@ from tidal_models import (
     DownloadTrackRequest,
 )
 from tidal_runtime import MUSIC_PATH, JsonObject, _build_api, _sanitized_http_error, app, log
-from tidal_song_downloads import LosslessUnavailableError, _download_song_sync
+from tidal_song_downloads import (
+    LosslessUnavailableError,
+    _download_song_sync,
+    _download_track_sync,
+)
 from tiddl.core.api import ApiError
 
 from services.common.library_publish import NO_SAFE_PUBLISH, NoSafePublishError

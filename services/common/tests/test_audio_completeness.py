@@ -8,7 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from services.common.audio_completeness import IncompleteAudioError, require_complete_audio
+from services.common.audio_completeness import (
+    IncompleteAudioError,
+    UncheckedAudioError,
+    require_complete_audio,
+)
 
 _FFMPEG = shutil.which("ffmpeg")
 pytestmark = pytest.mark.skipif(_FFMPEG is None, reason="ffmpeg is required for real audio")
@@ -115,3 +119,31 @@ def test_undecodable_audio_is_rejected(
 
     with pytest.raises(IncompleteAudioError):
         require_complete_audio(audio, expected_seconds)
+
+
+def test_a_file_without_audio_is_told_apart_from_a_failed_check(tmp_path: Path) -> None:
+    """A caller may replace damaged audio, but not audio that nobody could read."""
+    page = tmp_path / "page.flac"
+    page.write_bytes(b"<html>403 Forbidden</html>")
+
+    with pytest.raises(IncompleteAudioError) as damaged:
+        require_complete_audio(page, None)
+    with pytest.raises(UncheckedAudioError):
+        require_complete_audio(tmp_path / "missing.flac", None)
+
+    assert not isinstance(damaged.value, UncheckedAudioError)
+
+
+def test_audio_that_partly_plays_is_damaged_only_when_it_is_known_to_be_too_short(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file of unknown length can still be somebody's only copy."""
+    report = subprocess.CompletedProcess([], 69, stdout=b"out_time_us=3000000\n")
+    monkeypatch.setattr(subprocess, "run", lambda *_args, **_kwargs: report)
+
+    with pytest.raises(UncheckedAudioError):
+        require_complete_audio(tmp_path / "audio.m4a", None)
+    with pytest.raises(IncompleteAudioError) as short:
+        require_complete_audio(tmp_path / "audio.m4a", 20)
+
+    assert not isinstance(short.value, UncheckedAudioError)
