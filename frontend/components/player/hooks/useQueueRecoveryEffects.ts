@@ -9,6 +9,8 @@ interface UseQueueRecoveryEffectsOptions {
     playbackType: "track" | "audiobook" | "podcast" | null;
     queueLength: number;
     currentIndex: number;
+    isShuffle: boolean;
+    shuffleIndices: readonly number[];
     repeatMode: "off" | "one" | "all";
     currentTrack: Track | null;
     requestAutoMatchVibe: (
@@ -26,6 +28,8 @@ export function useQueueRecoveryEffects({
     playbackType,
     queueLength,
     currentIndex,
+    isShuffle,
+    shuffleIndices,
     repeatMode,
     currentTrack,
     requestAutoMatchVibe,
@@ -40,6 +44,8 @@ export function useQueueRecoveryEffects({
             playbackType,
             queueLength,
             currentIndex,
+            isShuffle,
+            shuffleIndices,
             repeatMode,
             isListenTogether: Boolean(
                 getListenTogetherSessionSnapshot()?.groupId,
@@ -55,6 +61,8 @@ export function useQueueRecoveryEffects({
         playbackType,
         queueLength,
         currentIndex,
+        isShuffle,
+        shuffleIndices,
         repeatMode,
         currentTrack?.id,
         requestAutoMatchVibe,

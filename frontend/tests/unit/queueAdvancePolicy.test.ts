@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+    moveInShuffleOrder,
     resolveQueueAdvance,
+    splitPlayOrder,
     type QueueAdvancePolicyItem,
 } from "../../lib/audio/queue-advance-policy";
 
@@ -228,4 +230,73 @@ test("out-of-range current index stops", () => {
         repeatMode: "off",
     });
     assert.deepEqual(result, { kind: "stop" });
+});
+
+const shuffled = {
+    queue: ["a", "b", "c", "d", "e"].map(track),
+    currentIndex: 4,
+    isShuffle: true,
+    shuffleIndices: [2, 4, 0, 3, 1],
+};
+
+test("the play order splits at the playing item, not at its queue position", () => {
+    assert.deepEqual(splitPlayOrder(shuffled), {
+        played: [2],
+        upcoming: [0, 3, 1],
+    });
+    assert.deepEqual(splitPlayOrder({ ...shuffled, isShuffle: false }), {
+        played: [0, 1, 2, 3],
+        upcoming: [],
+    });
+});
+
+test("list order applies when the shuffle order lacks the playing item", () => {
+    assert.deepEqual(
+        splitPlayOrder({ ...shuffled, currentIndex: 1, shuffleIndices: [] }),
+        { played: [0], upcoming: [2, 3, 4] },
+    );
+});
+
+test("the play order leaves out positions that the queue does not have", () => {
+    assert.deepEqual(
+        splitPlayOrder({ ...shuffled, shuffleIndices: [9, 2, 4, 7, 0] }),
+        { played: [2], upcoming: [0] },
+    );
+});
+
+test("moving an upcoming item changes what plays next under shuffle", () => {
+    const shuffleIndices = moveInShuffleOrder(shuffled, 1, 0);
+
+    assert.deepEqual(shuffleIndices, [2, 4, 1, 0, 3]);
+    assert.deepEqual(
+        resolveQueueAdvance({
+            ...shuffled,
+            shuffleIndices: shuffleIndices ?? [],
+            action: "next",
+            repeatMode: "off",
+        }),
+        { kind: "track", index: 1 },
+    );
+});
+
+test("a move in the shuffle order needs two upcoming items and a shuffle order", () => {
+    assert.equal(
+        moveInShuffleOrder({ ...shuffled, isShuffle: false }, 1, 0),
+        null,
+    );
+    assert.equal(
+        moveInShuffleOrder({ ...shuffled, shuffleIndices: [] }, 1, 0),
+        null,
+    );
+    for (const [from, to] of [
+        [0, 4],
+        [2, 0],
+        [0, 2],
+        [0, 9],
+    ]) {
+        assert.deepEqual(
+            moveInShuffleOrder(shuffled, from, to),
+            shuffled.shuffleIndices,
+        );
+    }
 });

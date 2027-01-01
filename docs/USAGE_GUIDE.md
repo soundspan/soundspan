@@ -226,6 +226,8 @@ After the files arrive and the next library scan matches the song to them, only 
 
 Soundspan saves the queue, selected media, playback position, play intent, shuffle and repeat settings for each account. It can also restore the signed-in account’s server state for this device. Volume, mute and player layout apply to the whole browser profile.
 
+With shuffle on, `Next Up` on the queue page lists songs in the shuffled order. Moving a song there changes when it plays, and the list order stays as it was.
+
 A reload keeps shuffle on and keeps the shuffled order. A queue that the server restores from an earlier save plays in list order until you turn shuffle off and on again.
 
 Soundspan leaves browser playback entries without an account untouched. It cannot restore an unsynced queue from those entries. Account separation in the player does not encrypt browser storage. Use separate browser profiles to keep locally saved data private from other people who use the device.
@@ -349,7 +351,7 @@ TIDAL and YouTube Music badges show **Unknown** while quality information is mis
 
 ### Automatic Match Vibe
 
-When the last song of a music queue starts, soundspan looks for up to 50 songs that sound similar. If it finds some, they follow the last song, ordered by similarity. Shuffle turns off and vibe mode turns on. This needs vibe analysis on the server and an analyzed last song. Without a match, playback stops at the end of the queue.
+When the last song of a music queue starts, soundspan looks for up to 50 songs that sound similar. If it finds some, they follow the last song, ordered by similarity. Shuffle turns off and vibe mode turns on. With shuffle on, the last song is the one at the end of the shuffled order, not the one at the end of the list. This needs vibe analysis on the server and an analyzed last song. Without a match, playback stops at the end of the queue.
 
 Automatic matching stays off in these cases:
 

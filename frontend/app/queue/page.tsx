@@ -13,6 +13,10 @@ import {
     resolveDropTargetIndex,
     type DropPosition,
 } from "@/components/track/reorderDnd";
+import {
+    moveInShuffleOrder,
+    splitPlayOrder,
+} from "@/lib/audio/queue-advance-policy";
 import type { Track } from "@/lib/audio-state-context";
 import { isEpisodeQueueItem, type EpisodeQueueItem } from "@/lib/queue-item";
 import { useAuth } from "@/lib/auth-context";
@@ -60,7 +64,17 @@ const INITIAL_WINDOW_COUNT = 20;
 export default function QueuePage() {
     const router = useRouter();
     const { isAuthenticated } = useAuth();
-    const { queue, currentTrack, currentIndex } = useAudioState();
+    const {
+        queue,
+        currentTrack,
+        currentIndex,
+        isShuffle,
+        shuffleIndices,
+        setShuffleIndices,
+    } = useAudioState();
+    // Rows follow the play order. These lists hold the queue index of each row.
+    const playOrder = { queue, currentIndex, isShuffle, shuffleIndices };
+    const { played, upcoming } = splitPlayOrder(playOrder);
     const { playQueueIndex, removeFromQueue, clearQueue, moveQueueItem } =
         useAudioControls();
     const { toast } = useToast();
@@ -143,20 +157,21 @@ export default function QueuePage() {
         toast.success("Playing from queue");
     };
 
-    // Both the arrow actions and drag-and-drop route through the shared
-    // moveQueueItem primitive (LT/current/bounds guards + shuffle-index
-    // remapping live there).
-    const handleMoveUp = (index: number) => {
-        moveQueueItem(index, index - 1);
-    };
-
-    const handleMoveDown = (index: number) => {
-        moveQueueItem(index, index + 1);
+    // Arrows and drag-and-drop move a Next Up row. Under shuffle the row moves
+    // in the shuffle order, because a move in the queue would not change what
+    // plays next. Otherwise moveQueueItem applies its own guards.
+    const moveUpcomingRow = (fromRow: number, toRow: number) => {
+        const from = upcoming[fromRow];
+        const to = upcoming[toRow];
+        if (isInGroup || from === undefined || to === undefined) return;
+        const order = moveInShuffleOrder(playOrder, from, to);
+        if (order) setShuffleIndices(order);
+        else moveQueueItem(from, to);
     };
 
     // Drag-and-drop reorder for the Next Up list (same mechanic and pure
     // drop math as playlist reordering). Indexes here are positions
-    // WITHIN nextTracks; moveQueueItem receives absolute queue indexes.
+    // WITHIN nextTracks; moveUpcomingRow resolves the queue indexes.
     const dragFromIdxRef = useRef<number | null>(null);
     const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
     const [dragOver, setDragOver] = useState<{
@@ -226,10 +241,7 @@ export default function QueuePage() {
             );
             clearQueueDragState();
             if (toIdx !== fromIdx) {
-                moveQueueItem(
-                    currentIndex + 1 + fromIdx,
-                    currentIndex + 1 + toIdx,
-                );
+                moveUpcomingRow(fromIdx, toIdx);
             }
         },
     });
@@ -271,8 +283,8 @@ export default function QueuePage() {
     }
 
     // Split queue into current, next up, and previous
-    const previousTracks = queue.slice(0, currentIndex);
-    const nextTracks = queue.slice(currentIndex + 1);
+    const previousTracks = played.map((index) => queue[index]);
+    const nextTracks = upcoming.map((index) => queue[index]);
     const currentQueueItem = queue[currentIndex];
     const currentEpisode =
         !currentTrack && isEpisodeQueueItem(currentQueueItem)
@@ -500,7 +512,7 @@ export default function QueuePage() {
                                 }}
                                 itemContent={(idx) => {
                                     const item = nextTracks[idx];
-                                    const queueIndex = currentIndex + 1 + idx;
+                                    const queueIndex = upcoming[idx];
                                     const row = isEpisodeQueueItem(item) ? (
                                         <EpisodeQueueRow
                                             episode={item}
@@ -528,14 +540,13 @@ export default function QueuePage() {
                                         <NextTrackRow
                                             track={item}
                                             queueIndex={queueIndex}
-                                            queueLength={queue.length}
-                                            currentIndex={currentIndex}
+                                            row={idx}
+                                            rowCount={nextTracks.length}
                                             isInGroup={isInGroup}
                                             resolveQueueSource={
                                                 resolveQueueSource
                                             }
-                                            onMoveUp={handleMoveUp}
-                                            onMoveDown={handleMoveDown}
+                                            onMove={moveUpcomingRow}
                                             onPlay={handlePlayFromQueue}
                                             onRemove={handleRemoveTrack}
                                             trackAvailability={
@@ -611,7 +622,7 @@ export default function QueuePage() {
                                     return (
                                         <PreviousTrackRow
                                             track={item}
-                                            idx={idx}
+                                            queueIndex={played[idx]}
                                             isInGroup={isInGroup}
                                             resolveQueueSource={
                                                 resolveQueueSource
@@ -774,12 +785,11 @@ function EpisodeQueueRow({
 function NextTrackRow({
     track,
     queueIndex,
-    queueLength,
-    currentIndex,
+    row,
+    rowCount,
     isInGroup,
     resolveQueueSource,
-    onMoveUp,
-    onMoveDown,
+    onMove,
     onPlay,
     onRemove,
     trackAvailability,
@@ -787,15 +797,14 @@ function NextTrackRow({
 }: {
     track: Track;
     queueIndex: number;
-    queueLength: number;
-    currentIndex: number;
+    row: number;
+    rowCount: number;
     isInGroup: boolean;
     resolveQueueSource: (
         index: number,
         fallback?: "peer" | "tidal" | "youtube" | "youtube-direct",
     ) => "local" | "peer" | "tidal" | "youtube";
-    onMoveUp: (index: number) => void;
-    onMoveDown: (index: number) => void;
+    onMove: (fromRow: number, toRow: number) => void;
     onPlay: (index: number) => void;
     onRemove: (index: number) => void;
     trackAvailability: Map<number, AvailabilityItem>;
@@ -877,8 +886,8 @@ function NextTrackRow({
                 {!isInGroup && (
                     <>
                         <button
-                            onClick={() => onMoveUp(queueIndex)}
-                            disabled={queueIndex <= currentIndex + 1}
+                            onClick={() => onMove(row, row - 1)}
+                            disabled={row === 0}
                             className="p-2 hover:bg-surface rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                             title="Move up"
                             aria-label="Move up"
@@ -886,8 +895,8 @@ function NextTrackRow({
                             <ChevronUp className="w-4 h-4" />
                         </button>
                         <button
-                            onClick={() => onMoveDown(queueIndex)}
-                            disabled={queueIndex >= queueLength - 1}
+                            onClick={() => onMove(row, row + 1)}
+                            disabled={row >= rowCount - 1}
                             className="p-2 hover:bg-surface rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                             title="Move down"
                             aria-label="Move down"
@@ -941,13 +950,13 @@ function NextTrackRow({
 /** Virtualized row for the "Previously Played" section. */
 function PreviousTrackRow({
     track,
-    idx,
+    queueIndex,
     isInGroup,
     resolveQueueSource,
     trackAvailability,
 }: {
     track: Track;
-    idx: number;
+    queueIndex: number;
     isInGroup: boolean;
     resolveQueueSource: (
         index: number,
@@ -955,11 +964,13 @@ function PreviousTrackRow({
     ) => "local" | "peer" | "tidal" | "youtube";
     trackAvailability: Map<number, AvailabilityItem>;
 }) {
-    const availability = isInGroup ? trackAvailability.get(idx) : undefined;
+    const availability = isInGroup
+        ? trackAvailability.get(queueIndex)
+        : undefined;
     const isUnavailable =
         availability?.available === false ||
         (track.source === "federated" && track.peer?.online === false);
-    const resolvedSource = resolveQueueSource(idx, track.streamSource);
+    const resolvedSource = resolveQueueSource(queueIndex, track.streamSource);
 
     return (
         <div

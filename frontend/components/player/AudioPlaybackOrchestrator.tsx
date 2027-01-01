@@ -223,6 +223,8 @@ export const AudioPlaybackOrchestrator = memo(
             playbackType,
             queueLength: queue.length,
             currentIndex,
+            isShuffle,
+            shuffleIndices,
             repeatMode,
             currentTrack,
             requestAutoMatchVibe,
@@ -549,6 +551,8 @@ export const AudioPlaybackOrchestrator = memo(
                                 playbackType,
                                 queueLength: queue.length,
                                 currentIndex,
+                                isShuffle,
+                                shuffleIndices,
                                 repeatMode,
                                 isListenTogether,
                             });
