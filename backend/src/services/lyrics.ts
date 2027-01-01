@@ -110,11 +110,13 @@ async function cacheLyrics(
 }
 
 function normalizeLyricsCachePart(value: string): string {
+    // Only case and spacing are folded, so that each title keeps its own entry.
     return value
+        .normalize("NFC")
         .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, " ")
         .replace(/\s+/g, " ")
-        .trim();
+        .trim()
+        .replace(/[%:]/g, encodeURIComponent);
 }
 
 function buildExternalLyricsCacheKey(context: LyricsLookupContext): string {
@@ -126,7 +128,8 @@ function buildExternalLyricsCacheKey(context: LyricsLookupContext): string {
             ? Math.round(context.duration)
             : 0;
 
-    return `lyrics:external:${artist}:${track}:${album}:${roundedDuration}`;
+    // Entries without a version mix up songs whose names have no Latin letters.
+    return `lyrics:external:v2:${artist}:${track}:${album}:${roundedDuration}`;
 }
 
 function buildLrclibDurationCandidates(duration?: number): number[] {

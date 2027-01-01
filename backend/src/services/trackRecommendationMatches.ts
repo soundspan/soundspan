@@ -6,6 +6,7 @@ import {
     normalizeArtistName,
 } from "../utils/artistNormalization";
 import { normalizeForMatching, calculateSimilarity } from "../utils/fuzzyMatch";
+import { hasLettersOrNumbers } from "../utils/nameText";
 import { withNumericFileSize } from "../utils/recordingBytes";
 
 /** The maximum number of provider suggestions for one recommendation request. */
@@ -93,13 +94,41 @@ function prepareCandidate(track: Recording): PreparedCandidate {
     };
 }
 
+// The cleanup of the library drops the vowel signs of Indic scripts and the
+// voicing of kana, and then different names look equal.
+const KEEP_MARKS = { full_process: false };
+
+/** Replace signs by spaces, but keep the marks that tell names apart. */
+function separateWords(name: string): string {
+    return name
+        .normalize("NFC")
+        .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+        .trim();
+}
+
+/** Score two names with fuzzball. Names of symbols only have no words to score. */
+function wordScore(
+    score: typeof fuzz.ratio,
+    wanted: string,
+    found: string,
+): number {
+    if (!hasLettersOrNumbers(wanted) || !hasLettersOrNumbers(found))
+        return calculateSimilarity(wanted, found);
+    return score(separateWords(wanted), separateWords(found), KEEP_MARKS) / 100;
+}
+
 function scoreCandidate(keys: MatchKeys, candidate: PreparedCandidate) {
-    const titleFuzz =
-        fuzz.token_set_ratio(keys.normalizedTitle, candidate.normalizedTitle) /
-        100;
+    const titleFuzz = wordScore(
+        fuzz.token_set_ratio,
+        keys.normalizedTitle,
+        candidate.normalizedTitle,
+    );
     if (titleFuzz < 0.45) return null;
-    const artistFuzz =
-        fuzz.ratio(keys.normalizedArtist, candidate.normalizedArtist) / 100;
+    const artistFuzz = wordScore(
+        fuzz.ratio,
+        keys.normalizedArtist,
+        candidate.normalizedArtist,
+    );
     if (artistFuzz < 0.35) return null;
     const titleScore = Math.max(
         titleFuzz,

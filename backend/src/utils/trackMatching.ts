@@ -5,6 +5,11 @@
  * (Spotify, Deezer, YT Music, Tidal).
  */
 
+import {
+    hasLettersOrNumbers,
+    normalizeNameText,
+    toComparableText,
+} from "./nameText";
 import { normalizeQuotes, normalizeFullwidth } from "./stringNormalization";
 import type { M3UEntry } from "../services/m3uParser";
 
@@ -18,18 +23,16 @@ export function normalizeApostrophes(str: string): string {
 }
 
 /**
- * Produces a lowercase, accent-free, punctuation-stripped comparison string.
+ * Produces a lowercase, accent-free, punctuation-stripped string in any script.
+ * Use it to look up `Artist.normalizedName`, which has the same Unicode form.
  */
 export function normalizeString(str: string): string {
-    const normalizedInput = normalizeFullwidth(normalizeQuotes(str));
+    return normalizeNameText(str);
+}
 
-    return normalizedInput
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^\w\s]/g, "")
-        .replace(/\s+/g, " ")
-        .trim();
+/** Produces the text of a name that the exact and fuzzy tiers compare. */
+function comparableName(str: string): string {
+    return toComparableText(normalizeNameText(str));
 }
 
 /**
@@ -56,10 +59,27 @@ export function stripTrackSuffix(str: string): string {
 }
 
 /**
- * Canonicalizes a track title for deterministic matching.
+ * Canonicalizes a track title for deterministic matching. A title that is only
+ * a suffix, such as "[Untitled]", stays as it is.
  */
 export function normalizeTrackTitle(str: string): string {
-    return normalizeString(stripTrackSuffix(str));
+    return comparableName(stripTrackSuffix(str) || str);
+}
+
+/**
+ * Text of a title for the fuzzy tiers, which compare it with its suffix. The
+ * suffix of a symbol-only title does not count: "★ (Live)" is not "☆ (Live)".
+ */
+function fuzzyTitle(title: string): string {
+    const withoutSuffix = normalizeTrackTitle(title);
+    return hasLettersOrNumbers(withoutSuffix)
+        ? comparableName(title)
+        : withoutSuffix;
+}
+
+/** Part of a symbol-only name says nothing: "!!!" is not "!!!!". */
+function canOverlap(first: string, second: string): boolean {
+    return hasLettersOrNumbers(first) && hasLettersOrNumbers(second);
 }
 
 /**
@@ -75,12 +95,19 @@ export function normalizeAlbumForMatching(str: string): string {
  * Computes a 0-100 similarity score between two strings.
  */
 export function stringSimilarity(a: string, b: string): number {
-    return normalizedStringSimilarity(normalizeString(a), normalizeString(b));
+    return normalizedStringSimilarity(comparableName(a), comparableName(b));
 }
 
 function normalizedStringSimilarity(s1: string, s2: string): number {
+    // A blank name is unknown, so it is not the same as another blank name.
+    if (!s1 || !s2) return 0;
     if (s1 === s2) return 100;
 
+    const score = partialSimilarity(s1, s2);
+    return score > 0 && canOverlap(s1, s2) ? score : 0;
+}
+
+function partialSimilarity(s1: string, s2: string): number {
     if (s1.includes(s2) || s2.includes(s1)) {
         const longer = Math.max(s1.length, s2.length);
         const shorter = Math.min(s1.length, s2.length);
@@ -155,6 +182,12 @@ function getFilenameStem(filePath: string): string {
     return filename.replace(/\.[^.]+$/, "");
 }
 
+/** Title that a filename gives, or an empty text when it has no words. */
+function filenameTitle(filePath: string): string {
+    const title = comparableName(stripTrackSuffix(getFilenameStem(filePath)));
+    return hasLettersOrNumbers(title) ? title : "";
+}
+
 /**
  * Precomputes candidate normalization once for repeated metadata matching.
  *
@@ -165,10 +198,10 @@ export function buildTrackMatchIndex(
 ): TrackMatchIndex {
     const indexedCandidates = candidates.map((candidate) => ({
         candidate,
-        normalizedArtist: normalizeString(candidate.artistName),
+        normalizedArtist: comparableName(candidate.artistName),
         normalizedExactTitle: normalizeTrackTitle(candidate.title),
-        normalizedFuzzyTitle: normalizeString(candidate.title),
-        normalizedAlbum: normalizeString(
+        normalizedFuzzyTitle: fuzzyTitle(candidate.title),
+        normalizedAlbum: comparableName(
             normalizeAlbumForMatching(candidate.albumTitle),
         ),
     }));
@@ -193,6 +226,8 @@ function matchTrackExact(
     normalizedAlbum: string | undefined,
     index: TrackMatchIndex,
 ): TrackMatchResult | null {
+    if (!normalizedArtist || !normalizedTitle) return null;
+
     const candidates = index.byArtistTitle.get(
         artistTitleKey(normalizedArtist, normalizedTitle),
     );
@@ -206,7 +241,7 @@ function matchTrackExact(
 
         const variant = candidates.find(
             (entry) =>
-                entry.normalizedAlbum.length > 0 &&
+                canOverlap(entry.normalizedAlbum, normalizedAlbum) &&
                 (entry.normalizedAlbum.includes(normalizedAlbum) ||
                     normalizedAlbum.includes(entry.normalizedAlbum)),
         );
@@ -274,10 +309,10 @@ export function matchTrackAgainstIndex(
 ): TrackMatchResult | null {
     if (!index.candidates.length) return null;
 
-    const normalizedArtist = normalizeString(input.artist);
+    const normalizedArtist = comparableName(input.artist);
     const normalizedExactTitle = normalizeTrackTitle(input.title);
     const normalizedAlbum = input.album
-        ? normalizeString(normalizeAlbumForMatching(input.album))
+        ? comparableName(normalizeAlbumForMatching(input.album))
         : undefined;
     const exact = matchTrackExact(
         normalizedArtist,
@@ -287,11 +322,7 @@ export function matchTrackAgainstIndex(
     );
     if (exact) return exact;
 
-    return matchTrackFuzzy(
-        normalizedArtist,
-        normalizeString(input.title),
-        index,
-    );
+    return matchTrackFuzzy(normalizedArtist, fuzzyTitle(input.title), index);
 }
 
 /**
@@ -316,11 +347,11 @@ export interface IndexedM3UCandidate {
     candidate: LocalTrackCandidate;
     /** Normalized file path; empty string when the candidate has no path. */
     normalizedPath: string;
-    /** `normalizeString` of the artist name (exact and fuzzy tiers). */
+    /** Comparable text of the artist name (exact and fuzzy tiers). */
     normalizedArtist: string;
     /** `normalizeTrackTitle` of the track title (exact tier). */
     normalizedExactTitle: string;
-    /** `normalizeString` of the track title (fuzzy tier). */
+    /** `fuzzyTitle` of the track title (fuzzy tier). */
     normalizedFuzzyTitle: string;
 }
 
@@ -374,9 +405,9 @@ export function buildM3UMatchIndex(
             normalizedPath: candidate.filePath
                 ? normalizePathForMatching(candidate.filePath)
                 : "",
-            normalizedArtist: normalizeString(candidate.artistName),
+            normalizedArtist: comparableName(candidate.artistName),
             normalizedExactTitle: normalizeTrackTitle(candidate.title),
-            normalizedFuzzyTitle: normalizeString(candidate.title),
+            normalizedFuzzyTitle: fuzzyTitle(candidate.title),
         }));
 
     const pathBuckets = new Map<string, IndexedM3UCandidate[]>();
@@ -394,9 +425,7 @@ export function buildM3UMatchIndex(
                 pathBuckets.set(segment, [indexed]);
             }
 
-            const stem = normalizeTrackTitle(
-                getFilenameStem(candidate.filePath),
-            );
+            const stem = filenameTitle(candidate.filePath);
             if (stem.length > 0 && !byFilenameStem.has(stem)) {
                 byFilenameStem.set(stem, candidate);
             }
@@ -500,7 +529,7 @@ export function matchM3UEntryAgainstLibrary(
         }
     }
 
-    const entryFilename = normalizeTrackTitle(getFilenameStem(entry.filePath));
+    const entryFilename = filenameTitle(entry.filePath);
     if (entryFilename.length > 0) {
         const filenameHit = index.byFilenameStem.get(entryFilename);
         if (filenameHit) {
@@ -513,10 +542,14 @@ export function matchM3UEntryAgainstLibrary(
     }
 
     if (entry.artist && entry.title) {
-        const normalizedArtist = normalizeString(entry.artist);
-        const exactHit = index.byArtistTitle.get(
-            artistTitleKey(normalizedArtist, normalizeTrackTitle(entry.title)),
-        );
+        const normalizedArtist = comparableName(entry.artist);
+        const normalizedTitle = normalizeTrackTitle(entry.title);
+        const exactHit =
+            normalizedArtist && normalizedTitle
+                ? index.byArtistTitle.get(
+                      artistTitleKey(normalizedArtist, normalizedTitle),
+                  )
+                : undefined;
         if (exactHit) {
             return {
                 trackId: exactHit.id,
@@ -527,7 +560,7 @@ export function matchM3UEntryAgainstLibrary(
 
         return matchM3UEntryFuzzy(
             normalizedArtist,
-            normalizeString(entry.title),
+            fuzzyTitle(entry.title),
             index,
         );
     }
