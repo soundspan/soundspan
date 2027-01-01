@@ -37,9 +37,6 @@ jest.mock("../../utils/db", () => ({
         trackRating: {
             findMany: jest.fn().mockResolvedValue([]),
         },
-        genre: {
-            findMany: jest.fn(),
-        },
         track: {
             findMany: jest.fn(),
             findFirst: jest.fn(),

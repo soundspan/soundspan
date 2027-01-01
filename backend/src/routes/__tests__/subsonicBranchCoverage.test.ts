@@ -37,7 +37,6 @@ jest.mock("../../utils/subsonicResponse", () => ({
 jest.mock("../../utils/db", () => ({
     prisma: {
         artist: { findMany: jest.fn(), findFirst: jest.fn() },
-        genre: { findMany: jest.fn() },
         album: { findMany: jest.fn(), findFirst: jest.fn() },
         track: {
             findMany: jest.fn(),
@@ -192,9 +191,6 @@ describe("subsonic branch coverage focused handlers", () => {
 
     const mockPlayGroupBy = prisma.play.groupBy as jest.Mock;
     const mockPlayCreateMany = prisma.play.createMany as jest.Mock;
-    const mockGenreFindMany = (
-        prisma as unknown as { genre: { findMany: jest.Mock } }
-    ).genre.findMany;
     const mockAlbumFindMany = prisma.album.findMany as jest.Mock;
     const mockAlbumFindFirst = prisma.album.findFirst as jest.Mock;
     const mockArtistFindFirst = prisma.artist.findFirst as jest.Mock;
@@ -223,7 +219,6 @@ describe("subsonic branch coverage focused handlers", () => {
         mockAlbumFindMany.mockResolvedValue([]);
         mockAlbumFindFirst.mockResolvedValue(null);
         mockArtistFindFirst.mockResolvedValue(null);
-        mockGenreFindMany.mockResolvedValue([]);
         mockTrackFindMany.mockResolvedValue([]);
         mockTrackFindFirst.mockResolvedValue(null);
         mockTrackFindUnique.mockResolvedValue({ id: "track-1" });
@@ -571,13 +566,30 @@ describe("subsonic branch coverage focused handlers", () => {
         );
         await handleGetIndexes(buildReq({}), buildRes());
 
-        mockGenreFindMany.mockRejectedValueOnce(new Error("genre down"));
+        (prisma.$queryRaw as jest.Mock).mockRejectedValueOnce(
+            new Error("genre down"),
+        );
         await handleGetGenres(buildReq({}), buildRes());
+        expect(mockSendError).toHaveBeenLastCalledWith(
+            expect.anything(),
+            0,
+            "Failed to fetch genres",
+            "json",
+            undefined,
+        );
 
-        mockTrackFindMany.mockRejectedValueOnce(
+        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
+        (prisma.$queryRaw as jest.Mock).mockRejectedValueOnce(
             new Error("songs by genre down"),
         );
         await handleGetSongsByGenre(buildReq({ genre: "rock" }), buildRes());
+        expect(mockSendError).toHaveBeenLastCalledWith(
+            expect.anything(),
+            0,
+            "Failed to fetch songs by genre",
+            "json",
+            undefined,
+        );
 
         mockTrackFindMany.mockRejectedValueOnce(new Error("random songs down"));
         await handleGetRandomSongs(buildReq({ size: "10" }), buildRes());

@@ -15,7 +15,7 @@ const READ_BATCH = 5_000;
  * More rows than a library holds. The shared genre queries need a limit, but a
  * result that is cut off would lose genres or repeat songs across pages.
  */
-const WHOLE_LIBRARY = 1_000_000;
+const WHOLE_LIBRARY = 100_000_000;
 
 /** A visible song of a genre. */
 export interface GenreSong {
@@ -32,17 +32,29 @@ export interface GenreCount {
 }
 
 /**
- * Folds a stored tag to the form that the genre catalog groups by. Returns null
- * for a tag that the catalog leaves out. Sigma and dotted I are replaced first,
- * because PostgreSQL `LOWER` maps each character alone and `toLowerCase` does
- * not.
+ * Folds a stored tag to the form that two spellings share. Returns null for a
+ * tag that the genre catalog leaves out. The two forms of a Greek small sigma
+ * count as one, because `toLowerCase` picks one by its position in the word.
  */
 export function toGenreKey(tag: unknown): string | null {
     if (typeof tag !== "string") return null;
     const label = tag.trim();
     if (label === "" || label.startsWith("_")) return null;
     if (Array.from(label).length > MAX_GENRE_LENGTH) return null;
-    return label.replace(/Σ/g, "σ").replace(/İ/g, "i").toLowerCase();
+    return label.toLowerCase().replace(/ς/g, "σ");
+}
+
+/**
+ * Returns the longest part of a key that PostgreSQL finds in every spelling.
+ * `LOWER` changes only ASCII letters in a database with the C locale, so the
+ * part holds ASCII and letters without case. It can be empty.
+ */
+function toSearchText(key: string): string {
+    return key
+        .split(/i\u0307|[^\p{ASCII}\p{Lo}]/u)
+        .reduce((longest, part) =>
+            part.length > longest.length ? part : longest,
+        );
 }
 
 function toGenreKeys(tags: readonly unknown[]): Set<string> {
@@ -128,17 +140,20 @@ export async function listGenreCounts(): Promise<GenreCount[]> {
         cursor: null,
     });
     const members = await countGenreMembers();
-    return catalog
-        .flatMap(({ genre, label }) => {
-            const found = members.get(genre);
-            if (!found) return [];
-            return {
-                value: label,
-                songCount: found.songs,
-                albumCount: found.albumIds.size,
-            };
-        })
-        .sort((left, right) => left.value.localeCompare(right.value));
+    const genres: GenreCount[] = [];
+    for (const { label } of catalog) {
+        const key = toGenreKey(label) ?? "";
+        const found = members.get(key);
+        if (!found) continue;
+        genres.push({
+            value: label,
+            songCount: found.songs,
+            albumCount: found.albumIds.size,
+        });
+        // A database with the C locale lists two spellings. Keep the first.
+        members.delete(key);
+    }
+    return genres.sort((left, right) => left.value.localeCompare(right.value));
 }
 
 function* inBatches(ids: string[]): Generator<string[]> {
@@ -175,10 +190,10 @@ async function loadSongsByArtistGenre(key: string): Promise<GenreSong[]> {
 
 /** Loads the visible songs that have the genre among their own tags. */
 async function loadSongsByOwnGenre(key: string): Promise<GenreSong[]> {
-    // The candidates contain the genre anywhere in a tag. Keep the exact ones.
+    // The candidates only have a tag with this text in it. Keep the exact ones.
     const candidateIds = await selectGenreIds(
         prisma,
-        key,
+        toSearchText(key),
         WHOLE_LIBRARY,
         Prisma.sql`TRUE`,
         () => true,

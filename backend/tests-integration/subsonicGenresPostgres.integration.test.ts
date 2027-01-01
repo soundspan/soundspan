@@ -77,7 +77,7 @@ const ARTISTS: Record<string, ArtistSeed> = {
     },
     Gamma: {
         found: ["Lo_Fi"],
-        edited: ["hip-hop ", "ΡΟΚΣ", "Alpha"],
+        edited: ["hip-hop ", "русский рок", "ΡΟΚΣ", "Alpha"],
         albums: [{ id: "gamma-1", songs: 2 }],
     },
     Near: {
@@ -120,13 +120,15 @@ const EXPECTED_GENRES = [
     { value: "100x Electronica", songCount: 1, albumCount: 1 },
     { value: "ambient", songCount: 2, albumCount: 2 },
     { value: "Bulk", songCount: BULK_SONGS, albumCount: 1 },
+    { value: "Chanson Été", songCount: 1, albumCount: 1 },
     { value: "Hip-Hop", songCount: 12, albumCount: 5 },
     { value: "Lo_Fi", songCount: 2, albumCount: 1 },
     { value: "Lo-Fi", songCount: 1, albumCount: 1 },
     { value: "Peer Genre", songCount: 1, albumCount: 1 },
     { value: "Trip Hip-Hop", songCount: 1, albumCount: 1 },
     { value: "ΡΟΚΣ", songCount: 2, albumCount: 1 },
-    { value: "Русский рок", songCount: 4, albumCount: 1 },
+    { value: "Русский рок", songCount: 6, albumCount: 2 },
+    { value: "Шансон", songCount: 1, albumCount: 1 },
     { value: "日本のロック", songCount: 4, albumCount: 1 },
 ];
 
@@ -215,6 +217,12 @@ async function seedLibrary(): Promise<void> {
     await tagSong("alpha-1-1", ["Ambient"]);
     await tagSong("near-1-1", ["Ambient"]);
     await tagSong("alpha-1-2", ["no mood at all"]);
+    // The analyzer and the peer sync, which are not part of this suite, write
+    // this column.
+    await prisma.track.update({
+        where: { id: "near-1-1" },
+        data: { essentiaGenres: ["Chanson Été", "Шансон"] },
+    });
 }
 
 async function callRest(method: string, query: Record<string, unknown> = {}) {
@@ -251,72 +259,131 @@ async function readAll(
     }
 }
 
-describeWithPostgres("Subsonic genres", () => {
-    let admin: Client | undefined;
-    beforeAll(async () => {
-        const url = process.env.DATABASE_URL;
-        if (!integrationUrl || !databaseName || !url)
-            throw new Error("Missing PostgreSQL integration environment");
-        admin = await createScaleDatabase(integrationUrl, databaseName);
-        await applyScaleMigrations(url);
-        await seedLibrary();
-    });
-    afterAll(async () => {
-        await prisma.$disconnect();
-        if (admin && databaseName) await dropScaleDatabase(admin, databaseName);
-    });
-
-    it("lists the stored genres of visible songs with their counts", async () => {
-        const { genres } = await callRest("getGenres");
-
-        expect(genres.genre).toHaveLength(EXPECTED_GENRES.length);
-        expect(genres.genre).toEqual(expect.arrayContaining(EXPECTED_GENRES));
-    });
-
-    it.each(EXPECTED_GENRES)(
-        "pages through the songs and albums of $value once each",
-        async ({ value, songCount, albumCount }) => {
-            const songs = await readAll(
-                (size, offset) => songPage(value, size, offset),
-                songCount > 100 ? 500 : 2,
-            );
-            const albums = await readAll(
-                (size, offset) => albumPage(value, size, offset),
-                2,
-            );
-
-            expect(songs).toHaveLength(songCount);
-            expect(new Set(songs).size).toBe(songCount);
-            expect(albums).toHaveLength(albumCount);
-            expect(new Set(albums).size).toBe(albumCount);
-        },
+/** Recreate the database of this run with another character locale. */
+async function createWithLocale(admin: Client, ctype: string): Promise<void> {
+    if (!databaseName) throw new Error("Missing integration database name");
+    await admin.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
+    await admin.query(
+        `CREATE DATABASE "${databaseName}" TEMPLATE template0 LC_CTYPE '${ctype}'`,
     );
+}
 
-    it("finds a genre in any case and with spaces around it", async () => {
-        const songs = await songPage("Hip-Hop", 50, 0);
+// The All-in-One image and some PostgreSQL operators create the database with
+// the C locale, where LOWER changes only ASCII letters.
+describeWithPostgres.each(["en_US.utf8", "C"])(
+    "Subsonic genres (%s)",
+    (ctype) => {
+        let admin: Client | undefined;
+        beforeAll(async () => {
+            const url = process.env.DATABASE_URL;
+            if (!integrationUrl || !databaseName || !url)
+                throw new Error("Missing PostgreSQL integration environment");
+            admin = await createScaleDatabase(integrationUrl, databaseName);
+            await createWithLocale(admin, ctype);
+            await applyScaleMigrations(url);
+            await seedLibrary();
+        });
+        afterAll(async () => {
+            await prisma.$disconnect();
+            if (admin && databaseName)
+                await dropScaleDatabase(admin, databaseName);
+        });
 
-        expect(await songPage(" hIP-hop ", 50, 0)).toEqual(songs);
-        expect(await albumPage("HIP-HOP", 50, 0)).toEqual([
-            "al-alpha-1",
-            "al-alpha-2",
-            "al-beta-1",
-            "al-gamma-1",
-            "al-peer-own",
-        ]);
-        expect(await albumPage("РУССКИЙ РОК", 50, 0)).toEqual(["al-beta-1"]);
-    });
+        it("lists the stored genres of visible songs with their counts", async () => {
+            const { genres } = await callRest("getGenres");
 
-    it.each(["100_ Electronica", "%", "Lo%Fi", "Hip", "_no_mood_tags", "\\"])(
-        "does not read %s as a pattern, a part or a mark",
-        async (genre) => {
+            expect(genres.genre).toHaveLength(EXPECTED_GENRES.length);
+            expect(genres.genre).toEqual(
+                expect.arrayContaining(EXPECTED_GENRES),
+            );
+        });
+
+        it.each(EXPECTED_GENRES)(
+            "pages through the songs and albums of $value once each",
+            async ({ value, songCount, albumCount }) => {
+                const songs = await readAll(
+                    (size, offset) => songPage(value, size, offset),
+                    songCount > 100 ? 500 : 2,
+                );
+                const albums = await readAll(
+                    (size, offset) => albumPage(value, size, offset),
+                    2,
+                );
+
+                expect(songs).toHaveLength(songCount);
+                expect(new Set(songs).size).toBe(songCount);
+                expect(albums).toHaveLength(albumCount);
+                expect(new Set(albums).size).toBe(albumCount);
+            },
+        );
+
+        it("finds a genre in any case and with spaces around it", async () => {
+            const songs = await songPage("Hip-Hop", 50, 0);
+
+            expect(await songPage(" hIP-hop ", 50, 0)).toEqual(songs);
+            expect(await albumPage("HIP-HOP", 50, 0)).toEqual([
+                "al-alpha-1",
+                "al-alpha-2",
+                "al-beta-1",
+                "al-gamma-1",
+                "al-peer-own",
+            ]);
+            expect(await albumPage("РУССКИЙ РОК", 50, 0)).toEqual([
+                "al-beta-1",
+                "al-gamma-1",
+            ]);
+            expect(await albumPage("ροκς", 50, 0)).toEqual(["al-gamma-1"]);
+        });
+
+        it("finds song tags with capital letters outside ASCII", async () => {
+            expect(await songPage("chanson ÉTÉ", 50, 0)).toEqual([
+                "tr-near-1-1",
+            ]);
+            expect(await songPage("ШАНСОН", 50, 0)).toEqual(["tr-near-1-1"]);
+        });
+
+        it("sends the genre name as element text in XML", async () => {
+            const response = await request(app)
+                .get("/rest/getGenres")
+                .expect(200);
+
+            expect(response.text).toContain(
+                '<genre songCount="5" albumCount="2">100% Electronica</genre>',
+            );
+        });
+
+        it("reports a failed read as a protocol error", async () => {
+            jest.spyOn(prisma.track, "findMany").mockRejectedValueOnce(
+                new Error("read failed"),
+            );
+            const response = await request(app)
+                .get("/rest/getGenres")
+                .query({ f: "json" });
+
+            expect(response.body["subsonic-response"]).toMatchObject({
+                status: "failed",
+                error: { code: 0, message: "Failed to fetch genres" },
+            });
+        });
+
+        it.each([
+            "100_ Electronica",
+            "%",
+            "Lo%Fi",
+            "Hip",
+            "_no_mood_tags",
+            "\\",
+        ])("does not read %s as a pattern, a part or a mark", async (genre) => {
             expect(await songPage(genre, 50, 0)).toEqual([]);
             expect(await albumPage(genre, 50, 0)).toEqual([]);
-        },
-    );
+        });
 
-    it("leaves out hidden songs and copies", async () => {
-        expect(await songPage("Hidden Genre", 50, 0)).toEqual([]);
-        expect(await albumPage("Hidden Genre", 50, 0)).toEqual([]);
-        expect(await songPage("Peer Genre", 50, 0)).toEqual(["tr-peer-own-1"]);
-    });
-});
+        it("leaves out hidden songs and copies", async () => {
+            expect(await songPage("Hidden Genre", 50, 0)).toEqual([]);
+            expect(await albumPage("Hidden Genre", 50, 0)).toEqual([]);
+            expect(await songPage("Peer Genre", 50, 0)).toEqual([
+                "tr-peer-own-1",
+            ]);
+        });
+    },
+);
