@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
 import type { Prisma, Track } from "@prisma/client";
 import {
     TRACK_BROWSE_WHERE,
     TRACK_VISIBLE_WHERE,
 } from "../utils/librarySorting";
+import { getSeededRandom } from "./artistSlotAllocation";
 import type { RadioSelectionClient } from "./libraryRadioGenreCandidates";
 
 /**
@@ -16,14 +16,24 @@ type TrackSampleQuery = Pick<
 > & { take: number; seedKey?: string };
 
 /**
+ * Spread a 32-bit number over the whole range, so that close numbers end up far
+ * apart. This is the last step of MurmurHash3. It protects nothing.
+ */
+function mixBits(value: number): number {
+    let mixed = value >>> 0;
+    mixed = Math.imul(mixed ^ (mixed >>> 16), 0x85ebca6b);
+    mixed = Math.imul(mixed ^ (mixed >>> 13), 0xc2b2ae35);
+    return (mixed ^ (mixed >>> 16)) >>> 0;
+}
+
+/**
  * The position in the random key where a sample starts. The same seed key
- * always gives the same position. A hash spreads keys that differ in one
- * character, such as two days, over the whole range.
+ * always gives the same position. Seeds of keys that differ in one character,
+ * such as two days, are close, so mix them first.
  */
 function sampleStart(seedKey?: string): number {
     if (seedKey === undefined) return Math.random();
-    const digest = createHash("sha256").update(seedKey).digest();
-    return digest.readUInt32BE(0) / 2 ** 32;
+    return mixBits(getSeededRandom(seedKey)) / 2 ** 32;
 }
 
 /**
