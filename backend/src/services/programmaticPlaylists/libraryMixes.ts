@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
     getDecadeFromYear,
     getDecadeWhereClause,
@@ -15,6 +16,9 @@ import { getSeededRandom, seededShuffle } from "../artistSlotAllocation";
 import { getSimilarArtists } from "../musicData/similarArtists";
 import { applyArtistCap } from "../programmaticPlaylistArtistCap";
 import { sampleTracks } from "../libraryRadioRandomSample";
+import { loadLibraryGenreCounts } from "../songGenres/genreCounts";
+import { genreTrackWhere } from "../songGenres/genreFilter";
+import { toGenreKey } from "../songGenres/genreKey";
 import {
     findTracksByGenrePatterns,
     getMixColor,
@@ -22,6 +26,32 @@ import {
     ProgrammaticPlaylistServiceBase,
     type TrackWithAlbumCover,
 } from "./shared";
+
+const MIN_GENRE_TRACKS = 5;
+const MAX_MIX_GENRES = 20;
+
+/**
+ * The genres with the most songs. The id goes into the address of a mix, so it
+ * holds no character of the name.
+ */
+async function loadTopMixGenres(): Promise<{ id: string; name: string }[]> {
+    const genres = await loadLibraryGenreCounts();
+    return genres
+        .filter(({ songCount }) => songCount >= MIN_GENRE_TRACKS)
+        .sort(
+            (left, right) =>
+                right.songCount - left.songCount ||
+                left.value.localeCompare(right.value),
+        )
+        .slice(0, MAX_MIX_GENRES)
+        .map(({ value }) => ({
+            id: createHash("sha256")
+                .update(toGenreKey(value) ?? value)
+                .digest("hex")
+                .slice(0, 16),
+            name: value,
+        }));
+}
 
 /** Library-history, genre, era, artist-similarity, and discovery mixes. */
 export class ProgrammaticPlaylistLibraryMixService extends ProgrammaticPlaylistServiceBase {
@@ -109,21 +139,9 @@ export class ProgrammaticPlaylistLibraryMixService extends ProgrammaticPlaylistS
         userId: string,
         today: string,
     ): Promise<ProgrammaticMix | null> {
-        // Get top genres
-        const genres = await prisma.genre.findMany({
-            include: {
-                _count: { select: { trackGenres: true } },
-            },
-            orderBy: {
-                trackGenres: { _count: "desc" },
-            },
-            take: 20,
-        });
-
-        logger.debug(`[GENRE MIX] Found ${genres.length} genres total`);
-        const validGenres = genres.filter((g) => g._count.trackGenres >= 5);
+        const validGenres = await loadTopMixGenres();
         logger.debug(
-            `[GENRE MIX] ${validGenres.length} genres have >= 5 tracks`,
+            `[GENRE MIX] ${validGenres.length} genres have >= ${MIN_GENRE_TRACKS} tracks`,
         );
         if (validGenres.length === 0) {
             logger.debug(`[GENRE MIX] FAILED: No genres with enough tracks`);
@@ -134,29 +152,21 @@ export class ProgrammaticPlaylistLibraryMixService extends ProgrammaticPlaylistS
         const genreSeed = getSeededRandom(`genre-${today}`);
         const selectedGenre = validGenres[genreSeed % validGenres.length];
 
-        // Get ALL tracks from this genre
-        const trackGenres = await prisma.trackGenre.findMany({
-            where: {
-                genreId: selectedGenre.id,
-                track: { ...TRACK_VISIBLE_WHERE, ...TRACK_BROWSE_WHERE },
-            },
+        let tracks: TrackWithAlbumCover[] = await sampleTracks(prisma, {
+            where: this.trackWhere({
+                AND: [await genreTrackWhere([selectedGenre.name])],
+            }),
             include: {
-                track: {
-                    include: {
-                        album: {
-                            select: {
-                                coverUrl: true,
-                                artist: { select: { id: true } },
-                            },
-                        },
+                album: {
+                    select: {
+                        coverUrl: true,
+                        artist: { select: { id: true } },
                     },
                 },
             },
+            take: this.TRACK_LIMIT * 10,
+            seedKey: `genre-${today}-${selectedGenre.id}-${userId}`,
         });
-
-        let tracks: TrackWithAlbumCover[] = trackGenres.map(
-            (tg) => tg.track as TrackWithAlbumCover,
-        );
         if (tracks.length < this.TRACK_LIMIT) {
             const genrePatternTracks = await findTracksByGenrePatterns(
                 [selectedGenre.name],

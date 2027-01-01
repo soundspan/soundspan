@@ -479,7 +479,7 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 **⬜ open** · dimension: performance · severity: medium · effort: M · risk: medium · epic: #17
 
-> **Current state.** The JSONB scan remains. Caches for the genre list and the station pools reduce how often it runs (PR #817).
+> **Current state.** The JSONB scan remains. Caches for the genre list and the station pools reduce how often it runs (PR #817). No feature reads or writes the `Genre` and `TrackGenre` tables. `backend/src/services/songGenres/` has the rule for the genres of a song.
 
 **Files:** `backend/src/routes/library.ts:748`, `backend/src/routes/library.ts:6513`, `backend/src/routes/library.ts:6809`, `backend/prisma/schema.prisma:240`
 

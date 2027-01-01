@@ -3,11 +3,8 @@ import type { AlbumLocation } from "@prisma/client";
 import type { Client } from "pg";
 import request from "supertest";
 import subsonicRoutes from "../src/routes/subsonic";
-import { lastFmService } from "../src/services/lastfm";
-import { applyArtistEnrichmentFields } from "../src/services/metadata/artistEnrichmentFields";
-import { applyMetadataOverrides } from "../src/services/metadataOverrideActions";
 import { prisma } from "../src/utils/db";
-import { enrichTrackMoodTags } from "../src/workers/trackMoodTags";
+import { editArtistGenres, storeArtistGenres, tagSong } from "./genreWriters";
 import {
     applyScaleMigrations,
     createScaleDatabase,
@@ -184,30 +181,8 @@ async function seedArtist(name: string, seed: ArtistSeed): Promise<void> {
         },
     });
     for (const album of seed.albums) await seedAlbum(name, album);
-    await applyArtistEnrichmentFields(name, {
-        confidence: 1,
-        genres: seed.found,
-    });
-    if (!seed.edited) return;
-    await applyMetadataOverrides(
-        { type: "artist", id: name },
-        { genres: seed.edited },
-        { genres: { target: "userGenres" } },
-    );
-}
-
-/** Store the tags of one song the way the enrichment worker does. */
-async function tagSong(id: string, tags: string[]): Promise<void> {
-    jest.spyOn(lastFmService, "getTrackInfo").mockResolvedValueOnce({
-        toptags: { tag: tags.map((name) => ({ name })) },
-    });
-    const track = await prisma.track.findUniqueOrThrow({
-        where: { id },
-        include: {
-            album: { include: { artist: { select: { name: true } } } },
-        },
-    });
-    await enrichTrackMoodTags(track);
+    await storeArtistGenres(name, seed.found);
+    if (seed.edited) await editArtistGenres(name, seed.edited);
 }
 
 async function seedLibrary(): Promise<void> {

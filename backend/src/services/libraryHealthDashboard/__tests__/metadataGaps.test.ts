@@ -7,8 +7,12 @@ const trackFindMany = jest.fn();
 jest.mock("../../../utils/db", () => ({
     prisma: {
         album: { count: albumCount, findMany: albumFindMany },
-        artist: { count: artistCount },
-        track: { count: trackCount, findMany: trackFindMany },
+        artist: { count: artistCount, findMany: jest.fn(async () => []) },
+        track: {
+            count: trackCount,
+            findMany: trackFindMany,
+            groupBy: async () => [],
+        },
     },
 }));
 

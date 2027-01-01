@@ -101,7 +101,6 @@ import {
     mockOwnedAlbumFindMany,
     mockOwnedAlbumFindUnique,
     mockOwnedAlbumDeleteMany,
-    mockGenreFindMany,
     mockSimilarArtistFindMany,
     mockSimilarArtistDeleteMany,
     mockPrismaTransaction,
@@ -224,7 +223,6 @@ describe("library catalog list runtime coverage", () => {
         mockArtistUpdate.mockReset();
         mockArtistDeleteMany.mockReset();
         mockArtistDelete.mockReset();
-        mockGenreFindMany.mockReset();
         mockSimilarArtistFindMany.mockReset();
         mockSimilarArtistDeleteMany.mockReset();
         mockPrismaTransaction.mockReset();
@@ -253,7 +251,6 @@ describe("library catalog list runtime coverage", () => {
         mockOwnedAlbumFindMany.mockResolvedValue([]);
         mockOwnedAlbumFindUnique.mockResolvedValue(null);
         mockOwnedAlbumDeleteMany.mockResolvedValue({ count: 0 });
-        mockGenreFindMany.mockResolvedValue([]);
         mockSimilarArtistFindMany.mockResolvedValue([]);
         mockTrackFindMany.mockResolvedValue([]);
         mockTrackFindUnique.mockResolvedValue(null);

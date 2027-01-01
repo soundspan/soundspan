@@ -23,6 +23,7 @@ import {
     type RadioSelectionClient,
 } from "./libraryRadioGenreCandidates";
 import { sampleRadioPoolIds } from "./libraryRadioRandomSample";
+import { genreTrackWhere } from "./songGenres/genreFilter";
 import {
     loadTasteHints,
     selectableTrackWhere,
@@ -208,13 +209,12 @@ function selectAnalyzedWorkoutIds(
 
 async function selectWorkoutGenreIds(
     client: RadioSelectionClient,
+    limit: number,
 ): Promise<string[]> {
-    const genres = await client.genre.findMany({
-        where: { name: { in: [...WORKOUT_GENRES], mode: "insensitive" } },
-        include: { trackGenres: { select: { trackId: true }, take: 50 } },
-    });
-    return genres.flatMap((genre) =>
-        genre.trackGenres.map((trackGenre) => trackGenre.trackId),
+    return sampleRadioPoolIds(
+        client,
+        limit * 4,
+        await genreTrackWhere(WORKOUT_GENRES, client),
     );
 }
 
@@ -243,7 +243,7 @@ async function selectWorkoutIds(
     const analyzedIds = await selectAnalyzedWorkoutIds(client, limit);
     if (analyzedIds.length >= limit) return analyzedIds;
 
-    const genreIds = await selectWorkoutGenreIds(client);
+    const genreIds = await selectWorkoutGenreIds(client, limit);
     const combinedIds = [...new Set([...analyzedIds, ...genreIds])];
     if (combinedIds.length >= limit) return combinedIds;
 
@@ -332,9 +332,6 @@ export async function loadRadioTracks(
                 include: {
                     artist: { select: { id: true, name: true } },
                 },
-            },
-            trackGenres: {
-                include: { genre: { select: { name: true } } },
             },
         },
     });

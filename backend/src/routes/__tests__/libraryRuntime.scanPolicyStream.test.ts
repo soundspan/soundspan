@@ -101,7 +101,6 @@ import {
     mockOwnedAlbumFindMany,
     mockOwnedAlbumFindUnique,
     mockOwnedAlbumDeleteMany,
-    mockGenreFindMany,
     mockSimilarArtistFindMany,
     mockSimilarArtistDeleteMany,
     mockPrismaTransaction,

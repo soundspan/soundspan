@@ -1,6 +1,8 @@
 import { ProgrammaticPlaylistService } from "../programmaticPlaylists";
 import { prisma } from "../../utils/db";
 import { lastFmService } from "../lastfm";
+import { loadLibraryGenreCounts } from "../songGenres/genreCounts";
+import { genreTrackWhere } from "../songGenres/genreFilter";
 
 jest.mock("../../config", () => ({
     config: {
@@ -14,13 +16,7 @@ jest.mock("../../utils/db", () => ({
             groupBy: jest.fn(),
             findMany: jest.fn(),
         },
-        trackGenre: {
-            findMany: jest.fn(),
-        },
         track: {
-            findMany: jest.fn(),
-        },
-        genre: {
             findMany: jest.fn(),
         },
         artist: {
@@ -43,6 +39,11 @@ jest.mock("../musicData/similarArtists", () => {
     const { lastFmService } = jest.requireMock("../lastfm");
     return { getSimilarArtists: lastFmService.getSimilarArtists };
 });
+
+jest.mock("../songGenres/genreCounts", () => ({
+    loadLibraryGenreCounts: jest.fn(),
+}));
+jest.mock("../songGenres/genreFilter", () => ({ genreTrackWhere: jest.fn() }));
 
 jest.mock("../libraryRadioRandomSample", () =>
     jest.requireActual("./support/singlePageSampler"),
@@ -83,6 +84,11 @@ function makeTracks(
 }
 
 const mockPrisma = prisma as jest.Mocked<typeof prisma>;
+const mockGenreCounts = jest.mocked(loadLibraryGenreCounts);
+const mockGenreWhere = genreTrackWhere as jest.Mock;
+/** What the filter is for a genre that no song has. */
+const NO_SONGS = { id: { in: [] } };
+const GENRE_SONGS = { album: { artist: { genres: "stored" } } };
 const mockLastFmService = lastFmService as jest.Mocked<typeof lastFmService>;
 
 function countMaxPerArtist(
@@ -118,6 +124,8 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
     beforeEach(() => {
         jest.clearAllMocks();
         service = new ProgrammaticPlaylistService();
+        mockGenreCounts.mockReset().mockResolvedValue([]);
+        mockGenreWhere.mockReset().mockResolvedValue(NO_SONGS);
     });
 
     it("excludes removed tracks from top-track seed aggregation", async () => {
@@ -279,13 +287,10 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
     });
 
     it("generateGenreMix expands candidate pool and preserves strict diversity", async () => {
-        (mockPrisma.genre.findMany as jest.Mock).mockResolvedValue([
-            {
-                id: "genre-1",
-                name: "electronic",
-                _count: { trackGenres: 24 },
-            },
+        mockGenreCounts.mockResolvedValue([
+            { value: "electronic", songCount: 24, albumCount: 24 },
         ]);
+        mockGenreWhere.mockResolvedValue(GENRE_SONGS);
 
         const baseGenreTracks: MockTrack[] = Array.from(
             { length: 8 },
@@ -299,10 +304,6 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
                 },
             }),
         );
-        (mockPrisma.trackGenre.findMany as jest.Mock).mockResolvedValue(
-            baseGenreTracks.map((track) => ({ track })),
-        );
-
         const fallbackGenreTracks: MockTrack[] = Array.from(
             { length: 24 },
             (_, i) => ({
@@ -315,9 +316,9 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
                 },
             }),
         );
-        (mockPrisma.track.findMany as jest.Mock).mockResolvedValue(
-            fallbackGenreTracks,
-        );
+        (mockPrisma.track.findMany as jest.Mock)
+            .mockResolvedValueOnce(baseGenreTracks)
+            .mockResolvedValue(fallbackGenreTracks);
 
         const mix = await service.generateGenreMix("user-1", "2026-02-13");
         expect(mix).not.toBeNull();
@@ -508,10 +509,9 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
             },
         }));
 
-        (mockPrisma.genre.findMany as jest.Mock).mockResolvedValue([
-            { id: "genre-1" },
-            { id: "genre-2" }, // With the same songs
-        ]);
+        mockGenreWhere
+            .mockResolvedValueOnce(GENRE_SONGS)
+            .mockResolvedValueOnce(GENRE_SONGS); // With the same songs
         (mockPrisma.track.findMany as jest.Mock).mockResolvedValue(partyTracks);
 
         const mix = await service.generatePartyMix("user-1", "2026-02-13");
@@ -528,8 +528,6 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
     });
 
     it("generatePartyMix fallback preserves canonical and user-genre matching in paged scan", async () => {
-        (mockPrisma.genre.findMany as jest.Mock).mockResolvedValue([]);
-
         const firstPageNonMatches = Array.from({ length: 100 }, (_, i) => ({
             id: `scan-a-${String(i + 1).padStart(3, "0")}`,
             album: {
@@ -673,9 +671,7 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
             },
         }));
 
-        (mockPrisma.genre.findMany as jest.Mock).mockResolvedValue([
-            { id: "genre-1" },
-        ]);
+        mockGenreWhere.mockResolvedValueOnce(GENRE_SONGS);
         (mockPrisma.track.findMany as jest.Mock).mockResolvedValue(focusTracks);
 
         const mix = await service.generateFocusMix("user-1", "2026-02-13");
@@ -853,7 +849,6 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
     });
 
     it("generatePartyMix falls back through strategies and returns null when still under threshold", async () => {
-        (mockPrisma.genre.findMany as jest.Mock).mockResolvedValue([]);
         (mockPrisma.track.findMany as jest.Mock)
             .mockResolvedValueOnce(
                 makeTracks(4, "party-album-fallback", { artistGroups: 4 }),

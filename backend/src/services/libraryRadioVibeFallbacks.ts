@@ -7,6 +7,7 @@ import {
 import { logger } from "../utils/logger";
 import { shuffleArray } from "../utils/shuffle";
 import { sampleRadioPoolIds } from "./libraryRadioRandomSample";
+import { genreTrackWhere, loadGenresOfTracks } from "./songGenres/genreFilter";
 
 const FALLBACK_QUERY_LIMIT = 400;
 
@@ -14,7 +15,6 @@ const FALLBACK_QUERY_LIMIT = 400;
 interface VibeFallbackSource {
     trackId: string;
     artistId: string;
-    genres: string[];
 }
 
 interface FallbackRequest {
@@ -79,19 +79,17 @@ async function loadSimilarArtistTrackIds({
     );
 }
 
-/** Random songs with a genre of the source album, through `TrackGenre`. */
+/** Random songs that share a genre with the source song. */
 async function loadSameGenreTrackIds({
     source,
     usedIds,
     limit,
 }: FallbackRequest): Promise<string[] | null> {
-    if (source.genres.length === 0) return null;
-    // `equals` would read _ and % as wildcards.
-    const name = { in: source.genres, mode: "insensitive" } as const;
+    const genres = await loadGenresOfTracks({ id: source.trackId });
+    if (genres.length === 0) return null;
     return shuffleArray(
         await sampleRadioPoolIds(prisma, limit, {
-            trackGenres: { some: { genre: { name } } },
-            id: { notIn: usedIds },
+            AND: [await genreTrackWhere(genres), { id: { notIn: usedIds } }],
         }),
     );
 }

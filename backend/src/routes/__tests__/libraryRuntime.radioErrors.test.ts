@@ -104,7 +104,7 @@ import {
     mockOwnedAlbumFindMany,
     mockOwnedAlbumFindUnique,
     mockOwnedAlbumDeleteMany,
-    mockGenreFindMany,
+    SAME_GENRE_WHERE,
     mockSimilarArtistFindMany,
     mockSimilarArtistDeleteMany,
     mockPrismaTransaction,
@@ -241,7 +241,6 @@ describe("library catalog list runtime coverage", () => {
         mockArtistUpdate.mockReset();
         mockArtistDeleteMany.mockReset();
         mockArtistDelete.mockReset();
-        mockGenreFindMany.mockReset();
         mockSimilarArtistFindMany.mockReset();
         mockSimilarArtistDeleteMany.mockReset();
         mockPrismaTransaction.mockReset();
@@ -273,7 +272,6 @@ describe("library catalog list runtime coverage", () => {
         mockOwnedAlbumFindMany.mockResolvedValue([]);
         mockOwnedAlbumFindUnique.mockResolvedValue(null);
         mockOwnedAlbumDeleteMany.mockResolvedValue({ count: 0 });
-        mockGenreFindMany.mockResolvedValue([]);
         mockSimilarArtistFindMany.mockResolvedValue([]);
         mockTrackFindMany.mockResolvedValue([]);
         mockTrackFindUnique.mockResolvedValue(null);
@@ -693,8 +691,9 @@ describe("library catalog list runtime coverage", () => {
         ]);
     });
 
-    it("builds workout radio using audio, genre table, and album-genre fallback sources", async () => {
+    it("builds workout radio using audio, genre, and album-genre fallback sources", async () => {
         mockRadioPoolSample("w1");
+        mockRadioPoolSample("w2");
         mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "w3" }]);
         mockTrackFindMany
             .mockResolvedValueOnce([]) // GH #46 diversify: pool artist lookup
@@ -703,11 +702,6 @@ describe("library catalog list runtime coverage", () => {
                 createRadioTrack("w2"),
                 createRadioTrack("w3"),
             ]);
-        mockGenreFindMany.mockResolvedValueOnce([
-            {
-                trackGenres: [{ trackId: "w2" }],
-            },
-        ]);
 
         const req = {
             query: { type: "workout", limit: "3" },
@@ -1114,10 +1108,7 @@ describe("library catalog list runtime coverage", () => {
         };
         mockTrackFindUnique
             .mockResolvedValueOnce(sourceTrack)
-            .mockResolvedValueOnce({
-                ...sourceTrack,
-                trackGenres: [{ genre: { name: "rock" } }],
-            });
+            .mockResolvedValueOnce(sourceTrack);
 
         mockTrackFindMany.mockImplementation(async (args: any) => {
             if (
@@ -1175,7 +1166,7 @@ describe("library catalog list runtime coverage", () => {
             }
             if (args.orderBy?.random) {
                 const sameGenre = args.where.AND.some(
-                    (filter: any) => filter.trackGenres,
+                    (filter: any) => filter.AND?.[0]?.album?.artist?.genres,
                 );
                 if (!sameGenre)
                     return Array.from({ length: args.take }, (_, index) => ({
@@ -1195,14 +1186,8 @@ describe("library catalog list runtime coverage", () => {
                 return [{ id: "sim-b1" }];
             }
             if (Array.isArray(args.where?.id?.in) && args.include?.album) {
-                return (args.where.id.in as string[]).map(
-                    (id: string, index: number) =>
-                        createRadioTrack(id, {
-                            trackGenres:
-                                index === 0
-                                    ? [{ genre: { name: "rock" } }]
-                                    : [],
-                        }),
+                return (args.where.id.in as string[]).map((id: string) =>
+                    createRadioTrack(id),
                 );
             }
             return [];
@@ -1284,7 +1269,9 @@ describe("library catalog list runtime coverage", () => {
                 take: 400,
             }),
         );
-        expectRadioPoolSample(55, { trackGenres: expect.any(Object) });
+        expectRadioPoolSample(55, {
+            AND: [SAME_GENRE_WHERE, { id: { notIn: expect.any(Array) } }],
+        });
         expectRadioPoolSample(50);
     });
 

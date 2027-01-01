@@ -10,6 +10,8 @@ import {
     normalizeCacheQuery,
     type SearchResults,
 } from "../services/search";
+import { loadLibraryGenreCounts } from "../services/songGenres/genreCounts";
+import { toGenreKey } from "../services/songGenres/genreKey";
 import axios from "axios";
 import { redisClient } from "../utils/redis";
 import { z } from "zod";
@@ -293,7 +295,7 @@ router.use(requireAuth);
  *         name: genre
  *         schema:
  *           type: string
- *         description: Filter tracks by genre
+ *         description: Keep only tracks with this genre. Matches the whole name in any case.
  *       - in: query
  *         name: source
  *         schema:
@@ -528,6 +530,7 @@ router.get("/", async (req, res) => {
  * /api/search/genres:
  *   get:
  *     summary: Get all genres with track counts
+ *     description: Lists the genres of the visible library tracks, from their tags and from their artists. Leaves out tags that are the name of an artist in the library. The list is up to two minutes old.
  *     tags: [Search]
  *     security:
  *       - apiKeyAuth: []
@@ -553,34 +556,12 @@ router.get("/", async (req, res) => {
 // GET /search/genres
 router.get("/genres", async (req, res) => {
     try {
-        const genres = await prisma.genre.findMany({
-            where: {
-                OR: [
-                    { trackGenres: { none: {} } },
-                    {
-                        trackGenres: {
-                            some: { track: { removedAt: null } },
-                        },
-                    },
-                ],
-            },
-            orderBy: { name: "asc" },
-            include: {
-                _count: {
-                    select: {
-                        trackGenres: {
-                            where: { track: { removedAt: null } },
-                        },
-                    },
-                },
-            },
-        });
-
+        const genres = await loadLibraryGenreCounts();
         res.json(
-            genres.map((g) => ({
-                id: g.id,
-                name: g.name,
-                trackCount: g._count.trackGenres,
+            genres.map(({ value, songCount }) => ({
+                id: toGenreKey(value),
+                name: value,
+                trackCount: songCount,
             })),
         );
     } catch (error) {

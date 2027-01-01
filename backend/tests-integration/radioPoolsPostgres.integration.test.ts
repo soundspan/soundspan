@@ -4,6 +4,7 @@ import type { Request, Response } from "express";
 import { handleGetRadio } from "../src/routes/library/radio";
 import { buildMultiTrackRadio } from "../src/services/libraryRadioBuilder";
 import { prisma } from "../src/utils/db";
+import { storeArtistGenres } from "./genreWriters";
 import {
     applyScaleMigrations,
     createScaleDatabase,
@@ -21,7 +22,6 @@ interface SongSeed {
     track?: Partial<Prisma.TrackCreateManyInput>;
     album?: Partial<Prisma.AlbumCreateManyInput>;
     artistGenres?: string[];
-    genre?: string;
 }
 
 const HIGH = {
@@ -70,6 +70,7 @@ const HIDDEN_SONGS: SongSeed[] = [
     ...song,
     track: { ...song.track, lastfmTags: ["dub"], moodTags: ["workout"] },
     album: { ...song.album, originalYear: 1995, genres: ["indie rock"] },
+    artistGenres: ["techno", "slow_core"],
 })) as SongSeed[];
 
 const SAME_GENRE = Array.from(
@@ -93,10 +94,11 @@ const VISIBLE_SONGS: SongSeed[] = [
     },
     { id: "workout-album", album: { genres: ["indie rock"] } },
     { id: "jazz-album", album: { genres: ["jazz"] } },
-    { id: "workout-genre", genre: "Techno" },
-    { id: "source", album: { genres: ["Lo_Fi"] } },
-    ...SAME_GENRE.map((id) => ({ id, genre: "lo_fi" })),
-    { id: "wildcard-genre", genre: "LoXFi" },
+    { id: "workout-genre", artistGenres: ["Techno"] },
+    { id: "source", artistGenres: ["Slow_Core"] },
+    ...SAME_GENRE.map((id) => ({ id, artistGenres: ["slow_core"] })),
+    { id: "wildcard-genre", artistGenres: ["SlowXCore"] },
+    { id: "longer-genre", artistGenres: ["Slow_Core Revival"] },
     { id: "seed", artistGenres: ["lo_fi"] },
     { id: "seed-match", artistGenres: ["Deep Lo_Fi Beats"] },
     { id: "seed-wildcard", artistGenres: ["Deep LoXFi Beats"] },
@@ -105,7 +107,7 @@ const VISIBLE_SONGS: SongSeed[] = [
 async function seedSong(song: SongSeed): Promise<void> {
     const { id } = song;
     await prisma.artist.create({
-        data: { id, mbid: `mbid-${id}`, name: id, genres: song.artistGenres },
+        data: { id, mbid: `mbid-${id}`, name: id },
     });
     await prisma.album.createMany({
         data: {
@@ -129,18 +131,7 @@ async function seedSong(song: SongSeed): Promise<void> {
             ...song.track,
         },
     });
-    if (!song.genre) return;
-    await prisma.trackGenre.create({
-        data: {
-            track: { connect: { id } },
-            genre: {
-                connectOrCreate: {
-                    where: { name: song.genre },
-                    create: { name: song.genre },
-                },
-            },
-        },
-    });
+    if (song.artistGenres) await storeArtistGenres(id, song.artistGenres);
 }
 
 async function seedLibrary(): Promise<void> {
@@ -228,7 +219,13 @@ describeWithPostgres("radio pool PostgreSQL behavior", () => {
         [
             "workout",
             undefined,
-            ["high", "workout-album", "workout-genre", "workout-tag"],
+            [
+                "high",
+                "tag-is-longer",
+                "workout-album",
+                "workout-genre",
+                "workout-tag",
+            ],
         ],
         ["all", undefined, VISIBLE_SONGS.map((song) => song.id).sort()],
     ])("selects every %s %s song once", async (type, value, expected) => {

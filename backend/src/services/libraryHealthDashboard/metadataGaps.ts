@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
+import { withoutGenreWhere } from "../songGenres/genreFilter";
 import {
     normalizePagination,
     type LibraryHealthPagination,
@@ -39,11 +40,6 @@ const MISSING_MBID_ALBUM_WHERE = {
         { NOT: { rgMbid: { startsWith: "remote:" } } },
     ],
 } satisfies Prisma.AlbumWhereInput;
-const MISSING_GENRES_WHERE = {
-    ...VISIBLE_LOCAL_TRACK_WHERE,
-    essentiaGenres: { isEmpty: true },
-    trackGenres: { none: {} },
-} satisfies Prisma.TrackWhereInput;
 const MISSING_LYRICS_WHERE = {
     ...VISIBLE_LOCAL_TRACK_WHERE,
     OR: [{ lyrics: null }, { lyrics: { source: "none" } }],
@@ -66,13 +62,14 @@ const TRACK_SELECT = {
 
 /** Returns all dashboard metadata-gap counts without drill-down rows. */
 export async function getMetadataGapSummary() {
+    const missingGenres = await withoutGenreWhere(VISIBLE_LOCAL_TRACK_WHERE);
     const [artAlbums, artArtists, mbidAlbums, mbidArtists, genres, lyrics] =
         await Promise.all([
             prisma.album.count({ where: MISSING_ART_ALBUM_WHERE }),
             prisma.artist.count({ where: MISSING_ART_ARTIST_WHERE }),
             prisma.album.count({ where: MISSING_MBID_ALBUM_WHERE }),
             prisma.artist.count({ where: MISSING_MBID_ARTIST_WHERE }),
-            prisma.track.count({ where: MISSING_GENRES_WHERE }),
+            prisma.track.count({ where: missingGenres }),
             prisma.track.count({ where: MISSING_LYRICS_WHERE }),
         ]);
     return {
@@ -137,7 +134,7 @@ async function listTrackGap(
 }
 
 /** Returns one bounded metadata-gap drill-down page. */
-export function listMetadataGap(
+export async function listMetadataGap(
     kind: MetadataGapKind,
     pagination: LibraryHealthPagination,
 ) {
@@ -159,7 +156,9 @@ export function listMetadataGap(
     }
     return listTrackGap(
         kind,
-        kind === "missing-genres" ? MISSING_GENRES_WHERE : MISSING_LYRICS_WHERE,
+        kind === "missing-genres"
+            ? await withoutGenreWhere(VISIBLE_LOCAL_TRACK_WHERE)
+            : MISSING_LYRICS_WHERE,
         pagination,
     );
 }

@@ -88,8 +88,12 @@ jest.mock("../../utils/logger", () => ({
 }));
 
 jest.mock("../searchCacheVersion", () => ({ getSearchCacheVersion }));
+jest.mock("../songGenres/genreFilter", () => ({
+    findTrackIdsWithGenre: jest.fn(async () => new Set(["track-2"])),
+}));
 
 import { normalizeCacheQuery, searchService } from "../search";
+import { findTrackIdsWithGenre } from "../songGenres/genreFilter";
 
 describe("search service", () => {
     beforeEach(() => {
@@ -949,7 +953,6 @@ describe("search service", () => {
     });
 
     it("filters tracks by genre and executes searchByType branches with caching", async () => {
-        prisma.track.findMany.mockResolvedValueOnce([{ id: "track-2" }]);
         const filtered = await searchService.filterTracksByGenre(
             [
                 {
@@ -976,6 +979,10 @@ describe("search service", () => {
             "jazz",
         );
         expect(filtered).toEqual([expect.objectContaining({ id: "track-2" })]);
+        expect(findTrackIdsWithGenre).toHaveBeenCalledWith(
+            expect.objectContaining({ id: { in: ["track-1", "track-2"] } }),
+            "jazz",
+        );
 
         redisClient.get.mockResolvedValueOnce(
             JSON.stringify({

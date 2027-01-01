@@ -227,7 +227,7 @@ single middleware and endpoint stack composed from these domain modules:
 | `backend/src/routes/subsonic/browsing.ts`                | Music folders, directories, artists, albums, songs, and genres        |
 | `backend/src/routes/subsonic/discovery.ts`               | Similar-song and top-song discovery                                   |
 | `backend/src/routes/subsonic/albumSongLists.ts`          | Album/song lists, random songs, genre songs, and starred collections  |
-| `backend/src/routes/subsonic/genreMembership.ts`         | Genre list with counts, and the visible songs of a genre              |
+| `backend/src/routes/subsonic/genreMembership.ts`         | Genre list, and the visible songs of a genre, by the shared genre rule |
 | `backend/src/routes/subsonic/genreSongPaging.ts`         | Cached genre list, day-stable song pages and album pages by title     |
 | `backend/src/routes/subsonic/searching.ts`               | Legacy and current search endpoints                                   |
 | `backend/src/routes/subsonic/playlists.ts`               | Playlist reads and mutations                                          |

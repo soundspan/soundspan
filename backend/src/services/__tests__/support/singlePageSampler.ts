@@ -15,11 +15,22 @@ type SampleQuery = Prisma.TrackFindManyArgs & {
     seedKey?: string;
 };
 
-export function sampleTracks(
+/** Whether a filter asks for a genre that no song has. */
+function matchesNothing(where: Prisma.TrackWhereInput = {}): boolean {
+    const all = [where.AND ?? []].flat();
+    return all.some(
+        ({ id }) =>
+            typeof id === "object" &&
+            Array.isArray(id.in) &&
+            id.in.length === 0,
+    );
+}
+
+export async function sampleTracks(
     client: TrackClient,
     { seedKey: _seedKey, ...query }: SampleQuery,
 ): Promise<unknown[]> {
-    return client.track.findMany(query);
+    return matchesNothing(query.where) ? [] : client.track.findMany(query);
 }
 
 export async function* walkTracksInSampleOrder(

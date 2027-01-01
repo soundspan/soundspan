@@ -36,6 +36,9 @@ jest.mock("../../utils/db", () => ({
     },
 }));
 
+jest.mock("../../services/songGenres/sameGenreAlbums", () => ({
+    findAlbumsOfSameGenre: jest.fn(async () => []),
+}));
 jest.mock("../../services/lastfm", () => ({
     lastFmService: {
         getSimilarTracks: jest.fn(),
@@ -74,6 +77,7 @@ jest.mock("../../services/listenerDiscovery/trendingSongs", () => ({
 }));
 
 import router from "../recommendations";
+import { findAlbumsOfSameGenre } from "../../services/songGenres/sameGenreAlbums";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import {
@@ -87,6 +91,7 @@ const mockSimilarArtistFindMany = prisma.similarArtist.findMany as jest.Mock;
 const mockOwnedAlbumFindMany = prisma.ownedAlbum.findMany as jest.Mock;
 const mockAlbumGroupBy = prisma.album.groupBy as jest.Mock;
 const mockAlbumFindMany = prisma.album.findMany as jest.Mock;
+const mockFindAlbumsOfSameGenre = findAlbumsOfSameGenre as jest.Mock;
 const mockAlbumFindUnique = prisma.album.findUnique as jest.Mock;
 const mockArtistFindUnique = prisma.artist.findUnique as jest.Mock;
 const mockArtistFindMany = prisma.artist.findMany as jest.Mock;
@@ -317,42 +322,36 @@ describe("recommendations routes runtime", () => {
             title: "Seed Album",
             artistId: "artist-seed",
             artist: { name: "Seed Artist" },
-            tracks: [
-                {
-                    trackGenres: [{ genre: { name: "rock" } }],
-                },
-            ],
         });
         mockSimilarArtistFindMany.mockResolvedValue([
             { toArtistId: "sa-1" },
             { toArtistId: "sa-2" },
         ]);
-        mockAlbumFindMany
-            .mockResolvedValueOnce([
-                {
-                    id: "rec-al-1",
-                    artistId: "sa-1",
-                    rgMbid: "rg-11",
-                    title: "Similar Artist Album",
-                    artist: { name: "A1" },
-                },
-            ])
-            .mockResolvedValueOnce([
-                {
-                    id: "rec-al-2",
-                    artistId: "sa-2",
-                    rgMbid: "rg-22",
-                    title: "Genre Match Album",
-                    artist: { name: "A2" },
-                },
-                {
-                    id: "rec-al-1",
-                    artistId: "sa-1",
-                    rgMbid: "rg-11",
-                    title: "Similar Artist Album",
-                    artist: { name: "A1" },
-                },
-            ]);
+        mockAlbumFindMany.mockResolvedValueOnce([
+            {
+                id: "rec-al-1",
+                artistId: "sa-1",
+                rgMbid: "rg-11",
+                title: "Similar Artist Album",
+                artist: { name: "A1" },
+            },
+        ]);
+        mockFindAlbumsOfSameGenre.mockResolvedValueOnce([
+            {
+                id: "rec-al-2",
+                artistId: "sa-2",
+                rgMbid: "rg-22",
+                title: "Genre Match Album",
+                artist: { name: "A2" },
+            },
+            {
+                id: "rec-al-1",
+                artistId: "sa-1",
+                rgMbid: "rg-11",
+                title: "Similar Artist Album",
+                artist: { name: "A1" },
+            },
+        ]);
         mockOwnedAlbumFindMany.mockResolvedValue([{ rgMbid: "rg-11" }]);
 
         const req = { query: { seedAlbumId: "seed-album" } } as any;
@@ -374,13 +373,12 @@ describe("recommendations routes runtime", () => {
         );
     });
 
-    it("skips genre strategy when seed album has no genre tags and deduplicates albums", async () => {
+    it("deduplicates albums when no album shares a genre", async () => {
         mockAlbumFindUnique.mockResolvedValue({
             id: "seed-album",
             title: "Seed Album",
             artistId: "artist-seed",
             artist: { name: "Seed Artist" },
-            tracks: [{ trackGenres: [] }],
         });
         mockSimilarArtistFindMany.mockResolvedValue([
             { toArtistId: "sa-1" },
