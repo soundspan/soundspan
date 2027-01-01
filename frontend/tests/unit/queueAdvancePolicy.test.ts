@@ -257,6 +257,36 @@ test("list order applies when the shuffle order lacks the playing item", () => {
     );
 });
 
+test("list order applies when the shuffle order does not cover the queue", () => {
+    // A queue edit with shuffle off leaves the old order behind. A restore from
+    // the server can then turn shuffle on again.
+    const queue = ["a", "b", "c", "d"].map(track);
+    for (const shuffleIndices of [
+        [0, 1],
+        [0, 1, 4, 2, 3],
+    ]) {
+        const stale = {
+            queue,
+            currentIndex: 1,
+            isShuffle: true,
+            shuffleIndices,
+        };
+        assert.deepEqual(splitPlayOrder(stale), {
+            played: [0],
+            upcoming: [2, 3],
+        });
+        assert.deepEqual(
+            resolveQueueAdvance({
+                ...stale,
+                action: "next",
+                repeatMode: "off",
+            }),
+            { kind: "track", index: 2 },
+        );
+        assert.equal(moveInShuffleOrder(stale, 2, 3), null);
+    }
+});
+
 test("moving an upcoming item changes what plays next under shuffle", () => {
     const shuffleIndices = moveInShuffleOrder(shuffled, 1, 0);
 

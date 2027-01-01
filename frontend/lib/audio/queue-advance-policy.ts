@@ -84,16 +84,18 @@ function resolveShuffleIndex(
     return null;
 }
 
-/** Position in the shuffle order, or -1 when sequential order applies. */
+/**
+ * Position in the shuffle order, or -1 when sequential order applies. An order
+ * that does not cover the queue belongs to an earlier queue and does not count.
+ */
 function resolveShufflePosition({
+    queue,
     isShuffle,
     shuffleIndices,
     currentIndex,
-}: Pick<
-    ResolveQueueAdvanceInput,
-    "isShuffle" | "shuffleIndices" | "currentIndex"
->): number {
-    return isShuffle ? shuffleIndices.indexOf(currentIndex) : -1;
+}: PlayOrderInput): number {
+    const isUsable = isShuffle && shuffleIndices.length === queue.length;
+    return isUsable ? shuffleIndices.indexOf(currentIndex) : -1;
 }
 
 /** The part of the player state that decides the play order. */
@@ -123,18 +125,17 @@ export function splitPlayOrder(input: PlayOrderInput): {
     played: number[];
     upcoming: number[];
 } {
-    const { queue, currentIndex, isShuffle, shuffleIndices } = input;
-    const upcoming = listUpcomingIndices(input);
-    const ahead = new Set(upcoming);
-    const all =
-        isShuffle && shuffleIndices.length > 0
-            ? shuffleIndices
-            : Array.from({ length: queue.length }, (_, index) => index);
+    const { currentIndex, shuffleIndices } = input;
+    const position = resolveShufflePosition(input);
     return {
-        played: all.filter(
-            (index) => index !== currentIndex && !ahead.has(index),
-        ),
-        upcoming,
+        played:
+            position >= 0
+                ? shuffleIndices.slice(0, position)
+                : Array.from(
+                      { length: Math.max(0, currentIndex) },
+                      (_, index) => index,
+                  ),
+        upcoming: listUpcomingIndices(input),
     };
 }
 
@@ -160,8 +161,8 @@ export function moveInShuffleOrder(
 /**
  * Resolves the next/previous item over a mixed queue of tracks and podcast
  * episodes. Shuffle follows the provided shuffle order (episodes stay in the
- * pool); when the shuffle order does not contain the current index it falls
- * back to sequential order so playback never dead-ends on a stale order.
+ * pool); when the shuffle order does not cover the queue it falls back to
+ * sequential order so playback never dead-ends on a stale order.
  */
 export function resolveQueueAdvance(
     input: ResolveQueueAdvanceInput,

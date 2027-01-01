@@ -202,10 +202,11 @@ test("a single song is the end of the queue with and without shuffle", () => {
     }
 });
 
-test("list order decides while shuffle is off or has no order", () => {
+test("list order decides while shuffle is off or has no complete order", () => {
     for (const order of [
         { isShuffle: false, shuffleIndices: [3, 0, 2, 1] },
         { isShuffle: true, shuffleIndices: [] },
+        { isShuffle: true, shuffleIndices: [0, 1] },
     ]) {
         const isEndAt = (currentIndex: number) =>
             shouldAutoMatchVibeAtQueueEnd({
