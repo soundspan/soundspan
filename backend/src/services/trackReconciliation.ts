@@ -20,6 +20,7 @@ import {
     type TrackMatchIndex,
     type LocalTrackCandidate,
 } from "../utils/trackMatching";
+import { canBeSameArtist } from "../utils/artistCredit";
 import { yieldToEventLoop } from "../utils/async";
 import { trackMappingService } from "./trackMappingService";
 import { isTidalShared } from "./tidalSharing";
@@ -134,6 +135,68 @@ function createReconciliationSignal(callerSignal?: AbortSignal): AbortSignal {
         : timeoutSignal;
 }
 
+/**
+ * Report whether a TIDAL song can join both songs of a link. The search saw
+ * the YouTube credit only, and TIDAL stores only the first artist.
+ */
+function fitsLinkedSongs(
+    mapping: {
+        track: {
+            title: string;
+            duration: number;
+            isrc: string | null;
+            album: { artist: { name: string } };
+        } | null;
+        trackYtMusic: {
+            title: string;
+            artist: string;
+            duration: number;
+        } | null;
+    },
+    match: {
+        title: string;
+        artist: string;
+        duration: number;
+        isrc?: string | null;
+    },
+): boolean {
+    const { track, trackYtMusic } = mapping;
+    const tidal = { ...match, titles: [match.title] };
+    const credits = [
+        track && {
+            artist: track.album.artist.name,
+            titles: [track.title],
+            duration: track.duration,
+            isrc: track.isrc,
+        },
+        trackYtMusic && { ...trackYtMusic, titles: [trackYtMusic.title] },
+    ];
+    return credits.every((credit) => !credit || canBeSameArtist(credit, tidal));
+}
+
+/** The match used the TIDAL song, so the YouTube song of the row is checked. */
+function fitsYoutubeSong(
+    { trackTidal, trackYtMusic }: ReconciliationMapping,
+    trackId: string,
+    { candidates }: TrackMatchIndex,
+): boolean {
+    if (!trackTidal || !trackYtMusic) return true;
+    const library = candidates.find(
+        ({ candidate }) => candidate.id === trackId,
+    )?.candidate;
+    return (
+        !library ||
+        canBeSameArtist(
+            {
+                artist: library.artistName,
+                titles: [library.title],
+                duration: library.duration,
+            },
+            { ...trackYtMusic, titles: [trackYtMusic.title] },
+        )
+    );
+}
+
 class TrackReconciliationService {
     private buildCursorWhere(cursor?: ReconciliationCursor) {
         if (!cursor) {
@@ -212,6 +275,11 @@ class TrackReconciliationService {
             log.debug(
                 `Mapping ${mapping.id}: no match above threshold (best=${match?.matchConfidence ?? 0}%)`,
             );
+            return "skipped";
+        }
+
+        if (!fitsYoutubeSong(mapping, match.trackId, matchIndex)) {
+            log.debug(`Mapping ${mapping.id}: the YouTube song does not fit`);
             return "skipped";
         }
 
@@ -522,6 +590,16 @@ class TrackReconciliationService {
                         duration: true,
                     },
                 },
+                track: {
+                    select: {
+                        title: true,
+                        duration: true,
+                        isrc: true,
+                        album: {
+                            select: { artist: { select: { name: true } } },
+                        },
+                    },
+                },
             },
             take: batchSize,
             orderBy: { createdAt: "asc" },
@@ -580,7 +658,7 @@ class TrackReconciliationService {
                     skipped += 1;
                     continue;
                 }
-                if (!match) {
+                if (!match || !fitsLinkedSongs(mapping, match)) {
                     skipped += 1;
                     continue;
                 }
@@ -596,6 +674,12 @@ class TrackReconciliationService {
                             isrc: match.isrc,
                         },
                     );
+
+                    // The stored row can keep a better name than the match has.
+                    if (!fitsLinkedSongs(mapping, { ...match, ...tidalRow })) {
+                        skipped += 1;
+                        continue;
+                    }
 
                     const conflicting = await prisma.trackMapping.findFirst({
                         where: {
@@ -727,6 +811,7 @@ class TrackReconciliationService {
                 title: mapping.trackTidal.title,
                 album: mapping.trackTidal.album,
                 duration: mapping.trackTidal.duration,
+                isrc: mapping.trackTidal.isrc ?? undefined,
             };
         }
 
@@ -755,6 +840,7 @@ class TrackReconciliationService {
                 id: true,
                 title: true,
                 duration: true,
+                isrc: true,
                 filePath: true,
                 album: {
                     select: {
@@ -774,6 +860,7 @@ class TrackReconciliationService {
                           id: track.id,
                           title: track.title,
                           duration: track.duration,
+                          isrc: track.isrc,
                           albumTitle: track.album.title,
                           artistName: track.album.artist.name,
                           filePath: track.filePath,

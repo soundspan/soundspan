@@ -1,6 +1,6 @@
 /** Pure rules that decide whether the library already has a song. */
 import {
-    extractPrimaryArtist,
+    artistNames,
     normalizeForExactKey,
     VARIOUS_ARTISTS_CANONICAL,
 } from "../../utils/artistNormalization";
@@ -15,10 +15,8 @@ import { isSameName } from "../songDownload/songNames";
 
 const CONFIDENT_MATCH = 85;
 const SAME_RECORDING_SECONDS = 3;
-const MAX_ARTIST_NAMES = 10;
 const MAX_NAME_LENGTH = 300;
 const FEATURE_WORDS = ["feat.", "feat ", "ft.", "ft ", "featuring "];
-const ARTIST_SEPARATORS = [", ", " & ", " x ", " feat. ", " ft. ", " and "];
 
 /** A provider song as it is compared to the library. */
 export interface SongIdentity {
@@ -52,18 +50,6 @@ function withoutFeature(title: string): string {
     return (cut.length ? square.slice(0, Math.min(...cut)) : square).trim();
 }
 
-/** Every name under which the library can file the song's artist. */
-export function artistNames(artist: string): string[] {
-    const full = artist.slice(0, MAX_NAME_LENGTH);
-    const parts = ARTIST_SEPARATORS.flatMap((separator) =>
-        full.split(separator),
-    );
-    return [...new Set([full, extractPrimaryArtist(full), ...parts])]
-        .map((name) => name.trim())
-        .filter(Boolean)
-        .slice(0, MAX_ARTIST_NAMES);
-}
-
 /** The song title as written, and without guest credits. */
 export function titleNames(title: string): string[] {
     const full = title.slice(0, MAX_NAME_LENGTH);
@@ -84,7 +70,12 @@ function matchByIndex(
     for (const artist of artistNames(song.artist)) {
         for (const title of titleNames(song.title)) {
             const match = matchTrackAgainstIndex(
-                { artist, title, album: song.album ?? undefined },
+                {
+                    artist,
+                    title,
+                    album: song.album ?? undefined,
+                    duration: song.duration ?? undefined,
+                },
                 index,
             );
             if (match && match.matchConfidence >= CONFIDENT_MATCH)

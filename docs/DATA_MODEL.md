@@ -133,6 +133,7 @@ TrackMapping is **advisory, not authoritative**:
 - `confidence` field indicates match certainty
 - `source` indicates how the mapping was created: `gap-fill`, `isrc`, `import-match`, `manual`, or `federation`
 - `stale` retires a mapping. `staleAt` starts its retention period.
+- An automatic mapping never joins songs of different artists, however close the title is. A provider song that no longer fits loses its place in the mapping and gets its own row. See [how soundspan compares artists](ARCHITECTURE.md#artist-check-for-track-mappings).
 
 Each mapping must retain at least one link. Deleting a provider row from a
 mapping with multiple links clears that provider key. The remaining links and

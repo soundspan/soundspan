@@ -629,6 +629,7 @@
                 "services": [
                     "trackMappingService.ts",
                     "trackReconciliation.ts",
+                    "trackLinkRecheck.ts",
                     "unifiedTrackResponse.ts",
                     "trackPreference.ts",
                     "remoteTrackBackfillService.ts",
@@ -640,7 +641,9 @@
                     "trackMappingsRuntime.test.ts",
                     "trackMappingsRoutes.integration.test.ts"
                 ],
-                "backend_contract": []
+                "backend_contract": [
+                    "trackLinkRecheckPostgres.integration.test.ts"
+                ]
             }
         },
         {

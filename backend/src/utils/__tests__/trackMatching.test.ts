@@ -76,6 +76,78 @@ describe("trackMatching utilities", () => {
         });
     });
 
+    describe("songs of different artists", () => {
+        const library = (artistName: string, title: string, id = "song") =>
+            makeCandidate({ id, artistName, title, duration: 200 });
+        const match = (
+            artist: string,
+            title: string,
+            ...candidates: LocalTrackCandidate[]
+        ) =>
+            matchTrackAgainstLibrary(
+                { artist, title, duration: 200 },
+                candidates,
+            )?.trackId ?? null;
+        const matchM3U = (
+            artist: string,
+            title: string,
+            ...candidates: LocalTrackCandidate[]
+        ) =>
+            matchM3UEntryAgainstLibrary(
+                { filePath: "", artist, title, durationSeconds: 200 },
+                buildM3UMatchIndex(candidates),
+            )?.trackId ?? null;
+
+        it.each([
+            ["a playlist song", match],
+            ["an M3U entry", matchM3U],
+        ])("does not match %s by title alone", (_case, find) => {
+            const title = "Glass Tide";
+            expect(
+                find("The Lanterns", title, library("The Harbors", title)),
+            ).toBeNull();
+            expect(
+                find(
+                    "The Lantern Brothers",
+                    title,
+                    library("The Harbor Brothers", title),
+                ),
+            ).toBeNull();
+            // The next best song of the right artist still wins.
+            expect(
+                find(
+                    "The Lanterns",
+                    title,
+                    library("The Harbors", title, "wrong"),
+                    library("The Lanterns", "Glass Tides", "right"),
+                ),
+            ).toBe("right");
+            expect(
+                find(
+                    "Mira Holt & The Embers",
+                    title,
+                    library("Mira Holt", title),
+                ),
+            ).toBe("song");
+            expect(
+                find("Mira Holt Quartet", title, library("Mira Holt", title)),
+            ).toBe("song");
+        });
+
+        it("accepts other names with an equal ISRC", () => {
+            const song = library("The Harbors", "Glass Tide");
+            const find = (isrc?: string) =>
+                matchTrackAgainstLibrary(
+                    { artist: "The Lanterns", title: "Glass Tide", isrc },
+                    [{ ...song, isrc: "ZZAAA2600001" }],
+                )?.trackId ?? null;
+
+            expect(find("ZZ-AAA-26-00001")).toBe("song");
+            expect(find("ZZAAA2600002")).toBeNull();
+            expect(find()).toBeNull();
+        });
+    });
+
     describe("matchTrackAgainstLibrary", () => {
         it("reuses a prebuilt index across exact and fuzzy matches", () => {
             const candidates: LocalTrackCandidate[] = [

@@ -1794,6 +1794,62 @@ describe("tidal streaming service", () => {
             );
         });
 
+        it("does not take an equal song of another artist", () => {
+            const track = {
+                artist: "The Lanterns",
+                title: "Glass Tide",
+                albumTitle: "Shorelines",
+                duration: 200,
+            };
+            const wrong = {
+                title: "Glass Tide",
+                artist: "The Harbors",
+                album: { title: "Shorelines" },
+                duration: 200,
+            };
+            const pick = (...found: object[]) =>
+                privateService.selectBestCandidate(track, found as never);
+
+            // The score alone would accept it.
+            expect(privateService.scoreCandidate(track, wrong)).toBeGreaterThan(
+                0.64,
+            );
+            expect(pick(wrong)).toBeNull();
+            const right = { ...wrong, artist: "Lanterns", duration: 215 };
+            expect(pick(wrong, right)).toBe(right);
+            const guest = {
+                ...wrong,
+                artists: ["The Harbors", "The Lanterns"],
+            };
+            expect(pick(guest)).toBe(guest);
+            expect(
+                privateService.selectBestCandidate(
+                    { ...track, isrc: "ZZAAA2600001" } as never,
+                    [{ ...wrong, isrc: "ZZAAA2600001" }] as never,
+                ),
+            ).not.toBeNull();
+        });
+
+        it("reads the artist as written and not as searched", async () => {
+            const song = {
+                id: 7,
+                title: "Glass Tide",
+                artist: "Dex Orlo",
+                duration: 200,
+            };
+            mockClient.post.mockResolvedValueOnce({ data: { tracks: [song] } });
+
+            await expect(
+                tidalStreamingService.findMatchForTrack(
+                    "u1",
+                    "Mira Holt (feat. Dex Orlo)",
+                    "Glass Tide",
+                    undefined,
+                    200,
+                ),
+            ).resolves.toMatchObject({ id: 7 });
+        });
+
         it("selects the best candidate only when thresholds are satisfied", () => {
             const scoreSpy = jest
                 .spyOn(privateService, "scoreCandidate")

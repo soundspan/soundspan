@@ -888,6 +888,7 @@ class PlaylistImportService {
                 id: true,
                 title: true,
                 duration: true,
+                isrc: true,
                 filePath: true,
                 album: {
                     select: {
@@ -906,6 +907,7 @@ class PlaylistImportService {
                           id: track.id,
                           title: track.title,
                           duration: track.duration,
+                          isrc: track.isrc,
                           albumTitle: track.album.title,
                           artistName: track.album.artist.name,
                           filePath: track.filePath,

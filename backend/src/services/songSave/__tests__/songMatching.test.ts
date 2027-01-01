@@ -1,5 +1,5 @@
+import { artistNames } from "../../../utils/artistNormalization";
 import {
-    artistNames,
     isSameRecording,
     type LibrarySong,
     matchLibrarySongs,

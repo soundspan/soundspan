@@ -24,6 +24,7 @@ import http from "node:http";
 import https from "node:https";
 import type { z } from "zod";
 import { config } from "../config";
+import { canBeSameArtist } from "../utils/artistCredit";
 import { asPlainObject } from "../utils/plainObject";
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
@@ -841,10 +842,36 @@ class TidalStreamingService {
         return score;
     }
 
+    private isPossibleArtist(track: TidalMatchInput, candidate: any): boolean {
+        const artists = [candidate?.artist, candidate?.artists].flat();
+        return canBeSameArtist(
+            {
+                artist: track.artist,
+                titles: [track.title],
+                duration: this.normaliseDurationSeconds(track.duration),
+                isrc: track.isrc,
+            },
+            {
+                artist: artists.filter((name) => typeof name === "string"),
+                titles: [String(candidate?.title ?? "")],
+                duration: this.normaliseDurationSeconds(candidate?.duration),
+                isrc: candidate?.isrc,
+            },
+        );
+    }
+
+    /**
+     * Choose the best result. `credited` is the track with its artist as
+     * written, because the search text drops guests.
+     */
     private selectBestCandidate(
         track: TidalMatchInput,
-        candidates: any[],
+        found: any[],
+        credited: TidalMatchInput = track,
     ): any | null {
+        const candidates = found.filter((candidate) =>
+            this.isPossibleArtist(credited, candidate),
+        );
         if (!candidates.length) return null;
 
         // Scoring drops square brackets, which can name a version.
@@ -933,16 +960,12 @@ class TidalStreamingService {
 
             const results = await this.search(userId, query);
             if (!results?.tracks?.length) return null;
+            // The search text has no version, but the choice needs it.
+            const source = { artist, title, albumTitle, duration, isrc };
             const match = this.selectBestCandidate(
-                {
-                    artist: cleanArtist,
-                    // The search text has no version, but the choice needs it.
-                    title,
-                    albumTitle,
-                    duration,
-                    isrc,
-                },
+                { ...source, artist: cleanArtist },
                 results.tracks,
+                source,
             );
             return match ? this.toMatchResult(match) : null;
         } catch (err) {

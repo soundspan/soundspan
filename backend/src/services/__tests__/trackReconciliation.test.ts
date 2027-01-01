@@ -546,7 +546,7 @@ describe("TrackReconciliationService", () => {
                     },
                     trackYtMusic: {
                         title: "YT Title",
-                        artist: "YT Artist",
+                        artist: "Tidal Artist",
                         album: "Album",
                         duration: 200,
                     },
@@ -1034,6 +1034,57 @@ describe("TrackReconciliationService", () => {
                 expect(mockPrisma.userSettings.findMany).not.toHaveBeenCalled();
             },
         );
+
+        it.each([
+            ["the new name fits only the YouTube song", "Dex Orlo", "Dex Orlo"],
+            ["the stored name is another artist", "Unknown", "The Harbors"],
+        ])("does not join a TIDAL song when %s", async (_, found, stored) => {
+            mockPrisma.trackMapping.findMany.mockResolvedValueOnce([
+                {
+                    id: "yt-only-guest",
+                    trackId: "local-guest",
+                    trackYtMusicId: "yt-guest",
+                    confidence: 0.85,
+                    track: {
+                        title: "Glass Tide",
+                        duration: 200,
+                        isrc: null,
+                        album: { artist: { name: "Mira Holt" } },
+                    },
+                    trackYtMusic: {
+                        title: "Glass Tide",
+                        artist: "Mira Holt & Dex Orlo",
+                        album: "Shorelines",
+                        duration: 200,
+                    },
+                },
+            ]);
+            mockPrisma.userSettings.findMany.mockResolvedValueOnce([
+                { userId: "tidal-user-1", tidalOAuthJson: "{}" },
+            ]);
+            (
+                tidalStreamingService.restoreOAuth as jest.Mock
+            ).mockResolvedValueOnce(true);
+            (
+                tidalStreamingService.findMatchesForAlbum as jest.Mock
+            ).mockResolvedValueOnce([
+                {
+                    id: 77,
+                    title: "Glass Tide",
+                    artist: found,
+                    duration: 200,
+                },
+            ]);
+            const upsert = jest
+                .spyOn(trackMappingService, "upsertTrackTidal")
+                .mockResolvedValue({ id: "tidal-77", artist: stored } as never);
+
+            await expect(
+                trackReconciliationService.reconcileYoutubeToTidal(),
+            ).resolves.toEqual({ processed: 1, upgraded: 0, skipped: 1 });
+            expect(mockPrisma.trackMapping.update).not.toHaveBeenCalled();
+            upsert.mockRestore();
+        });
 
         it("upgrades YT-only mapping when TIDAL match is found", async () => {
             mockPrisma.trackMapping.findMany.mockResolvedValueOnce([
