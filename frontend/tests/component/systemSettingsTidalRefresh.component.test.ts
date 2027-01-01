@@ -193,6 +193,10 @@ test("a switched Audiobookshelf is sent without the server, key and user", async
 
     assert.equal(await save(), true);
     assert.deepEqual(sentAudiobookshelf(), {});
+
+    await edit({ audiobookshelfEnabled: true });
+    assert.equal(await save(), true);
+    assert.deepEqual(sentAudiobookshelf(), { audiobookshelfEnabled: true });
 });
 
 test("without a stored Audiobookshelf key, a save sends only what this admin edited", async (t) => {
