@@ -68,7 +68,10 @@ async function getLyricsWithRouteTimeout(
  *     description: |
  *       Retrieves synced (LRC format) or plain lyrics for a track.
  *       Uses a waterfall strategy: DB cache → embedded file tags → LRCLIB API.
- *       Results are cached in the database for subsequent requests.
+ *       Lyrics are cached in the database for subsequent requests. For library
+ *       tracks, a miss is cached for 30 days, but the file tags are still read.
+ *       When LRCLIB does not answer, the response is also `none`, but nothing is
+ *       cached and LRCLIB requests pause for a short time.
  *     tags: [Lyrics]
  *     security:
  *       - apiKeyAuth: []

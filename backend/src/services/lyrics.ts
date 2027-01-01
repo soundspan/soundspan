@@ -8,6 +8,7 @@ import { logger } from "../utils/logger";
 import { redisClient } from "../utils/redis";
 import { normalizeForFuzzyMatch } from "../utils/artistNormalization";
 import { BRAND_USER_AGENT } from "../config/brand";
+import { resolveMusicPath } from "./localTrackFile";
 
 const LRCLIB_BASE_URL = "https://lrclib.net/api";
 const LRCLIB_USER_AGENT = BRAND_USER_AGENT;
@@ -15,14 +16,17 @@ const EMBEDDED_LOOKUP_TIMEOUT_MS = 5000;
 const LRCLIB_LOOKUP_TIMEOUT_MS = 12000;
 // Lyrics are effectively immutable for our usage; cache aggressively.
 const EXTERNAL_LYRICS_CACHE_TTL_SECONDS = 365 * 24 * 60 * 60;
-const EXTERNAL_LYRICS_MISS_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60;
+// A miss expires, because LRCLIB grows. Stored and external misses use the same limit.
+const LYRICS_MISS_TTL_SECONDS = 30 * 24 * 60 * 60;
 const LRCLIB_MAX_CONCURRENCY = 2;
 const LRCLIB_MIN_REQUEST_INTERVAL_MS = 250;
 const LRCLIB_BACKOFF_KEY = "lyrics:lrclib:backoff_until";
 const LRCLIB_DEFAULT_429_BACKOFF_SECONDS = 120;
-const LRCLIB_DEFAULT_5XX_BACKOFF_SECONDS = 30;
+const LRCLIB_DEFAULT_FAILURE_BACKOFF_SECONDS = 30;
 const LRCLIB_MAX_BACKOFF_SECONDS = 15 * 60;
 
+// Used when Redis rejects the shared backoff, so that this process still pauses.
+let lrclibLocalBackoffUntil = 0;
 let lrclibActiveRequests = 0;
 let lrclibNextDispatchAt = 0;
 let lrclibDispatchTimer: NodeJS.Timeout | null = null;
@@ -51,11 +55,33 @@ interface LyricsPayload {
     plainLyrics: string | null;
 }
 
+/** "unavailable" means that LRCLIB gave no answer. It says nothing about the song. */
+type LrclibOutcome =
+    | { status: "found"; lyrics: LyricsPayload }
+    | { status: "not-found" }
+    | { status: "unavailable" };
+
+const LRCLIB_NOT_FOUND: LrclibOutcome = { status: "not-found" };
+const LRCLIB_UNAVAILABLE: LrclibOutcome = { status: "unavailable" };
+
 export interface LyricsLookupContext {
     artistName?: string;
     trackName?: string;
     albumName?: string;
     duration?: number;
+}
+
+function toLyricsResult(payload: LyricsPayload, source: string): LyricsResult {
+    return {
+        syncedLyrics: payload.syncedLyrics,
+        plainLyrics: payload.plainLyrics,
+        source,
+        synced: !!payload.syncedLyrics,
+    };
+}
+
+function noLyricsResult(): LyricsResult {
+    return toLyricsResult({ syncedLyrics: null, plainLyrics: null }, "none");
 }
 
 function withTimeout<T>(
@@ -205,7 +231,7 @@ async function cacheExternalLyricsResult(
     try {
         const ttlSeconds =
             result.source === "none"
-                ? EXTERNAL_LYRICS_MISS_CACHE_TTL_SECONDS
+                ? LYRICS_MISS_TTL_SECONDS
                 : EXTERNAL_LYRICS_CACHE_TTL_SECONDS;
         await redisClient.setEx(cacheKey, ttlSeconds, JSON.stringify(result));
     } catch (error) {
@@ -266,13 +292,12 @@ function parseRetryAfterSeconds(value: unknown): number | null {
 async function getLrclibBackoffUntilMs(): Promise<number> {
     try {
         const value = await redisClient.get(LRCLIB_BACKOFF_KEY);
-        if (!value) return 0;
         const parsed = Number(value);
-        if (!Number.isFinite(parsed) || parsed <= 0) return 0;
-        return parsed;
+        if (!Number.isFinite(parsed)) return lrclibLocalBackoffUntil;
+        return Math.max(parsed, lrclibLocalBackoffUntil);
     } catch (error) {
         logger.warn(`[Lyrics] Failed to read LRCLIB backoff state: ${error}`);
-        return 0;
+        return lrclibLocalBackoffUntil;
     }
 }
 
@@ -300,6 +325,7 @@ async function setLrclibBackoff(
             `[Lyrics] LRCLIB backoff enabled for ${clamped}s (${reason})`,
         );
     } catch (error) {
+        lrclibLocalBackoffUntil = backoffUntil;
         logger.warn(`[Lyrics] Failed to set LRCLIB backoff state: ${error}`);
     }
 }
@@ -312,6 +338,14 @@ async function shouldSkipLrclibRequest(requestLabel: string): Promise<boolean> {
         `[Lyrics] Skipping LRCLIB request during backoff for ${requestLabel}`,
     );
     return true;
+}
+
+/**
+ * LRCLIB answers 404 for an unknown song and 400 for a request that it cannot
+ * serve, such as a duration above one hour. Both are about the song only.
+ */
+function isLrclibMissStatus(status: unknown): boolean {
+    return status === 404 || status === 400;
 }
 
 async function applyLrclibBackoffForError(
@@ -330,10 +364,10 @@ async function applyLrclibBackoffForError(
         return;
     }
 
-    if (status >= 500 && status < 600) {
+    if (!isLrclibMissStatus(status)) {
         await setLrclibBackoff(
-            LRCLIB_DEFAULT_5XX_BACKOFF_SECONDS,
-            `${status} on ${requestLabel}`,
+            LRCLIB_DEFAULT_FAILURE_BACKOFF_SECONDS,
+            `${status ?? error?.code ?? "no response"} on ${requestLabel}`,
         );
     }
 }
@@ -384,6 +418,7 @@ async function acquireLrclibPermit(): Promise<() => void> {
     };
 }
 
+/** Returns null when LRCLIB is paused. A failed request starts a pause. */
 async function runLrclibRequest<T>(
     requestLabel: string,
     request: () => Promise<T>,
@@ -394,7 +429,14 @@ async function runLrclibRequest<T>(
 
     const release = await acquireLrclibPermit();
     try {
+        // Another request can start the pause while this one waits for its turn.
+        if (await shouldSkipLrclibRequest(requestLabel)) {
+            return null;
+        }
         return await request();
+    } catch (error) {
+        await applyLrclibBackoffForError(error, requestLabel);
+        throw error;
     } finally {
         release();
     }
@@ -405,7 +447,8 @@ async function resolveFromLrclib(
     trackName: string,
     duration?: number,
     albumName?: string,
-): Promise<LyricsPayload | null> {
+): Promise<LrclibOutcome> {
+    let unavailable = false;
     const durationCandidates = buildLrclibDurationCandidates(duration);
     if (durationCandidates.length > 0) {
         for (const candidateDuration of durationCandidates) {
@@ -415,9 +458,8 @@ async function resolveFromLrclib(
                 candidateDuration,
             );
 
-            if (result && (result.syncedLyrics || result.plainLyrics)) {
-                return result;
-            }
+            if (result.status === "found") return result;
+            if (result.status === "unavailable") unavailable = true;
         }
     } else {
         logger.debug(
@@ -426,11 +468,38 @@ async function resolveFromLrclib(
     }
 
     const search = await searchFromLrclib(artistName, trackName, albumName);
-    if (search && (search.syncedLyrics || search.plainLyrics)) {
-        return search;
-    }
+    if (search.status === "found") return search;
 
-    return null;
+    // Only a complete lookup can prove that LRCLIB does not have the lyrics.
+    return unavailable ? LRCLIB_UNAVAILABLE : search;
+}
+
+/** Looks up LRCLIB within the total time limit. A timeout starts a pause. */
+async function lookupLrclib(
+    context: LyricsLookupContext & { artistName: string; trackName: string },
+    logLabel: string,
+): Promise<LrclibOutcome> {
+    return withTimeout(
+        () =>
+            resolveFromLrclib(
+                context.artistName,
+                context.trackName,
+                context.duration,
+                context.albumName,
+            ),
+        LRCLIB_LOOKUP_TIMEOUT_MS,
+        () => {
+            logger.warn(
+                `[Lyrics] LRCLIB lookup timed out for ${logLabel} after ${LRCLIB_LOOKUP_TIMEOUT_MS}ms`,
+            );
+            // The listener does not wait for Redis. The function handles its errors.
+            void setLrclibBackoff(
+                LRCLIB_DEFAULT_FAILURE_BACKOFF_SECONDS,
+                `timeout on ${logLabel}`,
+            );
+            return LRCLIB_UNAVAILABLE;
+        },
+    );
 }
 
 async function getExternalLyrics(
@@ -440,14 +509,7 @@ async function getExternalLyrics(
     const artistName = context.artistName?.trim();
     const trackName = context.trackName?.trim();
 
-    if (!artistName || !trackName) {
-        return {
-            syncedLyrics: null,
-            plainLyrics: null,
-            source: "none",
-            synced: false,
-        };
-    }
+    if (!artistName || !trackName) return noLyricsResult();
 
     const cacheKey = buildExternalLyricsCacheKey(context);
     const cached = await getExternalLyricsFromCache(cacheKey);
@@ -458,36 +520,16 @@ async function getExternalLyrics(
         return cached;
     }
 
-    const lrclib = await withTimeout(
-        () =>
-            resolveFromLrclib(
-                artistName,
-                trackName,
-                context.duration,
-                context.albumName,
-            ),
-        LRCLIB_LOOKUP_TIMEOUT_MS,
-        () => {
-            logger.warn(
-                `[Lyrics] LRCLIB lookup timed out for ${logLabel} (${artistName} - ${trackName}) after ${LRCLIB_LOOKUP_TIMEOUT_MS}ms`,
-            );
-            return null;
-        },
+    const outcome = await lookupLrclib(
+        { ...context, artistName, trackName },
+        `${logLabel} (${artistName} - ${trackName})`,
     );
-    const result: LyricsResult = lrclib
-        ? {
-              syncedLyrics: lrclib.syncedLyrics,
-              plainLyrics: lrclib.plainLyrics,
-              source: "lrclib",
-              synced: !!lrclib.syncedLyrics,
-          }
-        : {
-              syncedLyrics: null,
-              plainLyrics: null,
-              source: "none",
-              synced: false,
-          };
+    if (outcome.status === "unavailable") return noLyricsResult();
 
+    const result =
+        outcome.status === "found"
+            ? toLyricsResult(outcome.lyrics, "lrclib")
+            : noLyricsResult();
     await cacheExternalLyricsResult(cacheKey, result);
     return result;
 }
@@ -496,37 +538,45 @@ async function searchFromLrclib(
     artistName: string,
     trackName: string,
     albumName?: string,
-): Promise<LyricsPayload | null> {
+): Promise<LrclibOutcome> {
     const requestLabel = `search "${trackName}" by "${artistName}"`;
     try {
-        const response = await runLrclibRequest(requestLabel, () =>
-            axios.get<LrclibResponse[]>(`${LRCLIB_BASE_URL}/search`, {
-                params: {
-                    artist_name: artistName,
-                    track_name: trackName,
-                    ...(albumName ? { album_name: albumName } : {}),
+        const response = await runLrclibRequest(requestLabel, async () => {
+            const answer = await axios.get<LrclibResponse[]>(
+                `${LRCLIB_BASE_URL}/search`,
+                {
+                    params: {
+                        artist_name: artistName,
+                        track_name: trackName,
+                        ...(albumName ? { album_name: albumName } : {}),
+                    },
+                    headers: {
+                        "User-Agent": LRCLIB_USER_AGENT,
+                    },
+                    timeout: 10000,
                 },
-                headers: {
-                    "User-Agent": LRCLIB_USER_AGENT,
-                },
-                timeout: 10000,
-            }),
-        );
-        if (!response) return null;
+            );
+            // A proxy can answer 200 with an error page. That is not an empty result.
+            if (!Array.isArray(answer.data)) {
+                throw new Error("unexpected response format");
+            }
+            return answer;
+        });
+        if (!response) return LRCLIB_UNAVAILABLE;
 
-        const candidates = Array.isArray(response.data) ? response.data : [];
+        const candidates = response.data;
         if (candidates.length === 0) {
             logger.debug(
                 `[Lyrics] No LRCLIB search results for "${trackName}" by "${artistName}"`,
             );
-            return null;
+            return LRCLIB_NOT_FOUND;
         }
 
         const withLyrics = candidates.filter(
             (candidate) => candidate?.syncedLyrics || candidate?.plainLyrics,
         );
         if (withLyrics.length === 0) {
-            return null;
+            return LRCLIB_NOT_FOUND;
         }
 
         const best = withLyrics
@@ -542,26 +592,28 @@ async function searchFromLrclib(
             .sort((a, b) => b.score - a.score)[0]?.candidate;
 
         if (!best) {
-            return null;
+            return LRCLIB_NOT_FOUND;
         }
 
         return {
-            syncedLyrics: best.syncedLyrics || null,
-            plainLyrics: best.plainLyrics || null,
+            status: "found",
+            lyrics: {
+                syncedLyrics: best.syncedLyrics || null,
+                plainLyrics: best.plainLyrics || null,
+            },
         };
     } catch (error: any) {
-        await applyLrclibBackoffForError(error, requestLabel);
-        if (error?.response?.status === 404) {
+        if (isLrclibMissStatus(error?.response?.status)) {
             logger.debug(
                 `[Lyrics] No LRCLIB search match for "${trackName}" by "${artistName}"`,
             );
-            return null;
+            return LRCLIB_NOT_FOUND;
         }
 
         logger.warn(
             `[Lyrics] LRCLIB search failed for "${trackName}" by "${artistName}": ${error.message}`,
         );
-        return null;
+        return LRCLIB_UNAVAILABLE;
     }
 }
 
@@ -574,7 +626,7 @@ async function fetchFromLrclib(
     artistName: string,
     trackName: string,
     duration: number,
-): Promise<{ syncedLyrics: string | null; plainLyrics: string | null } | null> {
+): Promise<LrclibOutcome> {
     const requestLabel = `get "${trackName}" by "${artistName}" (${duration}s)`;
     try {
         const response = await runLrclibRequest(requestLabel, () =>
@@ -590,28 +642,26 @@ async function fetchFromLrclib(
                 timeout: 10000,
             }),
         );
-        if (!response) return null;
+        if (!response) return LRCLIB_UNAVAILABLE;
 
-        if (response.data) {
-            return {
-                syncedLyrics: response.data.syncedLyrics || null,
-                plainLyrics: response.data.plainLyrics || null,
-            };
+        const syncedLyrics = response.data?.syncedLyrics || null;
+        const plainLyrics = response.data?.plainLyrics || null;
+        if (syncedLyrics || plainLyrics) {
+            return { status: "found", lyrics: { syncedLyrics, plainLyrics } };
         }
-        return null;
+        return LRCLIB_NOT_FOUND;
     } catch (error: any) {
-        if (error?.response?.status === 404) {
+        if (isLrclibMissStatus(error?.response?.status)) {
             // No lyrics found — not an error
             logger.debug(
                 `[Lyrics] No lyrics found on LRCLIB for "${trackName}" by "${artistName}"`,
             );
-            return null;
+            return LRCLIB_NOT_FOUND;
         }
-        await applyLrclibBackoffForError(error, requestLabel);
         logger.warn(
             `[Lyrics] LRCLIB request failed for "${trackName}" by "${artistName}": ${error.message}`,
         );
-        return null;
+        return LRCLIB_UNAVAILABLE;
     }
 }
 
@@ -621,15 +671,23 @@ async function fetchFromLrclib(
  */
 async function extractEmbeddedLyrics(
     filePath: string,
-): Promise<{ syncedLyrics: string | null; plainLyrics: string | null } | null> {
+): Promise<LyricsPayload | null> {
+    const absolutePath = resolveMusicPath(filePath);
+    if (!absolutePath) {
+        logger.warn(
+            `[Lyrics] Ignored a file outside the music folder: "${filePath}"`,
+        );
+        return null;
+    }
+
     try {
         const fs = await import("fs");
-        if (!fs.existsSync(filePath)) {
+        if (!fs.existsSync(absolutePath)) {
             return null;
         }
 
-        const { parseFile } = await import("music-metadata");
-        const metadata = await parseFile(filePath, {
+        const { lyricsToLrc, parseFile } = await import("music-metadata");
+        const metadata = await parseFile(absolutePath, {
             duration: false,
             skipCovers: true,
         });
@@ -640,32 +698,16 @@ async function extractEmbeddedLyrics(
         if (lyricsTag && lyricsTag.length > 0) {
             const entry = lyricsTag[0];
 
-            // Check for synchronized lyrics (SYLT) with timestamp data
-            if (entry.syncText && entry.syncText.length > 0) {
-                // Convert syncText entries to LRC format for consistent frontend rendering
-                const lrcLines = entry.syncText
-                    .filter((line) => line.text && line.text.trim())
-                    .map((line) => {
-                        const ms = line.timestamp || 0;
-                        const mins = Math.floor(ms / 60000);
-                        const secs = Math.floor((ms % 60000) / 1000);
-                        const centis = Math.floor((ms % 1000) / 10);
-                        return `[${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(centis).padStart(2, "0")}] ${line.text}`;
-                    });
-
-                if (lrcLines.length > 0) {
-                    return {
-                        syncedLyrics: lrcLines.join("\n"),
-                        plainLyrics: entry.syncText
-                            .map((l) => l.text)
-                            .join("\n"),
-                    };
-                }
+            // Synchronized lyrics (SYLT, or LRC text in any lyrics tag)
+            const lrc = entry.syncText?.length ? lyricsToLrc(entry) : undefined;
+            const lrcText = lrc?.replace(/^\[\d+:\d{2}\.\d{3}\]/gm, "");
+            if (lrc && lrcText?.trim()) {
+                return { syncedLyrics: lrc, plainLyrics: lrcText };
             }
 
             // Fall back to unsynchronized text (USLT / Vorbis LYRICS / MP4 ©lyr)
             const lyricsText = entry.text;
-            if (lyricsText) {
+            if (lyricsText?.trim()) {
                 // Check if the text is already in LRC format
                 const isLrc = /\[\d{2}:\d{2}[.:]\d{2,3}\]/.test(lyricsText);
 
@@ -685,37 +727,78 @@ async function extractEmbeddedLyrics(
     }
 }
 
+function isLyricsMissExpired(updatedAt: Date): boolean {
+    return Date.now() - updatedAt.getTime() >= LYRICS_MISS_TTL_SECONDS * 1000;
+}
+
+/** Reads the lyrics tags of a local file and stores them. */
+async function resolveEmbeddedLyrics(
+    trackId: string,
+    filePath: string,
+): Promise<LyricsResult | null> {
+    const embedded = await withTimeout(
+        () => extractEmbeddedLyrics(filePath),
+        EMBEDDED_LOOKUP_TIMEOUT_MS,
+        () => {
+            logger.warn(
+                `[Lyrics] Embedded lyrics lookup timed out for track "${trackId}" after ${EMBEDDED_LOOKUP_TIMEOUT_MS}ms`,
+            );
+            return null;
+        },
+    );
+    if (!embedded) return null;
+
+    await cacheLyrics(trackId, "embedded", embedded);
+    return toLyricsResult(embedded, "embedded");
+}
+
+/** Asks LRCLIB for a library track. Stores an answer, but never a failure. */
+async function resolveLrclibLyrics(
+    trackId: string,
+    context: LyricsLookupContext & { artistName: string; trackName: string },
+): Promise<LyricsResult> {
+    const outcome = await lookupLrclib(context, `track "${trackId}"`);
+    if (outcome.status === "unavailable") return noLyricsResult();
+
+    if (outcome.status === "found") {
+        await cacheLyrics(trackId, "lrclib", outcome.lyrics);
+        return toLyricsResult(outcome.lyrics, "lrclib");
+    }
+
+    await cacheLyrics(trackId, "none", {
+        syncedLyrics: null,
+        plainLyrics: null,
+    });
+    return noLyricsResult();
+}
+
 /**
  * Get lyrics for a track using waterfall strategy:
- * 1. Check DB cache
- * 2. Try embedded lyrics from file tags (local files only)
- * 3. Fetch from LRCLIB API
- * 4. Cache result in DB
+ * 1. Use stored lyrics from the DB
+ * 2. Try embedded lyrics from file tags (local files only), also after a stored miss
+ * 3. Fetch from LRCLIB API, unless a stored miss is still valid
+ * 4. Store lyrics and real misses in the DB, but never an LRCLIB failure
  */
 export async function getLyrics(
     trackId: string,
     lookupContext?: LyricsLookupContext,
 ): Promise<LyricsResult> {
     const startedAt = Date.now();
+    const logResult = (result: LyricsResult, origin: string) => {
+        logger.debug(
+            `[Lyrics] ${origin} for track "${trackId}" source=${result.source} (${Date.now() - startedAt}ms)`,
+        );
+        return result;
+    };
 
-    // 1. Check DB cache
-    const cached = await prisma.trackLyrics.findUnique({
+    const stored = await prisma.trackLyrics.findUnique({
         where: { trackId },
     });
-
-    if (cached) {
-        logger.debug(
-            `[Lyrics] Cache hit for track "${trackId}" (${Date.now() - startedAt}ms)`,
-        );
-        return {
-            syncedLyrics: cached.syncedLyrics,
-            plainLyrics: cached.plainLyrics,
-            source: cached.source,
-            synced: !!cached.syncedLyrics,
-        };
+    if (stored && stored.source !== "none") {
+        return logResult(toLyricsResult(stored, stored.source), "Cache hit");
     }
+    const hasValidMiss = !!stored && !isLyricsMissExpired(stored.updatedAt);
 
-    // 2. Fetch the track info for the lookup
     const track = await prisma.track.findUnique({
         where: {
             id: trackId,
@@ -731,100 +814,32 @@ export async function getLyrics(
         },
     });
 
+    if (track?.origin === "LOCAL" && track.filePath) {
+        const embedded = await resolveEmbeddedLyrics(trackId, track.filePath);
+        if (embedded) return logResult(embedded, "Embedded tags");
+    }
+
+    if (hasValidMiss) return logResult(noLyricsResult(), "Stored miss");
+
     if (!track) {
         const external = await getExternalLyrics(
             lookupContext || {},
             `track "${trackId}"`,
         );
-        logger.debug(
-            `[Lyrics] External lookup for track "${trackId}" source=${external.source} (${Date.now() - startedAt}ms)`,
-        );
-        return external;
+        return logResult(external, "External lookup");
     }
 
-    const artistName =
-        track.album.artist.name || lookupContext?.artistName || "";
-    const trackName =
-        track.displayTitle || track.title || lookupContext?.trackName || "";
-    const albumName = track.album.title || lookupContext?.albumName;
-    const trackDuration =
-        typeof track.duration === "number" && track.duration > 0
-            ? track.duration
-            : lookupContext?.duration;
-
-    // 3. Try embedded lyrics from file tags (local files only)
-    if (track.origin === "LOCAL" && track.filePath) {
-        const embedded = await withTimeout(
-            () => extractEmbeddedLyrics(track.filePath as string),
-            EMBEDDED_LOOKUP_TIMEOUT_MS,
-            () => {
-                logger.warn(
-                    `[Lyrics] Embedded lyrics lookup timed out for track "${trackId}" after ${EMBEDDED_LOOKUP_TIMEOUT_MS}ms`,
-                );
-                return null;
-            },
-        );
-        if (embedded && (embedded.syncedLyrics || embedded.plainLyrics)) {
-            // Cache it
-            await cacheLyrics(trackId, "embedded", embedded);
-
-            logger.debug(
-                `[Lyrics] Resolved from embedded tags for track "${trackId}" (${Date.now() - startedAt}ms)`,
-            );
-
-            return {
-                syncedLyrics: embedded.syncedLyrics,
-                plainLyrics: embedded.plainLyrics,
-                source: "embedded",
-                synced: !!embedded.syncedLyrics,
-            };
-        }
-    }
-
-    // 4. Fetch from LRCLIB
-    const lrclib = await withTimeout(
-        () =>
-            resolveFromLrclib(artistName, trackName, trackDuration, albumName),
-        LRCLIB_LOOKUP_TIMEOUT_MS,
-        () => {
-            logger.warn(
-                `[Lyrics] LRCLIB lookup timed out for track "${trackId}" after ${LRCLIB_LOOKUP_TIMEOUT_MS}ms`,
-            );
-            return null;
-        },
-    );
-    if (lrclib && (lrclib.syncedLyrics || lrclib.plainLyrics)) {
-        // Cache it
-        await cacheLyrics(trackId, "lrclib", lrclib);
-
-        logger.debug(
-            `[Lyrics] Resolved from LRCLIB for track "${trackId}" (${Date.now() - startedAt}ms)`,
-        );
-
-        return {
-            syncedLyrics: lrclib.syncedLyrics,
-            plainLyrics: lrclib.plainLyrics,
-            source: "lrclib",
-            synced: !!lrclib.syncedLyrics,
-        };
-    }
-
-    // 5. No lyrics found — cache the miss to avoid repeated lookups
-    await cacheLyrics(trackId, "none", {
-        syncedLyrics: null,
-        plainLyrics: null,
+    const result = await resolveLrclibLyrics(trackId, {
+        artistName: track.album.artist.name || lookupContext?.artistName || "",
+        trackName:
+            track.displayTitle || track.title || lookupContext?.trackName || "",
+        albumName: track.album.title || lookupContext?.albumName,
+        duration:
+            typeof track.duration === "number" && track.duration > 0
+                ? track.duration
+                : lookupContext?.duration,
     });
-
-    logger.debug(
-        `[Lyrics] No lyrics found for track "${trackId}" (${Date.now() - startedAt}ms)`,
-    );
-
-    return {
-        syncedLyrics: null,
-        plainLyrics: null,
-        source: "none",
-        synced: false,
-    };
+    return logResult(result, "LRCLIB lookup");
 }
 
 /**

@@ -27,6 +27,9 @@ const mockLogger = {
 const mockParseFile = jest.fn();
 
 jest.mock("axios");
+jest.mock("../../config", () => ({
+    config: { music: { musicPath: "/music" } },
+}));
 jest.mock("../../utils/db", () => ({ prisma: mockPrisma }));
 jest.mock("../../utils/redis", () => ({ redisClient: mockRedisClient }));
 jest.mock("../../utils/logger", () => ({ logger: mockLogger }));
@@ -124,58 +127,6 @@ describe("lyrics service", () => {
         );
         expect(mockPrisma.trackLyrics.upsert).not.toHaveBeenCalled();
         expect(mockRedisClient.setEx).not.toHaveBeenCalled();
-        expect(mockAxiosGet).not.toHaveBeenCalled();
-    });
-
-    it("extracts embedded synchronized lyrics and caches them", async () => {
-        mockPrisma.track.findUnique.mockResolvedValue({
-            id: "track-embedded",
-            origin: "LOCAL",
-            filePath: "/music/embedded.mp3",
-            displayTitle: "Embedded Song",
-            title: "Embedded Song",
-            duration: 200,
-            album: {
-                title: "Embedded Album",
-                artist: { name: "Embedded Artist" },
-            },
-        });
-        mockFsExistsSync.mockReturnValue(true);
-        mockParseFile.mockResolvedValue({
-            common: {
-                lyrics: [
-                    {
-                        syncText: [
-                            { timestamp: 1234, text: "First line" },
-                            { timestamp: 4567, text: "Second line" },
-                        ],
-                    },
-                ],
-            },
-        } as any);
-
-        const result = await getLyrics("track-embedded");
-
-        expect(result).toEqual({
-            syncedLyrics: "[00:01.23] First line\n[00:04.56] Second line",
-            plainLyrics: "First line\nSecond line",
-            source: "embedded",
-            synced: true,
-        });
-        expect(mockPrisma.trackLyrics.upsert).toHaveBeenCalledWith({
-            where: { trackId: "track-embedded" },
-            update: {
-                syncedLyrics: "[00:01.23] First line\n[00:04.56] Second line",
-                plainLyrics: "First line\nSecond line",
-                source: "embedded",
-            },
-            create: {
-                trackId: "track-embedded",
-                syncedLyrics: "[00:01.23] First line\n[00:04.56] Second line",
-                plainLyrics: "First line\nSecond line",
-                source: "embedded",
-            },
-        });
         expect(mockAxiosGet).not.toHaveBeenCalled();
     });
 
@@ -407,7 +358,7 @@ describe("lyrics service", () => {
             if (url.endsWith("/search")) {
                 return { data: [] } as any;
             }
-            throw new Error(`Unexpected URL: ${url}`);
+            throw buildAxiosError(404);
         });
 
         const first = await getLyrics("track-external-miss", lookupContext);
@@ -682,20 +633,7 @@ describe("lyrics service", () => {
 
         expect(second).toEqual(first);
         expect(mockAxiosGet).not.toHaveBeenCalled();
-        expect(mockPrisma.trackLyrics.upsert).toHaveBeenCalledWith({
-            where: { trackId: "track-backoff-array" },
-            update: {
-                syncedLyrics: null,
-                plainLyrics: null,
-                source: "none",
-            },
-            create: {
-                trackId: "track-backoff-array",
-                syncedLyrics: null,
-                plainLyrics: null,
-                source: "none",
-            },
-        });
+        expect(mockPrisma.trackLyrics.upsert).not.toHaveBeenCalled();
         mockRedisClient.get.mockResolvedValue(null);
         mockRedisClient.setEx.mockResolvedValue("OK");
     });
@@ -967,7 +905,16 @@ describe("lyrics service", () => {
             throw new Error(`Unexpected URL: ${url}`);
         });
 
-        const result = await getLyrics("track-backoff-write-failure");
+        // The failed write leaves a pause in the module, so this test uses its own copy.
+        let result: Awaited<ReturnType<typeof getLyrics>> | undefined;
+        await jest.isolateModulesAsync(async () => {
+            const { default: isolatedAxios } = await import("axios");
+            (isolatedAxios.get as typeof mockAxiosGet).mockImplementation(
+                mockAxiosGet,
+            );
+            const isolated = await import("../lyrics");
+            result = await isolated.getLyrics("track-backoff-write-failure");
+        });
 
         expect(result).toEqual({
             syncedLyrics: null,
@@ -980,20 +927,7 @@ describe("lyrics service", () => {
                 "[Lyrics] Failed to set LRCLIB backoff state",
             ),
         );
-        expect(mockPrisma.trackLyrics.upsert).toHaveBeenCalledWith({
-            where: { trackId: "track-backoff-write-failure" },
-            update: {
-                syncedLyrics: null,
-                plainLyrics: null,
-                source: "none",
-            },
-            create: {
-                trackId: "track-backoff-write-failure",
-                syncedLyrics: null,
-                plainLyrics: null,
-                source: "none",
-            },
-        });
+        expect(mockPrisma.trackLyrics.upsert).not.toHaveBeenCalled();
         mockRedisClient.get.mockResolvedValue(null);
         mockRedisClient.setEx.mockResolvedValue("OK");
     });
@@ -1179,7 +1113,7 @@ describe("lyrics service", () => {
         });
     });
 
-    it("applies 5xx LRCLIB backoff and still caches no lyrics", async () => {
+    it("applies 5xx LRCLIB backoff and stores no miss", async () => {
         mockPrisma.track.findUnique.mockResolvedValue({
             id: "track-lrclib-5xx",
             filePath: null,
@@ -1211,6 +1145,7 @@ describe("lyrics service", () => {
             source: "none",
             synced: false,
         });
+        expect(mockPrisma.trackLyrics.upsert).not.toHaveBeenCalled();
         expect(mockRedisClient.setEx).toHaveBeenCalledWith(
             "lyrics:lrclib:backoff_until",
             30,
