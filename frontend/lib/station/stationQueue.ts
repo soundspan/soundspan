@@ -4,7 +4,10 @@
  * and no function here removes it.
  */
 import type { StationBatchRequest, StationTrackRef } from "@/lib/api/station";
-import { listUpcomingIndices } from "@/lib/audio/queue-advance-policy";
+import {
+    listUpcomingIndices,
+    splitPlayOrder,
+} from "@/lib/audio/queue-advance-policy";
 import type { Track } from "@/lib/audio-state-context";
 import {
     isEpisodeQueueItem,
@@ -58,23 +61,6 @@ export function claimTrack(track: TrackQueueItem): Track {
 /** Whether the queue is close to its end. */
 export function isRunningLow(position: QueuePosition): boolean {
     return listUpcomingIndices(position).length <= STATION_REFILL_THRESHOLD;
-}
-
-/** Queue positions in play order, split at the playing item. */
-function splitPlayOrder(position: QueuePosition) {
-    const upcoming = listUpcomingIndices(position);
-    const ahead = new Set(upcoming);
-    const { queue, currentIndex, isShuffle, shuffleIndices } = position;
-    const all =
-        isShuffle && shuffleIndices.length > 0
-            ? shuffleIndices
-            : queue.map((_item, index) => index);
-    return {
-        played: all.filter(
-            (index) => index !== currentIndex && !ahead.has(index),
-        ),
-        upcoming,
-    };
 }
 
 /** Remove queue positions. The playing item always stays. */

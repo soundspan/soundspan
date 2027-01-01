@@ -7,6 +7,8 @@
  * resolved item to the appropriate playback path based on `kind`.
  */
 
+import { moveItemInList } from "@/lib/queue-utils";
+
 /** Minimal structural shape of a queue entry the policy needs. */
 export interface QueueAdvancePolicyItem {
     /** "episode" for podcast episodes; missing/"track" means music track. */
@@ -82,28 +84,33 @@ function resolveShuffleIndex(
     return null;
 }
 
-/** Position in the shuffle order, or -1 when sequential order applies. */
+/**
+ * Position in the shuffle order, or -1 when sequential order applies. An order
+ * that does not cover the queue belongs to an earlier queue and does not count.
+ */
 function resolveShufflePosition({
+    queue,
     isShuffle,
     shuffleIndices,
     currentIndex,
-}: Pick<
+}: PlayOrderInput): number {
+    const isUsable = isShuffle && shuffleIndices.length === queue.length;
+    return isUsable ? shuffleIndices.indexOf(currentIndex) : -1;
+}
+
+/** The part of the player state that decides the play order. */
+export interface PlayOrderInput extends Pick<
     ResolveQueueAdvanceInput,
-    "isShuffle" | "shuffleIndices" | "currentIndex"
->): number {
-    return isShuffle ? shuffleIndices.indexOf(currentIndex) : -1;
+    "currentIndex" | "isShuffle" | "shuffleIndices"
+> {
+    queue: { readonly length: number };
 }
 
 /**
  * Lists the queue positions that Next still reaches, in play order. Follows the
  * same shuffle rule as {@link resolveQueueAdvance} and ignores repeat modes.
  */
-export function listUpcomingIndices(
-    input: Pick<
-        ResolveQueueAdvanceInput,
-        "queue" | "currentIndex" | "isShuffle" | "shuffleIndices"
-    >,
-): number[] {
+export function listUpcomingIndices(input: PlayOrderInput): number[] {
     const { queue, currentIndex, shuffleIndices } = input;
     const position = resolveShufflePosition(input);
     if (position >= 0) return shuffleIndices.slice(position + 1);
@@ -113,11 +120,49 @@ export function listUpcomingIndices(
     );
 }
 
+/** Splits the queue positions in play order at the playing item. */
+export function splitPlayOrder(input: PlayOrderInput): {
+    played: number[];
+    upcoming: number[];
+} {
+    const { currentIndex, shuffleIndices } = input;
+    const position = resolveShufflePosition(input);
+    return {
+        played:
+            position >= 0
+                ? shuffleIndices.slice(0, position)
+                : Array.from(
+                      { length: Math.max(0, currentIndex) },
+                      (_, index) => index,
+                  ),
+        upcoming: listUpcomingIndices(input),
+    };
+}
+
+/**
+ * Moves one upcoming item to the place of another in the shuffle order. Takes
+ * and returns queue positions. Returns null when list order applies, so that
+ * the caller moves the item in the queue itself.
+ */
+export function moveInShuffleOrder(
+    input: PlayOrderInput,
+    fromIndex: number,
+    toIndex: number,
+): number[] | null {
+    const position = resolveShufflePosition(input);
+    if (position < 0) return null;
+    const order = [...input.shuffleIndices];
+    const from = order.indexOf(fromIndex);
+    const to = order.indexOf(toIndex);
+    if (from <= position || to <= position) return order;
+    return moveItemInList(order, from, to);
+}
+
 /**
  * Resolves the next/previous item over a mixed queue of tracks and podcast
  * episodes. Shuffle follows the provided shuffle order (episodes stay in the
- * pool); when the shuffle order does not contain the current index it falls
- * back to sequential order so playback never dead-ends on a stale order.
+ * pool); when the shuffle order does not cover the queue it falls back to
+ * sequential order so playback never dead-ends on a stale order.
  */
 export function resolveQueueAdvance(
     input: ResolveQueueAdvanceInput,

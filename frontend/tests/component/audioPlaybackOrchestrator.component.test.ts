@@ -2027,6 +2027,46 @@ test("natural queue advance preserves autoplay intent across load-before-play or
     assert.equal(advanceDecisionFields?.shouldAutoPlayOnLoad, true);
 });
 
+/** Play one song of a shuffled queue from its start to its end. */
+const playShuffledSong = async (
+    currentIndex: number,
+    shuffleIndices: number[],
+): Promise<{ onStart: number; afterEnd: number }> => {
+    enableWindowMetrics();
+    mirrorMachineIntentToPlaybackState = true;
+    playbackState.isPlaying = true;
+    audioState.queue = ["a", "b", "c"].map((id) => makeTrack(`shuffled-${id}`));
+    audioState.currentIndex = currentIndex;
+    audioState.currentTrack = audioState.queue[currentIndex] as Track;
+    audioState.isShuffle = true;
+    audioState.shuffleIndices = shuffleIndices;
+
+    renderOrchestrator();
+    await flushAsync();
+    const onStart = controlCalls.startVibeMode;
+    engine.emit("load", { durationSec: 210 });
+    engine.emit("play");
+    await flushAsync();
+    engine.emit("end");
+    await flushAsync();
+    return { onStart, afterEnd: controlCalls.startVibeMode };
+};
+
+test("a shuffled queue keeps its unplayed songs when the last position plays early", async () => {
+    const requests = await playShuffledSong(2, [2, 0, 1]);
+
+    assert.deepEqual(requests, { onStart: 0, afterEnd: 0 });
+    assert.equal(controlCalls.next, 1);
+});
+
+test("Match Vibe continues from the end of the shuffle order in mid-queue", async () => {
+    const requests = await playShuffledSong(1, [2, 0, 1]);
+
+    // The failed request at the start is tried again when the song ends.
+    assert.deepEqual(requests, { onStart: 1, afterEnd: 2 });
+    assert.equal(controlCalls.next, 1);
+});
+
 test("manual paused load lands ready without autoplay", async () => {
     mirrorMachineIntentToPlaybackState = true;
     playbackState.isPlaying = false;
