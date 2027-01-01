@@ -46,11 +46,11 @@ def test_pool_crash_detection_rejects_ordinary_errors(loaded_analyzer: ModuleTyp
     assert loaded_analyzer.AnalysisWorker._is_pool_crash_error(ValueError("bad audio")) is False
 
 
-def test_consume_batch_results_requeues_unfinalized_tracks_after_pool_crash(
+def test_consume_batch_results_keeps_unfinalized_claims_after_pool_crash(
     loaded_analyzer: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cancel pending work, requeue unfinished tracks, and propagate pool failure."""
+    """Cancel pending work and propagate the failure, so that the songs can run alone."""
     successful: Future[tuple[str, str, dict[str, Any]]] = Future()
     successful.set_result(("track-a", "/music/a.flac", {"bpm": 120.0}))
     crashed: Future[tuple[str, str, dict[str, Any]]] = Future()
@@ -90,12 +90,7 @@ def test_consume_batch_results_requeues_unfinalized_tracks_after_pool_crash(
     assert finalized_track_ids == {"track-a"}
     assert counts == {"completed": 1, "failed": 0, "permanent_failed": 0}
     assert pending.cancelled() is True
-    assert requeues == [
-        (
-            [("track-b", "/music/b.flac"), ("track-c", "/music/c.flac")],
-            "Analyzer worker process crashed; re-queued for retry",
-        )
-    ]
+    assert requeues == []
 
 
 def test_consume_batch_results_records_retryable_ordinary_failure(
@@ -163,6 +158,25 @@ def test_requeue_tracks_resets_only_eligible_rows_without_retry_cost(
         )
     ]
     assert redis_client.queue_pipeline.execute_calls == 1
+
+
+@pytest.mark.parametrize("error_at", ["execute", "commit"])
+def test_a_failed_claim_renewal_keeps_the_claims(
+    loaded_analyzer: ModuleType,
+    error_at: str,
+) -> None:
+    """A short database problem must not stop the recovery of the healthy songs."""
+    database = (
+        FakeDatabaseConnection(fail_on_execute=1)
+        if error_at == "execute"
+        else FakeDatabaseConnection([[]], commit_error=RuntimeError("connection lost"))
+    )
+    worker = _build_worker(loaded_analyzer, database)
+    tracks = [("track-a", "/music/a.flac"), ("track-b", "/music/b.flac")]
+
+    assert worker._renew_claims(tracks) == tracks
+    assert database.rollback_calls == 1
+    assert database.cursor.closed is True
 
 
 def test_requeue_tracks_skips_redis_when_no_rows_are_eligible(

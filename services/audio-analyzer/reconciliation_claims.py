@@ -49,3 +49,23 @@ def claim_reconciliation_tracks(
     cursor.execute(_CLAIM_RECONCILIATION_TRACKS_SQL, (track_ids,))
     claimed_ids = {row["id"] for row in cursor.fetchall()}
     return [(track["id"], track["filePath"]) for track in tracks if track["id"] in claimed_ids]
+
+
+_RENEW_CLAIMS_SQL = """
+    UPDATE "Track"
+    SET "analysisStartedAt" = NOW(), "updatedAt" = NOW()
+    WHERE id = ANY(%s)
+    AND "analysisStatus" = 'processing'
+    RETURNING id
+"""
+
+
+def renew_claims(
+    cursor: _ReconciliationCursor, tracks: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Restart the age of claims in one statement, so that no other worker can take them."""
+    if not tracks:
+        return []
+    cursor.execute(_RENEW_CLAIMS_SQL, ([track_id for track_id, _ in tracks],))
+    held = {row["id"] for row in cursor.fetchall()}
+    return [track for track in tracks if track[0] in held]

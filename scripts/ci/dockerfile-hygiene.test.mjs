@@ -179,18 +179,18 @@ function execProbeReference(component, probeName) {
     )?.[1];
     if (!probe || !/^    exec:\s*$/m.test(probe)) return [];
 
-    const command = probe.match(
-        /^\s{6}command:\s*\[\s*(?:"([^"]+)"|'([^']+)'|([^,\]\s]+))/m,
-    );
+    const command = probe.match(/^\s{6}command:\s*(\[.*\])\s*$/m);
     assert.ok(
         command,
         `charts/soundspan/values.yaml: ${component.name}.${probeName} exec command must use an inline argv array`,
     );
+    const argv = JSON.parse(command[1]);
     return [
         {
             component: component.name,
             probeName,
-            binary: path.posix.basename(command[1] ?? command[2] ?? command[3]),
+            argv,
+            binary: path.posix.basename(argv[0]),
         },
     ];
 }
@@ -1293,4 +1293,61 @@ test("17. the model mirror downloads exactly the files in SHA256SUMS", () => {
         ["no checksum  extra.pb"],
         "a download without a checksum must not be skipped",
     );
+});
+
+// Runs a health command with a temporary folder in the place of /app.
+function runHealthCommand(argv, scriptSource) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "health-command-"));
+    try {
+        if (scriptSource !== undefined) {
+            fs.writeFileSync(
+                path.join(directory, "heartbeat.py"),
+                scriptSource,
+            );
+        }
+        const [binary, ...args] = argv.map((argument) =>
+            argument.replaceAll("/app/", `${directory}/`),
+        );
+        const result = childProcess.spawnSync(binary, args, {
+            encoding: "utf8",
+            timeout: 30_000,
+        });
+        assert.equal(result.error, undefined);
+        return result.status;
+    } finally {
+        fs.rmSync(directory, { recursive: true });
+    }
+}
+
+test("18. analyzer health commands report the result of the heartbeat script", () => {
+    const probes = execProbeReferences(
+        readRepoFile("charts/soundspan/values.yaml"),
+    ).filter((reference) => reference.component === "audioAnalyzer");
+    const imageCommand = readRepoFile("services/audio-analyzer/Dockerfile")
+        .replace(/\\\r?\n\s*/g, " ")
+        .match(/^HEALTHCHECK\s.*?\sCMD\s+(\[.*\])\s*$/m);
+    assert.deepEqual(
+        probes.map((probe) => probe.probeName),
+        probeNames,
+    );
+    assert.ok(imageCommand, "the analyzer image needs an exec health command");
+
+    const commands = [
+        ...probes.map((probe) => ({
+            name: probe.probeName,
+            argv: probe.argv,
+            // An older image has no script, and the probe must not restart it.
+            passesWithoutScript: true,
+        })),
+        {
+            name: "HEALTHCHECK",
+            argv: JSON.parse(imageCommand[1]),
+            passesWithoutScript: false,
+        },
+    ];
+    for (const { name, argv, passesWithoutScript } of commands) {
+        assert.equal(runHealthCommand(argv) === 0, passesWithoutScript, name);
+        assert.equal(runHealthCommand(argv, "raise SystemExit(0)"), 0, name);
+        assert.notEqual(runHealthCommand(argv, "raise SystemExit(1)"), 0, name);
+    }
 });
