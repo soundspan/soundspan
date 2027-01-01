@@ -4,6 +4,7 @@ import importlib.util
 import sys
 from collections.abc import Iterator
 from concurrent.futures import Future
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -233,6 +234,62 @@ def test_handle_batch_timeout_drains_requeues_and_fails_by_attempt_state(
     assert requeues[0][0] == [("pending", "/pending.flac")]
     assert "batch timeout" in requeues[0][1].lower()
     assert pending.cancelled() is True
+
+
+def test_a_crash_found_at_the_timeout_charges_no_song(
+    loaded_analyzer: tuple[ModuleType, list[tuple[Any, ...]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A crash breaks every future, so the timeout cannot tell which song caused it."""
+    module, _ = loaded_analyzer
+    crashed = Future()
+    crashed.set_exception(BrokenProcessPool("worker exited"))
+    running = Future()
+    assert running.set_running_or_notify_cancel() is True
+    worker = object.__new__(module.AnalysisWorker)
+    charged: list[str] = []
+    requeued: list[Any] = []
+    monkeypatch.setattr(
+        worker, "_save_failed", lambda track_id, *_a, **_k: charged.append(track_id)
+    )
+    monkeypatch.setattr(worker, "_requeue_tracks_for_retry", lambda *args: requeued.append(args))
+
+    with pytest.raises(BrokenProcessPool):
+        worker._handle_batch_timeout({running: ("a", "/a"), crashed: ("b", "/b")}, set())
+
+    assert charged == []
+    assert requeued == []
+
+
+def test_a_crash_during_the_timeout_accounting_charges_no_song(
+    loaded_analyzer: tuple[ModuleType, list[tuple[Any, ...]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The pool can break after the last song was found running."""
+    module, _ = loaded_analyzer
+    songs = {Future(): ("a", "/a"), Future(): ("b", "/b")}
+    for future in songs:
+        assert future.set_running_or_notify_cancel() is True
+    partition = module.partition_unfinished_tracks
+
+    def partition_then_crash(*args: Any) -> Any:
+        result = partition(*args)
+        for future in songs:
+            future.set_exception(BrokenProcessPool("worker exited"))
+        return result
+
+    worker = object.__new__(module.AnalysisWorker)
+    charged: list[str] = []
+    monkeypatch.setattr(module, "partition_unfinished_tracks", partition_then_crash)
+    monkeypatch.setattr(
+        worker, "_save_failed", lambda track_id, *_a, **_k: charged.append(track_id)
+    )
+    monkeypatch.setattr(worker, "_requeue_tracks_for_retry", lambda *_args: None)
+
+    with pytest.raises(BrokenProcessPool):
+        worker._handle_batch_timeout(songs, set())
+
+    assert charged == []
 
 
 def test_analyzer_source_does_not_use_deprecated_datetime_utcnow() -> None:

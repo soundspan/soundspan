@@ -23,6 +23,7 @@ from audio_paths import resolve_music_path
 from audio_probe import essentia_supports, probe_audio_stream
 from fingerprint_persistence import persist_fingerprint
 from fingerprinting import compute_fingerprint
+from heartbeat import heartbeat_limit, write_heartbeat
 from loudness import (
     ALBUM_LOUDNESS_LOCK_SQL,
     ALBUM_LOUDNESS_ROLLUP_SQL,
@@ -35,6 +36,7 @@ from loudness_backfill import (
     process_loudness_backfill_jobs,
 )
 from model_paths import MODEL_DIR, MODELS
+from process_pool import SoloAnalysis, raise_if_crashed, stop_pool
 
 from services.common.analyzer_env import (
     configure_thread_env,
@@ -103,7 +105,7 @@ import psycopg2
 import redis
 from database_connection import DatabaseConnection
 from psycopg2.extras import Json
-from reconciliation_claims import claim_reconciliation_tracks
+from reconciliation_claims import claim_reconciliation_tracks, renew_claims
 
 ESSENTIA_AVAILABLE = False
 try:
@@ -172,6 +174,11 @@ MAX_FILE_SIZE_MB = env_int("MAX_FILE_SIZE_MB", 500)
 # Hard timeout for an entire analysis batch. Never-started tracks are requeued
 # without retry cost; in-flight tracks fail non-permanently and consume one retry.
 BATCH_ANALYSIS_TIMEOUT_SECONDS = env_int("BATCH_ANALYSIS_TIMEOUT_SECONDS", 900)
+# An idle pool exits by itself within this time. After it, the processes are stopped.
+POOL_STOP_GRACE_SECONDS = 10
+HEARTBEAT_LIMIT_SECONDS = heartbeat_limit(
+    BATCH_ANALYSIS_TIMEOUT_SECONDS, LOUDNESS_MEASURE_TIMEOUT_SECONDS, REDIS_SOCKET_TIMEOUT
+)
 
 
 def _resolve_music_path(file_path: str) -> str | None:
@@ -1389,12 +1396,9 @@ class AnalysisWorker:
             max_workers=NUM_WORKERS, initializer=_init_worker_process
         )
 
-        # Gracefully shutdown old pool (wait for in-flight work)
+        # The pool is idle between batches, so a healthy one exits at once
         if old_executor:
-            try:
-                old_executor.shutdown(wait=True)
-            except Exception as e:
-                logger.warning(f"Error shutting down old pool: {e}")
+            stop_pool(old_executor, POOL_STOP_GRACE_SECONDS)
 
         logger.info(f"Worker pool resized to {NUM_WORKERS} workers")
 
@@ -1422,12 +1426,7 @@ class AnalysisWorker:
         """Lazily start or verify the process pool is running."""
         if self.pool_active and self.executor is not None:
             return
-        if self.executor is not None:
-            # Stale executor reference, clean it up
-            try:  # noqa: SIM105 -- stale-pool cleanup is best effort
-                self.executor.shutdown(wait=False)
-            except Exception:  # noqa: S110 -- stale-pool cleanup is best effort
-                pass
+        self._discard_pool()
         logger.info(f"Starting worker pool with {NUM_WORKERS} processes...")
         self.executor = ProcessPoolExecutor(
             max_workers=NUM_WORKERS, initializer=_init_worker_process
@@ -1435,17 +1434,18 @@ class AnalysisWorker:
         self.pool_active = True
         logger.info(f"Worker pool started ({NUM_WORKERS} workers)")
 
+    def _discard_pool(self, grace_seconds: float = 0) -> None:
+        """Stop the pool in bounded time. The next batch starts a new one."""
+        executor, self.executor, self.pool_active = self.executor, None, False
+        if executor is not None:
+            stop_pool(executor, grace_seconds)
+
     def _shutdown_pool(self):
         """Shut down the process pool to free memory during idle periods."""
         if not self.pool_active or self.executor is None:
             return
         logger.info("No pending work -- shutting down worker pool to free memory")
-        try:
-            self.executor.shutdown(wait=True)
-        except Exception as e:
-            logger.warning(f"Error during pool shutdown: {e}")
-        self.executor = None
-        self.pool_active = False
+        self._discard_pool(POOL_STOP_GRACE_SECONDS)
         gc.collect()
         # Force glibc to return pages retained by the Python worker processes.
         try:
@@ -1463,14 +1463,7 @@ class AnalysisWorker:
         """
         logger.warning("Recreating process pool due to broken workers...")
 
-        # Attempt graceful shutdown first
-        if self.executor:
-            try:
-                self.executor.shutdown(wait=False)
-            except Exception as e:
-                logger.warning(f"Error during executor shutdown: {e}")
-            self.executor = None
-            self.pool_active = False
+        self._discard_pool()
 
         # Small delay to allow cleanup
         time.sleep(2)
@@ -1550,6 +1543,26 @@ class AnalysisWorker:
                 )
             except Exception as e:
                 logger.error(f"Failed to push re-queued tracks back to Redis: {e}")
+
+    def _renew_claims(self, tracks: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """Restart the age of claims and return the ones that are still valid.
+
+        A failed renewal keeps the claims. They stay valid for a while, and the next
+        renewal repeats it.
+        """
+        try:
+            cursor = self.db.get_cursor()
+            try:
+                cursor.execute(_RECOVERY_TIMEOUTS_SQL)
+                held = renew_claims(cursor, tracks)
+                self.db.commit()
+                return held
+            finally:
+                cursor.close()
+        except Exception as error:
+            logger.warning("Failed to renew %s claim(s): %s", len(tracks), type(error).__name__)
+            self.db.rollback()
+            return tracks
 
     def _cleanup_stale_processing(self) -> None:
         """Release one page of abandoned claims without inferring audio results from vectors."""
@@ -1657,8 +1670,25 @@ class AnalysisWorker:
             self.consecutive_empty = 0
         time.sleep(BRPOP_TIMEOUT)
 
-    def start(self):
-        """Start processing jobs with BRPOP-driven event loop"""
+    def _beat(self) -> None:
+        """Tell the container health check that the main loop makes progress."""
+        try:
+            write_heartbeat(HEARTBEAT_LIMIT_SECONDS)
+        except OSError as error:
+            logger.warning("Failed to write the heartbeat file: %s", error)
+
+    def _publish_heartbeat(self) -> None:
+        """Record one main-loop turn for the health check and for the backend."""
+        self._beat()
+        try:  # noqa: SIM105 -- heartbeat failure must not stop analysis
+            # Intentionally wall-clock epoch ms for the Node backend.
+            self.redis.set("audio:worker:heartbeat", str(int(time.time() * 1000)))
+        except Exception:  # noqa: S110 -- heartbeat failure must not stop analysis
+            pass
+
+    @staticmethod
+    def _log_configuration() -> None:
+        """Log the effective settings at startup."""
         cpu_count = os.cpu_count() or 4
 
         logger.info("=" * 60)
@@ -1684,6 +1714,10 @@ class AnalysisWorker:
         logger.info("  AcoustID lookups: %s", "enabled" if ACOUSTID_API_KEY else "disabled")
         logger.info("  Worker pool: LAZY (starts on first job)")
 
+    def start(self):
+        """Start processing jobs with BRPOP-driven event loop"""
+        self._log_configuration()
+        self._beat()
         self.db.connect()
         self.running = True
 
@@ -1700,12 +1734,7 @@ class AnalysisWorker:
         try:
             while self.running:
                 try:
-                    # Publish heartbeat
-                    try:  # noqa: SIM105 -- heartbeat failure must not stop analysis
-                        # Intentionally wall-clock epoch ms for the Node backend.
-                        self.redis.set("audio:worker:heartbeat", str(int(time.time() * 1000)))
-                    except Exception:  # noqa: S110 -- heartbeat failure must not stop analysis
-                        pass
+                    self._publish_heartbeat()
 
                     # Check for control signals (pause/resume/stop/set_workers)
                     self._check_control_signals()
@@ -1800,10 +1829,11 @@ class AnalysisWorker:
         normal_jobs, loudness_jobs = partition_analysis_jobs(queued_jobs)
         if normal_jobs:
             self._process_tracks_parallel(normal_jobs)
+        self._beat()
         process_loudness_backfill_jobs(
             loudness_jobs,
             database=self.db,
-            release_reservations=self._release_queue_reservations,
+            release_reservations=self._finish_loudness_jobs,
             resolve_path=_resolve_music_path,
             max_file_size_mb=MAX_FILE_SIZE_MB,
             timeout_seconds=LOUDNESS_MEASURE_TIMEOUT_SECONDS,
@@ -1863,6 +1893,11 @@ class AnalysisWorker:
         except Exception as error:
             logger.warning(f"Failed to release audio queue reservations: {error}")
 
+    def _finish_loudness_jobs(self, tracks: list[tuple[str, str]]) -> None:
+        """Release finished loudness jobs and record the progress."""
+        self._beat()
+        self._release_queue_reservations(tracks)
+
     def _save_completed_future(self, future) -> tuple[str, int, int, int]:
         """Persist one completed future and return its outcome counters."""
         track_id, file_path, features = future.result()
@@ -1886,6 +1921,7 @@ class AnalysisWorker:
     def _consume_batch_results(self, futures, tracks, finalized_track_ids, counts):
         """Consume batch futures while preserving process-pool crash recovery."""
         for future in as_completed(futures, timeout=BATCH_ANALYSIS_TIMEOUT_SECONDS):
+            self._beat()
             try:
                 track_id, succeeded, retryable, permanent = self._save_completed_future(future)
                 finalized_track_ids.add(track_id)
@@ -1898,13 +1934,6 @@ class AnalysisWorker:
                     for other_future in futures:
                         if not other_future.done():
                             other_future.cancel()
-                    remaining_tracks = [
-                        track for track in tracks if track[0] not in finalized_track_ids
-                    ]
-                    self._requeue_tracks_for_retry(
-                        remaining_tracks,
-                        "Analyzer worker process crashed; re-queued for retry",
-                    )
                     raise BrokenProcessPool(str(e)) from e
 
                 track_info = futures[future]
@@ -1926,6 +1955,8 @@ class AnalysisWorker:
             finalized_track_ids,
         )
         futures_by_track_id = {track_info[0]: future for future, track_info in futures_map.items()}
+        # After a crash, no song of this batch may pay before the songs ran alone.
+        raise_if_crashed(futures_map)
         completed = 0
         failed = 0
         permanent_failed = 0
@@ -1974,33 +2005,63 @@ class AnalysisWorker:
 
         self._process_claimed_tracks_parallel(tracks)
 
+    def _may_continue(self) -> bool:
+        """Return whether no pause or stop signal arrived."""
+        self._check_control_signals()
+        return self.running and not self.is_paused
+
+    def _analyze_one_at_a_time(self, tracks: list[tuple[str, str]], counts) -> None:
+        """Find the song that crashes a process. Only this song pays with a retry."""
+        logger.warning("Analyzing %s track(s) one at a time after a crash", len(tracks))
+        SoloAnalysis(
+            start_pool=lambda: ProcessPoolExecutor(1, initializer=_init_worker_process),
+            check_process=_pool_health_check,
+            may_continue=self._may_continue,
+            beat=self._beat,
+            renew_claims=self._renew_claims,
+            release=lambda waiting: self._requeue_tracks_for_retry(
+                waiting, "Not analyzed after an analyzer process crash"
+            ),
+            analyze=_analyze_track_in_process,
+            save=self._save_completed_future,
+            fail=self._save_failed,
+            timeout_seconds=BATCH_ANALYSIS_TIMEOUT_SECONDS,
+        ).run(tracks, counts)
+
     def _process_claimed_tracks_parallel(self, tracks: list[tuple[str, str]]):
         """Process a batch whose pending rows were already claimed."""
         if not tracks:
             return
 
+        self._beat()
         self._ensure_pool()
         logger.info(f"Processing batch of {len(tracks)} tracks with {NUM_WORKERS} workers...")
 
         start_time = time.monotonic()
         finalized_track_ids: set[str] = set()
-        futures = {self.executor.submit(_analyze_track_in_process, t): t for t in tracks}
         counts = {"completed": 0, "failed": 0, "permanent_failed": 0}
         requeued = 0
         try:
-            self._consume_batch_results(
-                futures,
-                tracks,
-                finalized_track_ids,
-                counts,
-            )
-        except FuturesTimeoutError:
-            timeout_completed, timeout_failed, timeout_permanent, requeued = (
-                self._handle_batch_timeout(futures, finalized_track_ids)
-            )
-            counts["completed"] += timeout_completed
-            counts["failed"] += timeout_failed
-            counts["permanent_failed"] += timeout_permanent
+            futures = {self.executor.submit(_analyze_track_in_process, t): t for t in tracks}
+            try:
+                self._consume_batch_results(futures, tracks, finalized_track_ids, counts)
+            except FuturesTimeoutError:
+                try:
+                    completed, failed, permanent, requeued = self._handle_batch_timeout(
+                        futures, finalized_track_ids
+                    )
+                finally:
+                    # A process that is still busy never becomes free by itself.
+                    self._discard_pool()
+                counts["completed"] += completed
+                counts["failed"] += failed
+                counts["permanent_failed"] += permanent
+        except BrokenProcessPool:
+            unfinished = [track for track in tracks if track[0] not in finalized_track_ids]
+            # The batch can have used up most of the time that a claim is valid.
+            self._renew_claims(unfinished)
+            self._discard_pool()
+            self._analyze_one_at_a_time(unfinished, counts)
 
         elapsed = time.monotonic() - start_time
         rate = len(tracks) / elapsed if elapsed > 0 else 0

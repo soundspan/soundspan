@@ -714,12 +714,7 @@ services:
                     cpus: "4"
                 reservations:
                     memory: 2G
-        healthcheck:
-            test: ["CMD", "pgrep", "-f", "python.*analyzer"]
-            interval: 30s
-            timeout: 10s
-            retries: 3
-            start_period: 60s
+        # The image has the health check, so that it always matches the analyzer version.
 
     # DCLAP ONNX vibe provider - default vibe embedding provider.
     vibe-provider-dclap:

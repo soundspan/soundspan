@@ -177,7 +177,7 @@ The AIO image needs root and does not run under `restricted-v2`.
 | Frontend                         | Yes          | Liveness: `GET /health/live`, Readiness: `GET /health/ready`                       |
 | TIDAL Sidecar                    | Yes          | `GET /health`                                                                      |
 | YT Music Streamer                | Yes          | `GET /health`                                                                      |
-| Audio Analyzer                   | No           | Process check                                                                      |
+| Audio Analyzer                   | No           | Age of the main loop's heartbeat (`python3 /app/heartbeat.py`)                     |
 | Vibe Embedding Provider (DCLAP)  | No           | TCP socket on `vibeProviderDclap.port`, `:8091` by default (`/health` is exempt from internal auth; TCP probe kept)     |
 | AIO                              | Yes          | `GET /` on `:3030` and `GET /health/ready` on `:3006`                              |
 

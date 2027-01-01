@@ -102,8 +102,9 @@ ENV XDG_CACHE_HOME=/tmp/.cache
 
 USER 1000
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-    CMD pgrep -f "python.*analyzer" || exit 1
+# Health check: the age of the heartbeat that the main loop writes. The start period
+# covers the Essentia import on a slow processor.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD ["python3", "/app/heartbeat.py"]
 
 CMD ["python3", "analyzer.py"]

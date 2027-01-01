@@ -529,18 +529,20 @@ audioAnalyzer:
     limits:
       memory: 1536Mi
   # Exec liveness/readiness: the analyzer is a Redis queue-consumer loop with no
-  # HTTP server, so we check the worker process is alive (mirrors the compose
-  # healthcheck). Set either probe to null to disable.
+  # HTTP server, so the probe checks the age of the heartbeat that this loop writes.
+  # The heartbeat names its own limit, 300 seconds above the longest step, so a long
+  # batch stays healthy. An image without /app/heartbeat.py is not checked. Set either
+  # probe to null to disable.
   livenessProbe:
     exec:
-      command: ["pgrep", "-f", "python.*analyzer"]
+      command: ["sh", "-c", "[ ! -f /app/heartbeat.py ] || exec python3 /app/heartbeat.py"]
     initialDelaySeconds: 60
     periodSeconds: 30
     timeoutSeconds: 10
     failureThreshold: 3
   readinessProbe:
     exec:
-      command: ["pgrep", "-f", "python.*analyzer"]
+      command: ["sh", "-c", "[ ! -f /app/heartbeat.py ] || exec python3 /app/heartbeat.py"]
     initialDelaySeconds: 15
     periodSeconds: 30
     timeoutSeconds: 10

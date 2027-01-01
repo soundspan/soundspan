@@ -389,6 +389,11 @@ audioAnalyzer:
 > Unlike the sidecars above, this analyzer Deployment is only used in Individual mode.
 > In AIO mode, audio analysis is built into the single AIO container.
 
+The liveness and readiness probes run `/app/heartbeat.py` in the analyzer image. They
+fail when the main loop makes no progress for 300 seconds longer than its longest step,
+which is 1,200 seconds with the default settings. An analyzer image without this file is
+not checked.
+
 The analyzer always computes local Chromaprint fingerprints. Set
 `config.acoustidApiKey` to enable rate-limited AcoustID identity lookups. Leave
 it empty to keep lookup silently disabled.

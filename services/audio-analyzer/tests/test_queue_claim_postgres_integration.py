@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import os
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from types import ModuleType
@@ -177,6 +178,86 @@ def test_reconciliation_claims_are_disjoint_across_transactions(
         assert sorted(first_claim + second_claim) == sorted(expected_ids)
         assert len(first_claim + second_claim) == len(set(first_claim + second_claim))
     finally:
+        _drop_test_schema(schema_name)
+
+
+def test_renewed_claims_restart_their_age_and_stay_claimed(loaded_analyzer: ModuleType) -> None:
+    """Renew only valid claims. No other worker can take a renewed one."""
+    schema_name = f"claim_renewal_{uuid.uuid4().hex}"
+    _create_test_schema(schema_name)
+    database = _configure_database(loaded_analyzer, schema_name)
+    worker = object.__new__(loaded_analyzer.AnalysisWorker)
+    worker.db = database
+    try:
+        cursor = database.get_cursor()
+        cursor.execute(
+            """
+            UPDATE "Track"
+            SET "analysisStatus" = 'processing',
+                "analysisStartedAt" = NOW() - INTERVAL '14 minutes'
+            WHERE id IN ('claim-track-a', 'claim-track-b')
+            """
+        )
+        cursor.execute(
+            'UPDATE "Track" SET "analysisStatus" = %s WHERE id = %s', ("failed", "claim-track-c")
+        )
+        database.commit()
+
+        tracks = [(f"claim-track-{name}", f"/music/{name}.flac") for name in "cab"]
+        assert worker._renew_claims(tracks) == [tracks[1], tracks[2]]
+
+        cursor.execute(
+            """
+            SELECT id, "analysisStatus" AS status, "analysisRetryCount" AS retries,
+                   "analysisStartedAt" > NOW() - INTERVAL '1 minute' AS fresh
+            FROM "Track" ORDER BY id
+            """
+        )
+        rows = {
+            row["id"][-1]: (row["status"], row["retries"], row["fresh"])
+            for row in cursor.fetchall()
+        }
+        database.commit()
+        cursor.close()
+        assert rows == {
+            "a": ("processing", 0, True),
+            "b": ("processing", 0, True),
+            "c": ("failed", 0, None),
+            "d": ("pending", 0, None),
+        }
+    finally:
+        database.close()
+        _drop_test_schema(schema_name)
+
+
+def test_claim_renewal_does_not_wait_for_a_locked_song(loaded_analyzer: ModuleType) -> None:
+    """A lock on a waiting song must not stop the time limit of the running song."""
+    schema_name = f"claim_lock_{uuid.uuid4().hex}"
+    _create_test_schema(schema_name)
+    database = _configure_database(loaded_analyzer, schema_name)
+    blocker = _configure_database(loaded_analyzer, schema_name)
+    worker = object.__new__(loaded_analyzer.AnalysisWorker)
+    worker.db = database
+    tracks = [("claim-track-a", "/music/a.flac")]
+    release = threading.Timer(15, blocker.rollback)
+    try:
+        cursor = blocker.get_cursor()
+        cursor.execute('UPDATE "Track" SET "analysisStatus" = %s', ("processing",))
+        blocker.commit()
+        cursor.execute('SELECT id FROM "Track" FOR UPDATE')
+        release.start()
+        started = time.monotonic()
+
+        assert worker._renew_claims(tracks) == tracks
+        assert time.monotonic() - started < 5
+
+        release.cancel()
+        blocker.rollback()
+        assert worker._renew_claims(tracks) == tracks
+    finally:
+        release.cancel()
+        blocker.close()
+        database.close()
         _drop_test_schema(schema_name)
 
 

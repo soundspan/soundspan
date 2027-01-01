@@ -136,6 +136,13 @@ class FakeRedis:
         return self.queue_pipeline
 
 
+@pytest.fixture(autouse=True)
+def _heartbeat_in_tmp_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Keep the heartbeat file of the tests away from a running analyzer."""
+    heartbeat = importlib.import_module("heartbeat")
+    monkeypatch.setattr(heartbeat, "HEARTBEAT_PATH", str(tmp_path / "heartbeat"))
+
+
 def _uses_real_postgres(request: pytest.FixtureRequest) -> bool:
     """Keep the live driver only for the environment-gated integration module."""
     module_name = request.module.__name__.rsplit(".", maxsplit=1)[-1]
