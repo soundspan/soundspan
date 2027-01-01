@@ -1,6 +1,6 @@
 import { IdListCache } from "../idListCache";
 
-const limits = { ttlMs: 1_000, maxEntries: 2, maxIds: 5 };
+const limits = { ttlMs: 1_000, maxEntries: 2, maxIds: 5, maxRunning: 2 };
 
 /** A computation that counts its runs. */
 const computes = (...ids: string[]) => jest.fn(async () => ids);
@@ -37,6 +37,32 @@ describe("IdListCache", () => {
         expect(lists).toEqual([["a"], ["b"], ["a"]]);
         expect(rock).toHaveBeenCalledTimes(1);
         expect(jazz).toHaveBeenCalledTimes(1);
+    });
+
+    it("runs a limited number of computations, also after a failure", async () => {
+        const cache = new IdListCache(limits);
+        let running = 0;
+        let most = 0;
+        const compute = async (key: string) => {
+            running += 1;
+            most = Math.max(most, running);
+            await Promise.resolve();
+            running -= 1;
+            if (key === "1") throw new Error("read failed");
+            return [key];
+        };
+
+        const results = await Promise.allSettled(
+            ["1", "2", "3", "4", "5"].map((key) =>
+                cache.read(key, () => compute(key)),
+            ),
+        );
+
+        expect(most).toBe(2);
+        expect(results.map(({ status }) => status)).toEqual([
+            "rejected",
+            ...Array<string>(4).fill("fulfilled"),
+        ]);
     });
 
     it("does not keep a failed computation", async () => {

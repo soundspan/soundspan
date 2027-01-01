@@ -1,3 +1,4 @@
+import pLimit from "p-limit";
 import { coalesceInFlightByKey } from "./singleflight";
 
 /** Limits of one cache. The memory use follows from `maxIds`. */
@@ -6,6 +7,8 @@ export interface IdListCacheLimits {
     maxEntries: number;
     /** Ids in all lists together. A longer list is returned but not kept. */
     maxIds: number;
+    /** Computations that run at the same time. Others wait for their turn. */
+    maxRunning: number;
 }
 
 interface Entry {
@@ -22,9 +25,12 @@ export class IdListCache {
     /** All entries live equally long, so the oldest one is first. */
     private readonly entries = new Map<string, Entry>();
     private readonly pending = new Map<string, Promise<readonly string[]>>();
+    private readonly slots: ReturnType<typeof pLimit>;
     private idCount = 0;
 
-    constructor(private readonly limits: IdListCacheLimits) {}
+    constructor(private readonly limits: IdListCacheLimits) {
+        this.slots = pLimit(limits.maxRunning);
+    }
 
     /** Returns the kept list of the key, or computes and keeps it. */
     async read(
@@ -35,7 +41,7 @@ export class IdListCache {
         const entry = this.entries.get(key);
         if (entry) return entry.ids;
         return coalesceInFlightByKey(this.pending, key, async () => {
-            const ids = await compute();
+            const ids = await this.slots(compute);
             this.store(key, ids);
             return ids;
         });

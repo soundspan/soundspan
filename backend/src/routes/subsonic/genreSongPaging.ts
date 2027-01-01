@@ -9,11 +9,15 @@ import { listGenreCounts, loadGenreSongs, toGenreKey } from "./genreMembership";
  */
 const GENRE_CACHE_MS = 2 * 60 * 1000;
 
-/** Sorted song and album ids. The id limit keeps it at some 30 MB. */
+/**
+ * Sorted song and album ids. The id limit keeps it at some 30 MB. A computation
+ * can read the tags of the whole library, so only two run at the same time.
+ */
 const sortedIds = new IdListCache({
     ttlMs: GENRE_CACHE_MS,
     maxEntries: 200,
     maxIds: 500_000,
+    maxRunning: 2,
 });
 
 /** Returns the result of `getGenres`, computed at most once per lifetime. */
