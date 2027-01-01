@@ -7,6 +7,7 @@ import * as path from "path";
  * - plain-uslt.mp3: an unsynchronized ID3 lyrics frame
  * - synced-sylt.mp3: a synchronized ID3 lyrics frame, with a line break at the
  *   start of the second entry, as the ID3 specification allows
+ * - frame-times-sylt.mp3: the same frame type with times in MPEG frames
  * - synced-lrc.flac: LRC text in the LYRICS comment
  * - untagged.mp3: a title, but no lyrics
  */
@@ -190,6 +191,17 @@ describe("lyrics in music files", () => {
         },
     );
 
+    it("reads the words as plain lyrics when their times are not in milliseconds", async () => {
+        addFileTrack("frame-times-sylt.mp3");
+
+        await expect(getLyrics("track")).resolves.toEqual({
+            syncedLyrics: null,
+            plainLyrics: "First frame line\nSecond frame line",
+            source: "embedded",
+            synced: false,
+        });
+    });
+
     it("finds lyrics in the file although a recent miss is stored", async () => {
         addFileTrack("plain-uslt.mp3");
         storeMiss("track", 1000);
@@ -313,14 +325,24 @@ describe("LRCLIB answers and failures", () => {
         },
     );
 
-    it("stores nothing when the answer is not a result list", async () => {
-        mockAxiosGet.mockResolvedValue({ data: "<html>Bad gateway</html>" });
+    it.each(["/get", "/search"])(
+        "stores nothing when %s answers with an error page",
+        async (endpoint) => {
+            addTrack("track", { duration: 200 });
+            mockAxiosGet.mockImplementation(async (url: string) => {
+                if (url.endsWith(endpoint)) {
+                    return { data: "<html>Bad gateway</html>" };
+                }
+                if (url.endsWith("/get")) throw httpError(404);
+                return { data: [] };
+            });
 
-        await expect(view("track")).resolves.toEqual(NO_LYRICS);
+            await expect(view("track")).resolves.toEqual(NO_LYRICS);
 
-        expect(storedLyrics.size).toBe(0);
-        expect(redisValues.has(PAUSE_KEY)).toBe(true);
-    });
+            expect(storedLyrics.size).toBe(0);
+            expect(redisValues.has(PAUSE_KEY)).toBe(true);
+        },
+    );
 
     it("stores nothing when one of several requests fails", async () => {
         addTrack("track", { duration: 200 });

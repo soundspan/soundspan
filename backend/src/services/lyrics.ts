@@ -534,6 +534,11 @@ async function getExternalLyrics(
     return result;
 }
 
+/** A proxy can answer 200 with an error page. That is not an answer of LRCLIB. */
+function assertLrclibFormat(isExpected: boolean): void {
+    if (!isExpected) throw new Error("unexpected response format");
+}
+
 async function searchFromLrclib(
     artistName: string,
     trackName: string,
@@ -556,10 +561,7 @@ async function searchFromLrclib(
                     timeout: 10000,
                 },
             );
-            // A proxy can answer 200 with an error page. That is not an empty result.
-            if (!Array.isArray(answer.data)) {
-                throw new Error("unexpected response format");
-            }
+            assertLrclibFormat(Array.isArray(answer.data));
             return answer;
         });
         if (!response) return LRCLIB_UNAVAILABLE;
@@ -629,23 +631,30 @@ async function fetchFromLrclib(
 ): Promise<LrclibOutcome> {
     const requestLabel = `get "${trackName}" by "${artistName}" (${duration}s)`;
     try {
-        const response = await runLrclibRequest(requestLabel, () =>
-            axios.get<LrclibResponse>(`${LRCLIB_BASE_URL}/get`, {
-                params: {
-                    artist_name: artistName,
-                    track_name: trackName,
-                    duration: duration,
+        const response = await runLrclibRequest(requestLabel, async () => {
+            const answer = await axios.get<LrclibResponse>(
+                `${LRCLIB_BASE_URL}/get`,
+                {
+                    params: {
+                        artist_name: artistName,
+                        track_name: trackName,
+                        duration: duration,
+                    },
+                    headers: {
+                        "User-Agent": LRCLIB_USER_AGENT,
+                    },
+                    timeout: 10000,
                 },
-                headers: {
-                    "User-Agent": LRCLIB_USER_AGENT,
-                },
-                timeout: 10000,
-            }),
-        );
+            );
+            assertLrclibFormat(
+                typeof answer.data === "object" && answer.data !== null,
+            );
+            return answer;
+        });
         if (!response) return LRCLIB_UNAVAILABLE;
 
-        const syncedLyrics = response.data?.syncedLyrics || null;
-        const plainLyrics = response.data?.plainLyrics || null;
+        const syncedLyrics = response.data.syncedLyrics || null;
+        const plainLyrics = response.data.plainLyrics || null;
         if (syncedLyrics || plainLyrics) {
             return { status: "found", lyrics: { syncedLyrics, plainLyrics } };
         }
@@ -663,6 +672,14 @@ async function fetchFromLrclib(
         );
         return LRCLIB_UNAVAILABLE;
     }
+}
+
+/** The words of synchronized lyrics whose times are not in milliseconds. */
+function joinSyncText(entries: Array<{ text: string }> = []): string {
+    const texts = entries.map((entry) => entry.text);
+    // With line breaks in the entries, an entry can be a part of a line.
+    const hasLineBreaks = texts.some((text) => /[\r\n]/.test(text));
+    return texts.join(hasLineBreaks ? "" : "\n").trim();
 }
 
 /**
@@ -706,7 +723,7 @@ async function extractEmbeddedLyrics(
             }
 
             // Fall back to unsynchronized text (USLT / Vorbis LYRICS / MP4 ©lyr)
-            const lyricsText = entry.text;
+            const lyricsText = entry.text ?? joinSyncText(entry.syncText);
             if (lyricsText?.trim()) {
                 // Check if the text is already in LRC format
                 const isLrc = /\[\d{2}:\d{2}[.:]\d{2,3}\]/.test(lyricsText);
