@@ -775,9 +775,25 @@ helm upgrade soundspan ./charts/soundspan -f my-values.yaml
 
 ## Uninstalling
 
-```bash
-helm uninstall soundspan
-```
+> **Warning:** Your data stays only if the installed revision of the release comes from
+> a chart that sets `helm.sh/resource-policy: keep` on it. A rollback to a revision
+> without it removes the protection.
+
+1. Check the installed revision:
+
+   ```bash
+   helm get manifest soundspan | grep -c 'helm.sh/resource-policy: keep'
+   ```
+
+   With the default values, the result is `3`. It is lower when you use your own claims
+   or Secret. If it is `0` and the chart created your claims or Secret,
+   [upgrade](#upgrading) first and do not change other values in the same step.
+
+2. Uninstall the release:
+
+   ```bash
+   helm uninstall soundspan
+   ```
 
 The uninstall keeps the objects that hold your data. Their names start with
 `<fullname>`: the release name when it contains `soundspan`, otherwise
@@ -794,9 +810,9 @@ The uninstall keeps the objects that hold your data. Their names start with
 | claim `<fullname>-ytmusic-data` | deleted | copies of the YouTube Music sign-ins, which the backend restores from the database |
 | everything else | deleted | Deployments, Services and other objects without data |
 
-Keep `YT_DOWNLOAD_DIR` of the YouTube Music sidecar on the music volume, as it is by
-default. Downloads that you send to `/data` are on the `<fullname>-ytmusic-data` claim,
-and an uninstall deletes them.
+The sidecars save downloads on the music volume by default. Do not set their `MUSIC_PATH`
+or `YT_DOWNLOAD_DIR` to a folder below `/data`. Those downloads would be on a claim that
+an uninstall deletes.
 
 The chart never deletes a claim or Secret that you set with `existingClaim` or
 `existingSecret`. Deleting the namespace deletes all claims and Secrets in it.
@@ -805,17 +821,6 @@ The same rule applies to an upgrade that stops using one of these objects. For
 example, a change of `deploymentMode` keeps the database of the other mode. It does
 not move your data: the other mode starts with its own, empty database.
 To move the database, use the [backup and restore guide](https://github.com/soundspan/soundspan/blob/main/docs/BACKUP_AND_RESTORE.md).
-
-The kept objects are protected only while the installed revision of the release
-comes from a chart that sets `helm.sh/resource-policy: keep` on them. A rollback to
-a revision without it removes the protection. Check before you uninstall:
-
-```bash
-helm get manifest soundspan | grep -c 'helm.sh/resource-policy: keep'
-```
-
-With the default values, the result is `3`. It is lower when you use your own claims
-or Secret. If it is `0` and the chart created your claims, upgrade first.
 
 ### Reinstall with the kept data
 

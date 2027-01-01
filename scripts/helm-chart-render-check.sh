@@ -193,12 +193,15 @@ assert_uninstall_policy() {
 
   if ! actual="$(helm template "$RELEASE_NAME" "$CHART_PATH" "$@" | perl -0777 -ne '
       for my $doc (split /^---$/m, $_) {
-          next unless $doc =~ /^kind: "?(PersistentVolumeClaim|Secret)"?$/m;
+          # Quotes and comments do not change what Helm reads.
+          $doc =~ tr/"\x27//d;
+          $doc =~ s/ +#.*$//mg;
+          next unless $doc =~ /^kind: (PersistentVolumeClaim|Secret)$/m;
           my $kind = $1;
           my ($metadata) = $doc =~ /^metadata:\n((?:  .*\n)+)/m;
           my ($name) = $metadata =~ /^  name: (\S+)$/m;
           my ($annotations) = $metadata =~ /^  annotations:\n((?:    .*\n)+)/m;
-          my $keep = ($annotations // "") =~ /^    "?helm\.sh\/resource-policy"?: "?keep"?$/m;
+          my $keep = ($annotations // "") =~ /^    helm\.sh\/resource-policy: keep$/m;
           print "$kind/$name ", ($keep ? "keep" : "delete"), "\n";
       }' | LC_ALL=C sort)"; then
     echo "[ERROR] could not list the claims and Secrets (${render_name})" >&2
@@ -1064,6 +1067,10 @@ for mode in aio individual; do
     --set music.persistence.existingClaim=external-music \
     --set aio.persistence.data.existingClaim=external-data \
     --set postgresql.persistence.existingClaim=external-postgresql \
+    --set tidalSidecar.enabled=true \
+    --set tidalSidecar.persistence.existingClaim=external-tidal \
+    --set ytmusicStreamer.enabled=true \
+    --set ytmusicStreamer.persistence.existingClaim=external-ytmusic \
     --set backend.persistence.cache.existingClaim=external-cache \
     --set backend.persistence.logs.existingClaim=external-logs
 done
