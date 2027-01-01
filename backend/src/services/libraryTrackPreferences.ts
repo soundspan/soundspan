@@ -58,6 +58,8 @@ export const toLikedResponseTrack = (
         title: normalized.title,
         duration: normalized.duration,
         trackNo: normalized.trackNo,
+        loudnessLufs: normalized.loudnessLufs ?? null,
+        truePeakDb: normalized.truePeakDb ?? null,
         filePath: normalized.filePath ?? null,
         likedAt: likedAtIso,
         source: normalized.source,
@@ -83,7 +85,11 @@ export const toLikedResponseTrack = (
     }
 
     if (normalized.source === "federated") {
-        return { ...base, streamSource: "peer" as const };
+        return {
+            ...base,
+            streamSource: "peer" as const,
+            peer: normalized.peer,
+        };
     }
 
     return base;

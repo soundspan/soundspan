@@ -354,6 +354,44 @@ function groupLinkedLikes<T extends { token: string }>(
  *                   type: array
  *                   items:
  *                     type: object
+ *                     properties:
+ *                       id: { type: string }
+ *                       title: { type: string }
+ *                       duration: { type: number, description: Length in seconds }
+ *                       trackNo: { type: integer, nullable: true }
+ *                       filePath: { type: string, nullable: true }
+ *                       likedAt: { type: string, format: date-time }
+ *                       source: { type: string, enum: [local, federated, tidal, youtube] }
+ *                       streamSource: { type: string, enum: [peer, tidal, youtube], description: Absent for local tracks }
+ *                       tidalTrackId: { type: integer, nullable: true, description: Present for TIDAL tracks }
+ *                       youtubeVideoId: { type: string, nullable: true, description: Present for YouTube tracks }
+ *                       provider:
+ *                         type: object
+ *                         properties:
+ *                           tidalTrackId: { type: integer, nullable: true }
+ *                           youtubeVideoId: { type: string, nullable: true }
+ *                       peer:
+ *                         type: object
+ *                         description: Linked server that streams the track. Present for federated tracks.
+ *                         properties:
+ *                           id: { type: string }
+ *                           name: { type: string }
+ *                           online: { type: boolean }
+ *                       loudnessLufs: { type: number, nullable: true, description: Null until the track is measured and for provider tracks }
+ *                       truePeakDb: { type: number, nullable: true }
+ *                       artist:
+ *                         type: object
+ *                         properties:
+ *                           id: { type: string, nullable: true }
+ *                           name: { type: string }
+ *                       album:
+ *                         type: object
+ *                         properties:
+ *                           id: { type: string, nullable: true }
+ *                           title: { type: string }
+ *                           coverArt: { type: string, nullable: true }
+ *                           albumLoudnessLufs: { type: number, nullable: true }
+ *                           albumTruePeakDb: { type: number, nullable: true }
  *                 total:
  *                   type: integer
  *                 pagination:

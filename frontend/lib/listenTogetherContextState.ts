@@ -7,6 +7,7 @@ import type {
     SyncQueueItem,
 } from "@/lib/listen-together-socket";
 import { toAddToPlaylistRef } from "@/lib/trackRef";
+import { toPlayerTrack } from "@/lib/toPlayerTrack";
 import {
     normalizeCanonicalMediaProviderIdentity,
     toLegacyStreamFields,
@@ -40,16 +41,30 @@ export function toLocalTrack(
                 ? undefined
                 : (effectiveSource ?? item.streamSource),
     });
+    const id =
+        effectiveSource === "local" ? (localTrackId ?? item.id) : item.id;
+    // The measurements describe the queued library file. Another copy of the
+    // song has a loudness of its own, which is unknown here.
+    const playsQueuedFile =
+        (provider.source === "local" || provider.source === "peer") &&
+        id === (item.localTrackId ?? item.id);
+    const { album } = item;
     return {
-        id: effectiveSource === "local" ? (localTrackId ?? item.id) : item.id,
-        title: item.title,
-        duration: item.duration,
-        artist: { id: item.artist.id, name: item.artist.name },
-        album: {
-            id: item.album.id,
-            title: item.album.title,
-            coverArt: item.album.coverArt ?? undefined,
-        },
+        ...toPlayerTrack({
+            id,
+            title: item.title,
+            duration: item.duration,
+            artist: item.artist,
+            album: playsQueuedFile
+                ? album
+                : {
+                      id: album.id,
+                      title: album.title,
+                      coverArt: album.coverArt,
+                  },
+            loudnessLufs: playsQueuedFile ? item.loudnessLufs : null,
+            truePeakDb: playsQueuedFile ? item.truePeakDb : null,
+        }),
         mediaSource: provider.source,
         provider,
         ...toLegacyStreamFields(provider),

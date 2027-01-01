@@ -1,5 +1,6 @@
 import type { PlaylistDetailTrackItem } from "@/lib/api";
 import type { Track as AudioTrack } from "@/lib/audio-context";
+import { toPlayerTrack } from "@/lib/toPlayerTrack";
 
 export const TRACK_REMOVED_TOOLTIP =
     "File removed from library — restore the file to bring it back";
@@ -43,36 +44,5 @@ export function getUnplayableMessage(item: PlaylistDetailTrackItem): string {
 
 /** Maps a playable playlist row onto the audio-context track shape. */
 export function toAudioTrack(item: PlayablePlaylistItem): AudioTrack {
-    const track = item.track;
-    return {
-        id: track.id,
-        title: track.title,
-        artist: {
-            name: track.album.artist.name,
-            id: track.album.artist.id,
-        },
-        album: {
-            title: track.album.title,
-            coverArt: track.album.coverArt || undefined,
-            id: track.album.id,
-        },
-        duration: track.duration,
-        source: track.source,
-        peer: track.peer,
-        ...(track.streamSource === "tidal"
-            ? {
-                  streamSource: "tidal" as const,
-                  tidalTrackId: track.tidalTrackId,
-              }
-            : {}),
-        ...(track.streamSource === "youtube"
-            ? {
-                  streamSource: "youtube" as const,
-                  youtubeVideoId: track.youtubeVideoId,
-              }
-            : {}),
-        ...(track.streamSource === "peer"
-            ? { streamSource: "peer" as const }
-            : {}),
-    };
+    return toPlayerTrack(item.track);
 }
