@@ -30,9 +30,9 @@ const url = process.env.INTEGRATION_DATABASE_URL;
 const database = process.env.VIBE_INTEGRATION_DATABASE;
 const suite = url && database ? describe : describe.skip;
 
-const envFolder = fs.mkdtempSync(path.join(os.tmpdir(), "soundspan-env-"));
-const envFile = path.join(envFolder, ".env");
 const savedEnvironment = { ...process.env };
+let envFolder: string;
+let envFile: string;
 
 /** The Audiobookshelf lines of the synchronized .env file. */
 function environmentAccount() {
@@ -64,8 +64,13 @@ suite("Audiobookshelf switch and audiobook progress", () => {
     let admin: Client;
 
     beforeAll(async () => {
-        process.env.ENV_FILE_PATH = envFile;
-        process.env.ENABLE_ENV_FILE_SYNC = "true";
+        envFolder = fs.mkdtempSync(path.join(os.tmpdir(), "soundspan-env-"));
+        envFile = path.join(envFolder, ".env");
+        Object.assign(process.env, {
+            ENV_FILE_PATH: envFile,
+            ENABLE_ENV_FILE_SYNC: "true",
+            SECRETS_DB_ONLY: "false",
+        });
         admin = await createScaleDatabase(url!, database!);
         await applyScaleMigrations(process.env.DATABASE_URL!);
         await prisma.user.create({
@@ -108,9 +113,7 @@ suite("Audiobookshelf switch and audiobook progress", () => {
     });
 
     afterAll(async () => {
-        for (const name of ["ENV_FILE_PATH", "ENABLE_ENV_FILE_SYNC"])
-            if (savedEnvironment[name] === undefined) delete process.env[name];
-            else process.env[name] = savedEnvironment[name];
+        process.env = savedEnvironment;
         fs.rmSync(envFolder, { recursive: true, force: true });
         await prisma.$disconnect();
         if (admin) await dropScaleDatabase(admin, database!);
