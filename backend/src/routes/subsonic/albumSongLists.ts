@@ -1,6 +1,7 @@
 import { type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { allocateTracksWithArtistWeighting } from "../../services/artistSlotAllocation";
+import { sampleTracks } from "../../services/libraryRadioRandomSample";
 import { prisma } from "../../utils/db";
 import {
     sendSubsonicError,
@@ -495,7 +496,7 @@ export async function handleGetRandomSongs(
             };
         }
 
-        const candidates = await prisma.track.findMany({
+        const candidates = await sampleTracks(prisma, {
             where,
             select: {
                 id: true,
@@ -525,9 +526,6 @@ export async function handleGetRandomSongs(
                         },
                     },
                 },
-            },
-            orderBy: {
-                id: "asc",
             },
             take: 5000,
         });

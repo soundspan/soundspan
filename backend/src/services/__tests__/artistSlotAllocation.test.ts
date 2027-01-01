@@ -115,6 +115,24 @@ describe("allocateTracksWithArtistWeighting", () => {
         expect(first.map((t) => t.id)).toEqual(second.map((t) => t.id));
     });
 
+    it("lets every one of equally large artists win a slot", () => {
+        const tracks = Array.from({ length: 40 }, (_, index) => ({
+            id: `t-${index}`,
+            artistId: `artist-${String(index % 20).padStart(2, "0")}`,
+        }));
+        const chosen = new Set<string>();
+        for (let seed = 0; seed < 200; seed += 1) {
+            const selection = allocateTracksWithArtistWeighting(
+                tracks,
+                (track) => track.artistId,
+                { targetCount: 5, rng: makeRng(seed * 7919) },
+            );
+            expect(selection).toHaveLength(5);
+            for (const track of selection) chosen.add(track.artistId);
+        }
+        expect(chosen.size).toBe(20);
+    });
+
     it("returns everything (capped) when capacity is below the target", () => {
         const result = allocateTracksWithArtistWeighting(
             makeCatalog({ a: 2, b: 1 }),

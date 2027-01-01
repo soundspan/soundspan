@@ -148,8 +148,10 @@ describe("library radio cache", () => {
         expect(queryRaw).toHaveBeenCalledTimes(2);
     });
 
-    it("bounds a deterministically ordered pool of visible scalar candidates", async () => {
-        trackFindMany.mockResolvedValue([scalarCandidate]);
+    it("bounds a random pool of visible scalar candidates", async () => {
+        trackFindMany
+            .mockResolvedValueOnce([scalarCandidate])
+            .mockResolvedValueOnce([]);
 
         await expect(loadScalarRadioCandidatePool()).resolves.toEqual([
             expect.objectContaining({
@@ -187,8 +189,9 @@ describe("library radio cache", () => {
                             ],
                         },
                     ],
+                    random: { gte: expect.any(Number) },
                 },
-                orderBy: { id: "asc" },
+                orderBy: { random: "asc" },
                 take: RADIO_SCALAR_CANDIDATE_LIMIT,
             }),
         );

@@ -124,7 +124,7 @@ Radio / Generated Content
 ├───────────────────────────┼─────────────────────────┼───────────────────────────────────────────────┤
 │ Radio tracks (liked type) │ 10,000 max              │ backend/src/routes/library/radio.ts           │
 ├───────────────────────────┼─────────────────────────┼───────────────────────────────────────────────┤
-│ Radio scalar candidates   │ 4,000                   │ backend/src/services/libraryRadioCache.ts:21  │
+│ Radio scalar candidates   │ 4,000 random            │ backend/src/services/libraryRadioCache.ts:21  │
 ├───────────────────────────┼─────────────────────────┼───────────────────────────────────────────────┤
 │ Radio ANN candidates      │ 500                     │ backend/src/services/libraryRadioCache.ts:24  │
 ├───────────────────────────┼─────────────────────────┼───────────────────────────────────────────────┤

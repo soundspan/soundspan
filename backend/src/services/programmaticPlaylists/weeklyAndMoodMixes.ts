@@ -1,5 +1,6 @@
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
+import { sampleTracks } from "../libraryRadioRandomSample";
 import { ProgrammaticPlaylistCuratedMixService } from "./curatedMixes";
 import {
     getMixColor,
@@ -8,23 +9,229 @@ import {
     selectTracksWithArtistDiversityForMix,
 } from "./shared";
 
+/** Ranges and key that a custom mood mix must match. */
+type MoodOnDemandParams = {
+    // Basic audio features
+    valence?: { min?: number; max?: number };
+    energy?: { min?: number; max?: number };
+    danceability?: { min?: number; max?: number };
+    acousticness?: { min?: number; max?: number };
+    instrumentalness?: { min?: number; max?: number };
+    arousal?: { min?: number; max?: number };
+    bpm?: { min?: number; max?: number };
+    keyScale?: "major" | "minor";
+    // ML mood predictions (require Enhanced mode analysis)
+    moodHappy?: { min?: number; max?: number };
+    moodSad?: { min?: number; max?: number };
+    moodRelaxed?: { min?: number; max?: number };
+    moodAggressive?: { min?: number; max?: number };
+    moodParty?: { min?: number; max?: number };
+    moodAcoustic?: { min?: number; max?: number };
+    moodElectronic?: { min?: number; max?: number };
+    limit?: number;
+};
+
+/** Stand in for the ML moods when too few tracks have them. */
+function replaceMlMoodsWithBasicFeatures(
+    where: any,
+    params: MoodOnDemandParams,
+): void {
+    // Map ML moods to basic audio features for fallback
+    // This provides approximate matching when enhanced mode isn't available
+    if (params.moodHappy) {
+        where.valence = where.valence || {};
+        if (params.moodHappy.min !== undefined)
+            where.valence.gte = Math.max(
+                where.valence.gte || 0,
+                params.moodHappy.min,
+            );
+    }
+    if (params.moodSad) {
+        where.valence = where.valence || {};
+        if (params.moodSad.min !== undefined)
+            where.valence.lte = Math.min(
+                where.valence.lte || 1,
+                1 - params.moodSad.min,
+            );
+    }
+    if (params.moodRelaxed) {
+        where.energy = where.energy || {};
+        if (params.moodRelaxed.min !== undefined)
+            where.energy.lte = Math.min(
+                where.energy.lte || 1,
+                1 - params.moodRelaxed.min * 0.5,
+            );
+    }
+    if (params.moodAggressive) {
+        where.energy = where.energy || {};
+        if (params.moodAggressive.min !== undefined)
+            where.energy.gte = Math.max(
+                where.energy.gte || 0,
+                params.moodAggressive.min,
+            );
+    }
+    if (params.moodParty) {
+        where.danceability = where.danceability || {};
+        if (params.moodParty.min !== undefined)
+            where.danceability.gte = Math.max(
+                where.danceability.gte || 0,
+                params.moodParty.min,
+            );
+    }
+    // Clear the ML mood params since we're falling back
+    delete params.moodHappy;
+    delete params.moodSad;
+    delete params.moodRelaxed;
+    delete params.moodAggressive;
+    delete params.moodParty;
+    delete params.moodAcoustic;
+    delete params.moodElectronic;
+}
+
+/** Limit the query to the requested audio features. */
+function addBasicFeatureFilters(where: any, params: MoodOnDemandParams): void {
+    // Basic audio feature filters - merge with any existing from fallback
+    if (params.valence) {
+        where.valence = where.valence || {};
+        if (params.valence.min !== undefined)
+            where.valence.gte = Math.max(
+                where.valence.gte || 0,
+                params.valence.min,
+            );
+        if (params.valence.max !== undefined)
+            where.valence.lte = Math.min(
+                where.valence.lte ?? 1,
+                params.valence.max,
+            );
+    }
+    if (params.energy) {
+        where.energy = where.energy || {};
+        if (params.energy.min !== undefined)
+            where.energy.gte = Math.max(
+                where.energy.gte || 0,
+                params.energy.min,
+            );
+        if (params.energy.max !== undefined)
+            where.energy.lte = Math.min(
+                where.energy.lte ?? 1,
+                params.energy.max,
+            );
+    }
+    if (params.danceability) {
+        where.danceability = where.danceability || {};
+        if (params.danceability.min !== undefined)
+            where.danceability.gte = Math.max(
+                where.danceability.gte || 0,
+                params.danceability.min,
+            );
+        if (params.danceability.max !== undefined)
+            where.danceability.lte = Math.min(
+                where.danceability.lte ?? 1,
+                params.danceability.max,
+            );
+    }
+    if (params.acousticness) {
+        where.acousticness = {};
+        if (params.acousticness.min !== undefined)
+            where.acousticness.gte = params.acousticness.min;
+        if (params.acousticness.max !== undefined)
+            where.acousticness.lte = params.acousticness.max;
+    }
+    if (params.instrumentalness) {
+        where.instrumentalness = {};
+        if (params.instrumentalness.min !== undefined)
+            where.instrumentalness.gte = params.instrumentalness.min;
+        if (params.instrumentalness.max !== undefined)
+            where.instrumentalness.lte = params.instrumentalness.max;
+    }
+    if (params.arousal) {
+        where.arousal = {};
+        if (params.arousal.min !== undefined)
+            where.arousal.gte = params.arousal.min;
+        if (params.arousal.max !== undefined)
+            where.arousal.lte = params.arousal.max;
+    }
+    if (params.bpm) {
+        where.bpm = {};
+        if (params.bpm.min !== undefined) where.bpm.gte = params.bpm.min;
+        if (params.bpm.max !== undefined) where.bpm.lte = params.bpm.max;
+    }
+    if (params.keyScale) {
+        where.keyScale = params.keyScale;
+    }
+}
+
+/** Limit the query to the requested ML mood predictions. */
+function addMlMoodFilters(where: any, params: MoodOnDemandParams): void {
+    // ML mood prediction filters
+    if (params.moodHappy) {
+        where.moodHappy = {};
+        if (params.moodHappy.min !== undefined)
+            where.moodHappy.gte = params.moodHappy.min;
+        if (params.moodHappy.max !== undefined)
+            where.moodHappy.lte = params.moodHappy.max;
+    }
+    if (params.moodSad) {
+        where.moodSad = {};
+        if (params.moodSad.min !== undefined)
+            where.moodSad.gte = params.moodSad.min;
+        if (params.moodSad.max !== undefined)
+            where.moodSad.lte = params.moodSad.max;
+    }
+    if (params.moodRelaxed) {
+        where.moodRelaxed = {};
+        if (params.moodRelaxed.min !== undefined)
+            where.moodRelaxed.gte = params.moodRelaxed.min;
+        if (params.moodRelaxed.max !== undefined)
+            where.moodRelaxed.lte = params.moodRelaxed.max;
+    }
+    if (params.moodAggressive) {
+        where.moodAggressive = {};
+        if (params.moodAggressive.min !== undefined)
+            where.moodAggressive.gte = params.moodAggressive.min;
+        if (params.moodAggressive.max !== undefined)
+            where.moodAggressive.lte = params.moodAggressive.max;
+    }
+    if (params.moodParty) {
+        where.moodParty = {};
+        if (params.moodParty.min !== undefined)
+            where.moodParty.gte = params.moodParty.min;
+        if (params.moodParty.max !== undefined)
+            where.moodParty.lte = params.moodParty.max;
+    }
+    if (params.moodAcoustic) {
+        where.moodAcoustic = {};
+        if (params.moodAcoustic.min !== undefined)
+            where.moodAcoustic.gte = params.moodAcoustic.min;
+        if (params.moodAcoustic.max !== undefined)
+            where.moodAcoustic.lte = params.moodAcoustic.max;
+    }
+    if (params.moodElectronic) {
+        where.moodElectronic = {};
+        if (params.moodElectronic.min !== undefined)
+            where.moodElectronic.gte = params.moodElectronic.min;
+        if (params.moodElectronic.max !== undefined)
+            where.moodElectronic.lte = params.moodElectronic.max;
+    }
+}
+
 /** Weekly curated and on-demand mood mix generators. */
 export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPlaylistCuratedMixService {
     // WEEKLY CURATED MIXES (20 tracks)
 
     /**
      * "Deep Cuts" - Hidden gems from your library
-     * Tracks with playCount < 3 from artists you play often
+     * Tracks that the listener never played, or at most 3 times
      */
     async generateDeepCuts(
         userId: string,
         today: string,
     ): Promise<ProgrammaticMix | null> {
-        // Get tracks that haven't been played much
-        const tracks = await prisma.track.findMany({
+        // Tracks that this listener has never played
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 plays: {
-                    none: {},
+                    none: { userId },
                 },
             }),
             include: {
@@ -39,12 +246,12 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
         });
 
         if (tracks.length < 15) {
-            // Fallback: tracks with few plays
-            const lowPlayTracks = await prisma.track.findMany({
+            // Fallback: tracks that this listener played at most 3 times
+            const lowPlayTracks = await sampleTracks(prisma, {
                 where: this.trackWhere(),
                 include: {
                     album: { select: { coverUrl: true } },
-                    _count: { select: { plays: true } },
+                    _count: { select: { plays: { where: { userId } } } },
                 },
                 take: 200,
             });
@@ -121,13 +328,14 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
             "F",
         ];
 
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 key: { not: null },
             }),
             include: { album: { select: { coverUrl: true } } },
             take: 200,
+            seedKey: `key-journey-${today}`,
         });
 
         if (tracks.length < 15) return null;
@@ -193,7 +401,7 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
         userId: string,
         today: string,
     ): Promise<ProgrammaticMix | null> {
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 bpm: { not: null },
@@ -279,7 +487,7 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
         userId: string,
         today: string,
     ): Promise<ProgrammaticMix | null> {
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 instrumentalness: { gte: 0.75 },
@@ -324,7 +532,7 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
         const dayOfWeek = new Date().getDay();
         if (dayOfWeek !== 1) return null;
 
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 keyScale: "minor",
@@ -365,26 +573,7 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
      */
     async generateMoodOnDemand(
         userId: string,
-        params: {
-            // Basic audio features
-            valence?: { min?: number; max?: number };
-            energy?: { min?: number; max?: number };
-            danceability?: { min?: number; max?: number };
-            acousticness?: { min?: number; max?: number };
-            instrumentalness?: { min?: number; max?: number };
-            arousal?: { min?: number; max?: number };
-            bpm?: { min?: number; max?: number };
-            keyScale?: "major" | "minor";
-            // ML mood predictions (require Enhanced mode analysis)
-            moodHappy?: { min?: number; max?: number };
-            moodSad?: { min?: number; max?: number };
-            moodRelaxed?: { min?: number; max?: number };
-            moodAggressive?: { min?: number; max?: number };
-            moodParty?: { min?: number; max?: number };
-            moodAcoustic?: { min?: number; max?: number };
-            moodElectronic?: { min?: number; max?: number };
-            limit?: number;
-        },
+        params: MoodOnDemandParams,
     ): Promise<ProgrammaticMix | null> {
         const where: any = {
             analysisStatus: "completed",
@@ -430,181 +619,14 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
                     `[MoodMixer] Only ${enhancedCount} enhanced tracks, falling back to basic features`,
                 );
 
-                // Map ML moods to basic audio features for fallback
-                // This provides approximate matching when enhanced mode isn't available
-                if (params.moodHappy) {
-                    where.valence = where.valence || {};
-                    if (params.moodHappy.min !== undefined)
-                        where.valence.gte = Math.max(
-                            where.valence.gte || 0,
-                            params.moodHappy.min,
-                        );
-                }
-                if (params.moodSad) {
-                    where.valence = where.valence || {};
-                    if (params.moodSad.min !== undefined)
-                        where.valence.lte = Math.min(
-                            where.valence.lte || 1,
-                            1 - params.moodSad.min,
-                        );
-                }
-                if (params.moodRelaxed) {
-                    where.energy = where.energy || {};
-                    if (params.moodRelaxed.min !== undefined)
-                        where.energy.lte = Math.min(
-                            where.energy.lte || 1,
-                            1 - params.moodRelaxed.min * 0.5,
-                        );
-                }
-                if (params.moodAggressive) {
-                    where.energy = where.energy || {};
-                    if (params.moodAggressive.min !== undefined)
-                        where.energy.gte = Math.max(
-                            where.energy.gte || 0,
-                            params.moodAggressive.min,
-                        );
-                }
-                if (params.moodParty) {
-                    where.danceability = where.danceability || {};
-                    if (params.moodParty.min !== undefined)
-                        where.danceability.gte = Math.max(
-                            where.danceability.gte || 0,
-                            params.moodParty.min,
-                        );
-                }
-                // Clear the ML mood params since we're falling back
-                delete params.moodHappy;
-                delete params.moodSad;
-                delete params.moodRelaxed;
-                delete params.moodAggressive;
-                delete params.moodParty;
-                delete params.moodAcoustic;
-                delete params.moodElectronic;
+                replaceMlMoodsWithBasicFeatures(where, params);
             }
         }
 
-        // Basic audio feature filters - merge with any existing from fallback
-        if (params.valence) {
-            where.valence = where.valence || {};
-            if (params.valence.min !== undefined)
-                where.valence.gte = Math.max(
-                    where.valence.gte || 0,
-                    params.valence.min,
-                );
-            if (params.valence.max !== undefined)
-                where.valence.lte = Math.min(
-                    where.valence.lte ?? 1,
-                    params.valence.max,
-                );
-        }
-        if (params.energy) {
-            where.energy = where.energy || {};
-            if (params.energy.min !== undefined)
-                where.energy.gte = Math.max(
-                    where.energy.gte || 0,
-                    params.energy.min,
-                );
-            if (params.energy.max !== undefined)
-                where.energy.lte = Math.min(
-                    where.energy.lte ?? 1,
-                    params.energy.max,
-                );
-        }
-        if (params.danceability) {
-            where.danceability = where.danceability || {};
-            if (params.danceability.min !== undefined)
-                where.danceability.gte = Math.max(
-                    where.danceability.gte || 0,
-                    params.danceability.min,
-                );
-            if (params.danceability.max !== undefined)
-                where.danceability.lte = Math.min(
-                    where.danceability.lte ?? 1,
-                    params.danceability.max,
-                );
-        }
-        if (params.acousticness) {
-            where.acousticness = {};
-            if (params.acousticness.min !== undefined)
-                where.acousticness.gte = params.acousticness.min;
-            if (params.acousticness.max !== undefined)
-                where.acousticness.lte = params.acousticness.max;
-        }
-        if (params.instrumentalness) {
-            where.instrumentalness = {};
-            if (params.instrumentalness.min !== undefined)
-                where.instrumentalness.gte = params.instrumentalness.min;
-            if (params.instrumentalness.max !== undefined)
-                where.instrumentalness.lte = params.instrumentalness.max;
-        }
-        if (params.arousal) {
-            where.arousal = {};
-            if (params.arousal.min !== undefined)
-                where.arousal.gte = params.arousal.min;
-            if (params.arousal.max !== undefined)
-                where.arousal.lte = params.arousal.max;
-        }
-        if (params.bpm) {
-            where.bpm = {};
-            if (params.bpm.min !== undefined) where.bpm.gte = params.bpm.min;
-            if (params.bpm.max !== undefined) where.bpm.lte = params.bpm.max;
-        }
-        if (params.keyScale) {
-            where.keyScale = params.keyScale;
-        }
+        addBasicFeatureFilters(where, params);
+        addMlMoodFilters(where, params);
 
-        // ML mood prediction filters
-        if (params.moodHappy) {
-            where.moodHappy = {};
-            if (params.moodHappy.min !== undefined)
-                where.moodHappy.gte = params.moodHappy.min;
-            if (params.moodHappy.max !== undefined)
-                where.moodHappy.lte = params.moodHappy.max;
-        }
-        if (params.moodSad) {
-            where.moodSad = {};
-            if (params.moodSad.min !== undefined)
-                where.moodSad.gte = params.moodSad.min;
-            if (params.moodSad.max !== undefined)
-                where.moodSad.lte = params.moodSad.max;
-        }
-        if (params.moodRelaxed) {
-            where.moodRelaxed = {};
-            if (params.moodRelaxed.min !== undefined)
-                where.moodRelaxed.gte = params.moodRelaxed.min;
-            if (params.moodRelaxed.max !== undefined)
-                where.moodRelaxed.lte = params.moodRelaxed.max;
-        }
-        if (params.moodAggressive) {
-            where.moodAggressive = {};
-            if (params.moodAggressive.min !== undefined)
-                where.moodAggressive.gte = params.moodAggressive.min;
-            if (params.moodAggressive.max !== undefined)
-                where.moodAggressive.lte = params.moodAggressive.max;
-        }
-        if (params.moodParty) {
-            where.moodParty = {};
-            if (params.moodParty.min !== undefined)
-                where.moodParty.gte = params.moodParty.min;
-            if (params.moodParty.max !== undefined)
-                where.moodParty.lte = params.moodParty.max;
-        }
-        if (params.moodAcoustic) {
-            where.moodAcoustic = {};
-            if (params.moodAcoustic.min !== undefined)
-                where.moodAcoustic.gte = params.moodAcoustic.min;
-            if (params.moodAcoustic.max !== undefined)
-                where.moodAcoustic.lte = params.moodAcoustic.max;
-        }
-        if (params.moodElectronic) {
-            where.moodElectronic = {};
-            if (params.moodElectronic.min !== undefined)
-                where.moodElectronic.gte = params.moodElectronic.min;
-            if (params.moodElectronic.max !== undefined)
-                where.moodElectronic.lte = params.moodElectronic.max;
-        }
-
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere(where),
             include: { album: { select: { coverUrl: true } } },
             take: 100,

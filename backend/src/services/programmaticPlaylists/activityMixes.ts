@@ -1,12 +1,49 @@
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
+import { sampleTracks } from "../libraryRadioRandomSample";
 import {
     findTracksByGenrePatterns,
     getMixColor,
     type ProgrammaticMix,
     RELIABLE_ENHANCED_ANALYSIS_VERSION_PREFIX,
+    type TrackWithAlbumCover,
 } from "./shared";
 import { ProgrammaticPlaylistLibraryMixService } from "./libraryMixes";
+
+const TRACKS_PER_GENRE = 50;
+
+/**
+ * A random pool from the genre table, with up to 50 tracks of each genre. A
+ * track with several of the genres is in it once.
+ */
+async function sampleTracksByGenreName(
+    names: string[],
+    seedKey: string,
+): Promise<TrackWithAlbumCover[]> {
+    const genres = await prisma.genre.findMany({
+        where: { name: { in: names, mode: "insensitive" } },
+        select: { id: true },
+        orderBy: { id: "asc" },
+    });
+    const tracks = new Map<string, TrackWithAlbumCover>();
+    for (const { id } of genres) {
+        const pool = await sampleTracks(prisma, {
+            where: { trackGenres: { some: { genreId: id } } },
+            include: {
+                album: {
+                    select: {
+                        coverUrl: true,
+                        artist: { select: { id: true } },
+                    },
+                },
+            },
+            take: TRACKS_PER_GENRE,
+            seedKey: `${seedKey}-${id}`,
+        });
+        for (const track of pool) tracks.set(track.id, track);
+    }
+    return [...tracks.values()];
+}
 
 /** Party, chill, workout, and focus mix generators. */
 export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylistLibraryMixService {
@@ -40,27 +77,10 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
         let tracks: any[] = [];
 
         // Strategy 1: Genre table
-        const genres = await prisma.genre.findMany({
-            where: { name: { in: partyGenres, mode: "insensitive" } },
-            include: {
-                trackGenres: {
-                    include: {
-                        track: {
-                            include: {
-                                album: {
-                                    select: {
-                                        coverUrl: true,
-                                        artist: { select: { id: true } },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    take: 50,
-                },
-            },
-        });
-        tracks = genres.flatMap((g) => g.trackGenres.map((tg) => tg.track));
+        tracks = await sampleTracksByGenreName(
+            partyGenres,
+            `party-${today}-${userId}`,
+        );
         logger.debug(
             `[PARTY MIX] Found ${tracks.length} tracks from Genre table`,
         );
@@ -70,6 +90,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
             const albumGenreTracks = await findTracksByGenrePatterns(
                 partyGenres,
                 100,
+                `party-${today}-${userId}`,
             );
             const existingIds = new Set(tracks.map((t) => t.id));
             tracks = [
@@ -83,7 +104,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
 
         // Strategy 3: Audio analysis (high energy, high danceability)
         if (tracks.length < 15) {
-            const audioTracks = await prisma.track.findMany({
+            const audioTracks = await sampleTracks(prisma, {
                 where: this.trackWhere({
                     analysisStatus: "completed",
                     OR: [
@@ -105,6 +126,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
                     },
                 },
                 take: 50,
+                seedKey: `party-${today}-${userId}`,
             });
             const existingIds = new Set(tracks.map((t) => t.id));
             tracks = [
@@ -155,7 +177,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
         today: string,
     ): Promise<ProgrammaticMix | null> {
         // Strategy 1: Enhanced mode - ML moodRelaxed prediction
-        let tracks = await prisma.track.findMany({
+        let tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 analysisMode: "enhanced",
@@ -177,6 +199,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
                 },
             },
             take: 100,
+            seedKey: `chill-${today}-${userId}`,
         });
 
         logger.debug(
@@ -186,7 +209,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
         // Strategy 2: Standard mode fallback
         if (tracks.length < this.MIN_TRACKS_DAILY) {
             logger.debug(`[CHILL MIX] Falling back to Standard mode`);
-            tracks = await prisma.track.findMany({
+            tracks = await sampleTracks(prisma, {
                 where: this.trackWhere({
                     analysisStatus: "completed",
                     AND: [
@@ -213,6 +236,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
                     },
                 },
                 take: 100,
+                seedKey: `chill-${today}-${userId}`,
             });
             logger.debug(
                 `[CHILL MIX] Standard mode: Found ${tracks.length} tracks`,
@@ -305,7 +329,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
         let tracks: any[] = [];
 
         // Strategy 1: Enhanced mode - high arousal and energy
-        const enhancedTracks = await prisma.track.findMany({
+        const enhancedTracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 analysisMode: "enhanced",
@@ -329,6 +353,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
                 },
             },
             take: 100,
+            seedKey: `workout-${today}-${userId}`,
         });
         tracks = enhancedTracks;
         logger.debug(
@@ -338,7 +363,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
         // Strategy 2: Standard mode fallback - audio analysis
         if (tracks.length < 15) {
             logger.debug(`[WORKOUT MIX] Falling back to Standard mode`);
-            const audioTracks = await prisma.track.findMany({
+            const audioTracks = await sampleTracks(prisma, {
                 where: this.trackWhere({
                     analysisStatus: "completed",
                     OR: [
@@ -369,6 +394,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
                     },
                 },
                 take: 100,
+                seedKey: `workout-${today}-${userId}`,
             });
             const existingIds = new Set(tracks.map((t) => t.id));
             tracks = [
@@ -382,28 +408,9 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
 
         // Strategy 2: Genre table
         if (tracks.length < 15) {
-            const genres = await prisma.genre.findMany({
-                where: { name: { in: workoutGenres, mode: "insensitive" } },
-                include: {
-                    trackGenres: {
-                        include: {
-                            track: {
-                                include: {
-                                    album: {
-                                        select: {
-                                            coverUrl: true,
-                                            artist: { select: { id: true } },
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                        take: 50,
-                    },
-                },
-            });
-            const genreTracks = genres.flatMap((g) =>
-                g.trackGenres.map((tg) => tg.track),
+            const genreTracks = await sampleTracksByGenreName(
+                workoutGenres,
+                `workout-${today}-${userId}`,
             );
             const existingIds = new Set(tracks.map((t) => t.id));
             tracks = [
@@ -420,6 +427,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
             const albumGenreTracks = await findTracksByGenrePatterns(
                 workoutGenres,
                 100,
+                `workout-${today}-${userId}`,
             );
             const existingIds = new Set(tracks.map((t) => t.id));
             tracks = [
@@ -487,27 +495,10 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
         let tracks: any[] = [];
 
         // Strategy 1: Genre table
-        const genres = await prisma.genre.findMany({
-            where: { name: { in: focusGenres, mode: "insensitive" } },
-            include: {
-                trackGenres: {
-                    include: {
-                        track: {
-                            include: {
-                                album: {
-                                    select: {
-                                        coverUrl: true,
-                                        artist: { select: { id: true } },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    take: 50,
-                },
-            },
-        });
-        tracks = genres.flatMap((g) => g.trackGenres.map((tg) => tg.track));
+        tracks = await sampleTracksByGenreName(
+            focusGenres,
+            `focus-${today}-${userId}`,
+        );
         logger.debug(
             `[FOCUS MIX] Found ${tracks.length} tracks from Genre table`,
         );
@@ -517,6 +508,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
             const albumGenreTracks = await findTracksByGenrePatterns(
                 focusGenres,
                 100,
+                `focus-${today}-${userId}`,
             );
             const existingIds = new Set(tracks.map((t) => t.id));
             tracks = [
@@ -530,7 +522,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
 
         // Strategy 3: Audio analysis (high instrumentalness, moderate energy)
         if (tracks.length < 15) {
-            const audioTracks = await prisma.track.findMany({
+            const audioTracks = await sampleTracks(prisma, {
                 where: this.trackWhere({
                     analysisStatus: "completed",
                     instrumentalness: { gte: 0.5 },
@@ -545,6 +537,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
                     },
                 },
                 take: 50,
+                seedKey: `focus-${today}-${userId}`,
             });
             const existingIds = new Set(tracks.map((t) => t.id));
             tracks = [

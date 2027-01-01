@@ -14,6 +14,7 @@ import { separateArtists } from "../../utils/separateArtists";
 import { getSeededRandom, seededShuffle } from "../artistSlotAllocation";
 import { getSimilarArtists } from "../musicData/similarArtists";
 import { applyArtistCap } from "../programmaticPlaylistArtistCap";
+import { sampleTracks } from "../libraryRadioRandomSample";
 import {
     findTracksByGenrePatterns,
     getMixColor,
@@ -160,6 +161,7 @@ export class ProgrammaticPlaylistLibraryMixService extends ProgrammaticPlaylistS
             const genrePatternTracks = await findTracksByGenrePatterns(
                 [selectedGenre.name],
                 this.TRACK_LIMIT * 10,
+                `genre-${today}-${selectedGenre.id}-${userId}`,
             );
             const existingIds = new Set(tracks.map((track) => track.id));
             tracks = [
@@ -273,7 +275,7 @@ export class ProgrammaticPlaylistLibraryMixService extends ProgrammaticPlaylistS
             const selectedIds = new Set(
                 selectedTracks.map((track) => track.id),
             );
-            const fallbackTracks = await prisma.track.findMany({
+            const fallbackTracks = await sampleTracks(prisma, {
                 where: this.trackWhere({
                     id: { notIn: Array.from(selectedIds) },
                 }),
@@ -285,8 +287,8 @@ export class ProgrammaticPlaylistLibraryMixService extends ProgrammaticPlaylistS
                         },
                     },
                 },
-                orderBy: { id: "asc" },
                 take: this.TRACK_LIMIT * 50,
+                seedKey: `${seedKey}-library-fallback`,
             });
 
             const shuffledFallback = seededShuffle(
@@ -345,7 +347,7 @@ export class ProgrammaticPlaylistLibraryMixService extends ProgrammaticPlaylistS
                 (trackId): trackId is string => typeof trackId === "string",
             );
 
-        const candidateTracks = await prisma.track.findMany({
+        const candidateTracks = await sampleTracks(prisma, {
             where: this.trackWhere(
                 overplayedIds.length > 0
                     ? { id: { notIn: overplayedIds } }
@@ -364,8 +366,8 @@ export class ProgrammaticPlaylistLibraryMixService extends ProgrammaticPlaylistS
                     },
                 },
             },
-            orderBy: { id: "asc" },
             take: this.TRACK_LIMIT * 50,
+            seedKey: `rediscover-${today}-${userId}`,
         });
 
         const underplayedTracks = candidateTracks.filter(

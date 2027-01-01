@@ -62,7 +62,6 @@ export function sampleUniform<T>(
 }
 
 interface ArtistBucket<T> {
-    key: string;
     tracks: T[];
     weight: number;
     capacity: number;
@@ -112,10 +111,7 @@ const distributeSlots = <T>(
     // target itself: each pass assigns at least one slot or exits.
     let remaining = target - assigned;
     const byRemainder = [...buckets].sort(
-        (a, b) =>
-            b.remainder - a.remainder ||
-            b.weight - a.weight ||
-            a.key.localeCompare(b.key),
+        (a, b) => b.remainder - a.remainder || b.weight - a.weight,
     );
     let guard = target;
     while (remaining > 0 && guard > 0) {
@@ -159,9 +155,8 @@ export function allocateTracksWithArtistWeighting<T>(
     const ceiling = Math.max(1, Math.floor(targetCount * ceilingShare));
 
     const buckets: ArtistBucket<T>[] = [];
-    for (const [key, bucketTracks] of groupByArtist(tracks, getArtistKey)) {
+    for (const bucketTracks of groupByArtist(tracks, getArtistKey).values()) {
         buckets.push({
-            key,
             tracks: bucketTracks,
             weight: Math.pow(bucketTracks.length, alpha),
             capacity: Math.min(bucketTracks.length, ceiling),
@@ -172,11 +167,13 @@ export function allocateTracksWithArtistWeighting<T>(
 
     const totalCapacity = buckets.reduce((sum, b) => sum + b.capacity, 0);
     const target = Math.min(targetCount, totalCapacity);
-    distributeSlots(buckets, target);
+    // Equal artists compete in random order. By key, the oldest would always win.
+    const shuffledBuckets = sampleUniform(buckets, buckets.length, rng);
+    distributeSlots(shuffledBuckets, target);
 
     // Sample each artist's slots without replacement, then interleave
     // round-robin (largest allocation first) so repeats are spaced.
-    const picks = buckets
+    const picks = shuffledBuckets
         .filter((bucket) => bucket.slots > 0)
         .map((bucket) => sampleUniform(bucket.tracks, bucket.slots, rng))
         .sort((a, b) => b.length - a.length);

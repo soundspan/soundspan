@@ -109,7 +109,10 @@ Programmatic playlist service behavior is covered by
 `src/services/__tests__/programmaticPlaylistsBehavior.test.ts`,
 `src/services/__tests__/programmaticPlaylistsCuratedMixes.test.ts`,
 `src/services/__tests__/programmaticPlaylistsDataDriven.test.ts`, and
-`src/services/__tests__/programmaticPlaylistsPriorityMixes.test.ts`.
+`src/services/__tests__/programmaticPlaylistsPriorityMixes.test.ts`. The random
+pools of the mixes, of radio from several songs and of Subsonic `getRandomSongs`
+are covered on real PostgreSQL by
+`tests-integration/randomPoolsPostgres.integration.test.ts`.
 
 | Domain                   | Test Files                                                                                                                                                                                                                   |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
