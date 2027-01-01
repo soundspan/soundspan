@@ -3411,6 +3411,62 @@ describe("library catalog list runtime coverage", () => {
         expect(localTrack.filePath).toBeDefined();
     });
 
+    it("returns the loudness and the peer of liked tracks", async () => {
+        const likedAt = new Date("2026-03-01T10:00:00.000Z");
+        const measured = {
+            loudnessLufs: -7.5,
+            truePeakDb: -0.3,
+        };
+        const measuredAlbum = {
+            albumLoudnessLufs: -8.5,
+            albumTruePeakDb: -0.1,
+        };
+        const local = {
+            ...createRadioTrack("local-1", measured),
+            album: { ...createRadioTrack("local-1").album, ...measuredAlbum },
+        };
+        mockLikedTrackCount.mockResolvedValueOnce(2);
+        mockLikedTrackFindMany.mockResolvedValueOnce([
+            { trackId: "local-1", likedAt },
+            { trackId: "peer-1", likedAt },
+        ]);
+        mockTrackFindMany.mockResolvedValueOnce([
+            local,
+            createRadioTrack("peer-1", {
+                ...measured,
+                origin: "FEDERATED",
+                federationPeer: {
+                    id: "peer",
+                    name: "Attic",
+                    outboundStatus: "OFFLINE",
+                },
+            }),
+        ]);
+
+        const res = createRes();
+        await likedPlaylistHandler(
+            { query: { limit: "10" }, user: { id: "user-1" } } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        const [localTrack, peerTrack] = res.body.tracks;
+        expect(localTrack).toMatchObject({
+            id: "local-1",
+            source: "local",
+            ...measured,
+            album: measuredAlbum,
+        });
+        expect(localTrack).not.toHaveProperty("peer");
+        expect(peerTrack).toMatchObject({
+            id: "peer-1",
+            source: "federated",
+            streamSource: "peer",
+            peer: { id: "peer", name: "Attic", online: false },
+            ...measured,
+        });
+    });
+
     it.each([
         [true, "tidal:987"],
         [false, "yt:vid1"],

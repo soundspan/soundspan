@@ -23,6 +23,8 @@ import type { PeerPlaylistSummary } from "@/lib/api/peerPlaylists";
 import { useFeatures } from "@/lib/features-context";
 import { PeerBadge } from "@/components/ui/PeerBadge";
 import { peerPlaylistHref } from "@/lib/unifiedPlaylists";
+import { isPlayableTrackItem, toAudioTrack } from "@/lib/playlistItemPlayback";
+import { useToast } from "@/lib/toast-context";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { api } from "@/lib/api";
 import { cn } from "@/utils/cn";
@@ -270,6 +272,7 @@ export default function PlaylistsPage() {
     useRouter();
     useAuth();
     const { playTracks } = useAudioControls();
+    const { toast } = useToast();
     const queryClient = useQueryClient();
     const [showHiddenTab, setShowHiddenTab] = useState(false);
     const [origin, setOrigin] = useState<PlaylistOrigin>("all");
@@ -317,33 +320,17 @@ export default function PlaylistsPage() {
     const handlePlayPlaylist = async (playlistId: string) => {
         try {
             const playlist = await api.getPlaylist(playlistId);
-            if (playlist?.items && playlist.items.length > 0) {
-                const tracks = playlist.items.flatMap((item) => {
-                    if (!item.track || item.playback?.isPlayable === false) {
-                        return [];
-                    }
-                    return [
-                        {
-                            id: item.track.id,
-                            title: item.track.title,
-                            artist: {
-                                name:
-                                    item.track.album?.artist?.name || "Unknown",
-                                id: item.track.album?.artist?.id,
-                            },
-                            album: {
-                                title: item.track.album?.title || "Unknown",
-                                coverArt: item.track.album?.coverArt,
-                                id: item.track.album?.id,
-                            },
-                            duration: item.track.duration,
-                        },
-                    ];
-                });
-                playTracks(tracks, 0);
+            const tracks = (playlist?.items ?? [])
+                .filter(isPlayableTrackItem)
+                .map(toAudioTrack);
+            if (tracks.length === 0) {
+                toast.error("No playable tracks in this playlist yet");
+                return;
             }
+            playTracks(tracks, 0);
         } catch (error) {
             sharedFrontendLogger.error("Failed to play playlist:", error);
+            toast.error("Failed to play playlist");
         }
     };
 

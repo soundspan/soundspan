@@ -14,7 +14,7 @@ import { AudioWaveform, Loader2 } from "lucide-react";
 import { api, type MoodType, type MoodBucketPreset } from "@/lib/api";
 import { useFeatures } from "@/lib/features-context";
 import { useAudioControls } from "@/lib/audio-controls-context";
-import type { Track } from "@/lib/audio-state-context";
+import { toPlayerTrack } from "@/lib/toPlayerTrack";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
@@ -108,20 +108,7 @@ export function MoodPills() {
         try {
             const mix = await api.getMoodBucketMix(mood);
             if (mix.tracks && mix.tracks.length > 0) {
-                const tracks: Track[] = mix.tracks.map((t) => ({
-                    id: t.id,
-                    title: t.title,
-                    artist: {
-                        name: t.album?.artist?.name || "Unknown Artist",
-                        id: t.album?.artist?.id,
-                    },
-                    album: {
-                        title: t.album?.title || "Unknown Album",
-                        coverArt: t.album?.coverUrl,
-                        id: t.albumId,
-                    },
-                    duration: t.duration,
-                }));
+                const tracks = mix.tracks.map(toPlayerTrack);
                 playTracks(tracks, 0);
                 await api.saveMoodBucketMix(mood);
                 toast.success(`${label} Mix`, {

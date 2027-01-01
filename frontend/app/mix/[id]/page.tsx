@@ -28,6 +28,7 @@ import { useMixQuery } from "@/hooks/useQueries";
 import { useQueuedTrackIds } from "@/hooks/useQueuedTrackIds";
 import { usePlayButtonFeedback } from "@/hooks/usePlayButtonFeedback";
 import { useFeatures } from "@/lib/features-context";
+import { toPlayerTrack } from "@/lib/toPlayerTrack";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 
 interface MixTrack {
@@ -35,9 +36,13 @@ interface MixTrack {
     title: string;
     duration: number;
     albumId: string;
+    loudnessLufs?: number | null;
+    truePeakDb?: number | null;
     album: {
         title: string;
         coverUrl?: string;
+        albumLoudnessLufs?: number | null;
+        albumTruePeakDb?: number | null;
         artist: {
             id: string;
             name: string;
@@ -124,23 +129,6 @@ function MixPageContent() {
         return mixTrackIds.has(currentTrack.id);
     }, [isPlaying, currentTrack, mixTrackIds, mix?.tracks?.length]);
 
-    const formatTracksForPlayback = (tracks: MixTrack[]) => {
-        return tracks.map((track) => ({
-            id: track.id,
-            title: track.title,
-            artist: {
-                name: track.album.artist.name,
-                id: track.album.artist.id,
-            },
-            album: {
-                title: track.album.title,
-                coverArt: track.album.coverUrl,
-                id: track.albumId,
-            },
-            duration: track.duration,
-        }));
-    };
-
     const handlePlayMix = () => {
         if (!mix?.tracks || mix.tracks.length === 0) return;
         triggerPlayFeedback();
@@ -155,39 +143,25 @@ function MixPageContent() {
             return;
         }
 
-        const tracks = formatTracksForPlayback(mix.tracks);
+        const tracks = (mix.tracks as MixTrack[]).map(toPlayerTrack);
         playTracks(tracks, 0);
     };
 
     const handlePlayTrack = (index: number) => {
         if (!mix?.tracks || mix.tracks.length === 0) return;
-        const tracks = formatTracksForPlayback(mix.tracks);
+        const tracks = (mix.tracks as MixTrack[]).map(toPlayerTrack);
         playTracks(tracks, index);
     };
 
     const handleShuffle = () => {
         if (!mix?.tracks) return;
-        const tracks = formatTracksForPlayback(mix.tracks);
+        const tracks = (mix.tracks as MixTrack[]).map(toPlayerTrack);
         const shuffled = shuffleArray(tracks);
         playTracks(shuffled, 0);
     };
 
     const handleAddToQueue = (track: MixTrack) => {
-        const formattedTrack = {
-            id: track.id,
-            title: track.title,
-            artist: {
-                name: track.album.artist.name,
-                id: track.album.artist.id,
-            },
-            album: {
-                title: track.album.title,
-                coverArt: track.album.coverUrl,
-                id: track.albumId,
-            },
-            duration: track.duration,
-        };
-        addToQueue(formattedTrack);
+        addToQueue(toPlayerTrack(track));
     };
 
     const handleSaveAsPlaylist = async () => {

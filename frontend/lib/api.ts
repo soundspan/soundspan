@@ -44,7 +44,11 @@ import { WithVibe } from "./api/vibe";
 import { WithYouTube } from "./api/youtube";
 import { WithYtMusic } from "./api/ytmusic";
 import type { LoudnessTrackMeasurements } from "./audio-engine/loudnessGainPolicy";
-import type { ResolvedMediaSource } from "@soundspan/media-metadata-contract";
+import type {
+    FederatedTrackPeer,
+    ResolvedMediaSource,
+    UnifiedTrackSource,
+} from "@soundspan/media-metadata-contract";
 
 export { vibeErrorMessage } from "./api/vibe";
 export {
@@ -166,6 +170,8 @@ export interface PlaylistDetailTrack {
     id: string;
     title: string;
     duration: number;
+    loudnessLufs?: number | null;
+    truePeakDb?: number | null;
     streamSource?: "peer" | "tidal" | "youtube";
     tidalTrackId?: number;
     youtubeVideoId?: string;
@@ -175,6 +181,8 @@ export interface PlaylistDetailTrack {
         id?: string;
         title: string;
         coverArt?: string | null;
+        albumLoudnessLufs?: number | null;
+        albumTruePeakDb?: number | null;
         artist: {
             id?: string;
             name: string;
@@ -431,10 +439,14 @@ export interface LikedPlaylistTrack {
     id: string;
     title: string;
     duration: number;
+    loudnessLufs?: number | null;
+    truePeakDb?: number | null;
     trackNo: number | null;
     filePath: string | null;
     likedAt: string;
-    source?: ResolvedMediaSource;
+    source?: UnifiedTrackSource;
+    /** Present on tracks that a linked server streams */
+    peer?: FederatedTrackPeer;
     provider?: {
         tidalTrackId: number | null;
         youtubeVideoId: string | null;
@@ -453,6 +465,8 @@ export interface LikedPlaylistTrack {
         id: string | null;
         title: string;
         coverArt: string | null;
+        albumLoudnessLufs?: number | null;
+        albumTruePeakDb?: number | null;
     };
 }
 

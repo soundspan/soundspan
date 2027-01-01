@@ -9,6 +9,7 @@ import type { PeerPlaylistTrack } from "@/lib/api/peerPlaylists";
 import { useAudioControls } from "@/lib/audio-context";
 import type { Track as AudioTrack } from "@/lib/audio-state-context";
 import { useToast } from "@/lib/toast-context";
+import { toPlayerTrack } from "@/lib/toPlayerTrack";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { formatTime } from "@/utils/formatTime";
 import {
@@ -19,33 +20,7 @@ import { queryKeys } from "@/lib/queryKeys";
 
 /** Maps a resolved peer playlist row onto the audio-context track shape. */
 function peerRowToAudioTrack(row: PeerPlaylistTrack): AudioTrack | null {
-    const track = row.track;
-    if (!row.isResolvable || !track) return null;
-    return {
-        id: track.id,
-        title: track.title,
-        artist: {
-            name: track.album.artist.name,
-            id: track.album.artist.id,
-        },
-        album: {
-            title: track.album.title,
-            coverArt: track.album.coverArt || undefined,
-            id: track.album.id,
-        },
-        duration: track.duration,
-        source: track.source,
-        peer: track.peer,
-        // The stream source union grows with the contract (peer tier);
-        // pass it through with its provider ids untouched.
-        ...(track.streamSource
-            ? {
-                  streamSource: track.streamSource,
-                  tidalTrackId: track.tidalTrackId,
-                  youtubeVideoId: track.youtubeVideoId,
-              }
-            : {}),
-    };
+    return row.isResolvable && row.track ? toPlayerTrack(row.track) : null;
 }
 
 /**

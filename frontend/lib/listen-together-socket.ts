@@ -25,8 +25,16 @@ export interface SyncQueueItem {
     id: string;
     title: string;
     duration: number;
+    loudnessLufs?: number | null;
+    truePeakDb?: number | null;
     artist: { id: string; name: string };
-    album: { id: string; title: string; coverArt: string | null };
+    album: {
+        id: string;
+        title: string;
+        coverArt: string | null;
+        albumLoudnessLufs?: number | null;
+        albumTruePeakDb?: number | null;
+    };
     mediaSource?: CanonicalMediaSource;
     provider?: CanonicalMediaProviderIdentity;
     streamSource?: RemoteMediaSource;
