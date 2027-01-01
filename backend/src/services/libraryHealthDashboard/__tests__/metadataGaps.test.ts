@@ -8,7 +8,11 @@ jest.mock("../../../utils/db", () => ({
     prisma: {
         album: { count: albumCount, findMany: albumFindMany },
         artist: { count: artistCount, findMany: jest.fn(async () => []) },
-        track: { count: trackCount, findMany: trackFindMany },
+        track: {
+            count: trackCount,
+            findMany: trackFindMany,
+            groupBy: async () => [],
+        },
     },
 }));
 

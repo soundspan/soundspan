@@ -19,6 +19,7 @@ const SAMPLED_SONGS = 200;
 export async function findAlbumsOfSameGenre(seedAlbumId: string) {
     const genres = await loadGenresOfTracks({
         ...TRACK_VISIBLE_WHERE,
+        ...TRACK_BROWSE_WHERE,
         albumId: seedAlbumId,
     });
     const songs = await sampleTracks(prisma, {

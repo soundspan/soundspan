@@ -40,10 +40,6 @@ const MISSING_MBID_ALBUM_WHERE = {
         { NOT: { rgMbid: { startsWith: "remote:" } } },
     ],
 } satisfies Prisma.AlbumWhereInput;
-const missingGenresWhere = async (): Promise<Prisma.TrackWhereInput> => ({
-    ...VISIBLE_LOCAL_TRACK_WHERE,
-    ...(await withoutGenreWhere()),
-});
 const MISSING_LYRICS_WHERE = {
     ...VISIBLE_LOCAL_TRACK_WHERE,
     OR: [{ lyrics: null }, { lyrics: { source: "none" } }],
@@ -66,7 +62,7 @@ const TRACK_SELECT = {
 
 /** Returns all dashboard metadata-gap counts without drill-down rows. */
 export async function getMetadataGapSummary() {
-    const missingGenres = await missingGenresWhere();
+    const missingGenres = await withoutGenreWhere(VISIBLE_LOCAL_TRACK_WHERE);
     const [artAlbums, artArtists, mbidAlbums, mbidArtists, genres, lyrics] =
         await Promise.all([
             prisma.album.count({ where: MISSING_ART_ALBUM_WHERE }),
@@ -161,7 +157,7 @@ export async function listMetadataGap(
     return listTrackGap(
         kind,
         kind === "missing-genres"
-            ? await missingGenresWhere()
+            ? await withoutGenreWhere(VISIBLE_LOCAL_TRACK_WHERE)
             : MISSING_LYRICS_WHERE,
         pagination,
     );

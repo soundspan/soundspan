@@ -9,10 +9,10 @@ import {
     getMetadataGapSummary,
     listMetadataGap,
 } from "../src/services/libraryHealthDashboard/metadataGaps";
+import { genreTrackWhere } from "../src/services/songGenres/genreFilter";
 import { selectLibraryRadioStationTracks } from "../src/services/libraryRadioStationSelection";
 import { programmaticPlaylistService as mixes } from "../src/services/programmaticPlaylists";
 import { prisma } from "../src/utils/db";
-import { NOT_FOUND_TAG } from "../src/utils/moodTagMarkers";
 import { editArtistGenres, storeArtistGenres, tagSong } from "./genreWriters";
 import {
     applyScaleMigrations,
@@ -73,7 +73,8 @@ const ARTISTS: Record<string, ArtistSeed> = {
     longer: { found: ["Shoe_Gaze Revival"], songs: 1 },
     discover: { found: ["shoe_gaze"], songs: 1, location: "DISCOVER" },
     bare: { songs: 2, firstSongTags: ["nothing that fits"] },
-    blank: { edited: [" ", NOT_FOUND_TAG], songs: 1 },
+    marked: { songs: 1, firstSongTags: ["_dreamy"] },
+    blank: { edited: [" ", "_not_found"], songs: 1 },
     removed: { found: ["shoe_gaze"], songs: 1, removed: true },
     catalog: { found: ["shoe_gaze"], songs: 1, location: "CATALOG" },
     filler: { found: ["Filler Beat"], songs: 20 },
@@ -117,6 +118,41 @@ async function seedArtist(id: string, seed: ArtistSeed): Promise<void> {
     if (seed.firstSongTags) await tagSong(`${id}-1`, seed.firstSongTags);
 }
 
+/** A peer album with a song without tags, and a hidden copy with a genre. */
+async function seedPeerAlbum(): Promise<void> {
+    await seedArtist("peered", { songs: 0, location: "FEDERATED" });
+    await prisma.federationPeer.create({
+        data: {
+            id: "peer",
+            name: "Peer",
+            direction: "CONSUMER",
+            createdById: "listener",
+        },
+    });
+    const song = {
+        albumId: "peered",
+        duration: 100,
+        fileModified: new Date(0),
+        fileSize: 1_000,
+        origin: "FEDERATED" as const,
+        peerId: "peer",
+    };
+    await prisma.track.createMany({
+        data: [
+            { ...song, id: "peered-1", remoteId: "1", title: "a", trackNo: 1 },
+            {
+                ...song,
+                id: "peered-2",
+                remoteId: "2",
+                title: "b",
+                trackNo: 2,
+                dedupOfTrackId: "stored-1",
+                essentiaGenres: ["House"],
+            },
+        ],
+    });
+}
+
 const sortedIds = (rows: { id: string }[]) => rows.map(({ id }) => id).sort();
 
 async function similarSongs(id: string): Promise<string[]> {
@@ -154,6 +190,7 @@ describeWithPostgres("features that read the genres of a song", () => {
         for (const [id, seed] of Object.entries(ARTISTS)) {
             await seedArtist(id, seed);
         }
+        await seedPeerAlbum();
     });
 
     afterAll(async () => {
@@ -221,6 +258,28 @@ describeWithPostgres("features that read the genres of a song", () => {
         });
     });
 
+    it("AC-3: finds a genre with more spellings than one query can bind", async () => {
+        const spell = (number: number) =>
+            Array.from("progressivehouse", (letter, bit) =>
+                (number >> bit) & 1 ? letter.toUpperCase() : letter,
+            ).join("");
+        const artist = { id: "filler" };
+        await editArtistGenres(
+            artist.id,
+            Array.from({ length: 16_384 }, (_, number) => spell(number)),
+        );
+        try {
+            const isFiller = await genreTrackWhere(
+                ["Progressivehouse"],
+                // Another client than the shared one reads past the cache.
+                prisma.$extends({}) as unknown as typeof prisma,
+            );
+            expect(await prisma.track.count({ where: isFiller })).toBe(20);
+        } finally {
+            await editArtistGenres(artist.id, []);
+        }
+    });
+
     it("AC-5: album recommendations share a genre with the album", async () => {
         expect(await recommendedAlbums("source")).toEqual([
             "discover",
@@ -229,6 +288,7 @@ describeWithPostgres("features that read the genres of a song", () => {
         ]);
         expect(await recommendedAlbums("tagged")).toEqual(["dreamer"]);
         expect(await recommendedAlbums("bare")).toEqual([]);
+        expect(await recommendedAlbums("peered")).toEqual([]);
     });
 
     it("AC-7: workout radio in a transaction reads only through its client", async () => {
@@ -267,7 +327,7 @@ describeWithPostgres("features that read the genres of a song", () => {
     it("AC-9: a song misses genres only when no source has one", async () => {
         await prisma.track.update({
             where: { id: "bare-2" },
-            data: { lastfmTags: [NOT_FOUND_TAG] },
+            data: { lastfmTags: [] },
         });
         const page = await listMetadataGap("missing-genres", {
             limit: 50,
@@ -278,11 +338,12 @@ describeWithPostgres("features that read the genres of a song", () => {
             "bare-1",
             "bare-2",
             "blank-1",
+            "marked-1",
             "tagged-2",
         ]);
-        expect(page.total).toBe(4);
+        expect(page.total).toBe(5);
         await expect(getMetadataGapSummary()).resolves.toMatchObject({
-            missingGenres: 4,
+            missingGenres: 5,
         });
         // The analyzer and the peer sync, which are not part of this suite,
         // write this column.
@@ -291,7 +352,7 @@ describeWithPostgres("features that read the genres of a song", () => {
             data: { essentiaGenres: ["Folk"] },
         });
         await expect(getMetadataGapSummary()).resolves.toMatchObject({
-            missingGenres: 3,
+            missingGenres: 4,
         });
     });
 });

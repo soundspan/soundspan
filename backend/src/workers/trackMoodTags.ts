@@ -5,11 +5,7 @@ import { lastFmService } from "../services/lastfm";
 import { LastFmAccessError } from "../services/lastfmAccess";
 import { prisma } from "../utils/db";
 import { toErrorMessage } from "../utils/errors";
-import {
-    LOOKUP_FAILED_TAG,
-    NO_MOOD_TAGS_TAG,
-    NOT_FOUND_TAG,
-} from "../utils/moodTagMarkers";
+import { LOOKUP_FAILED_TAG } from "../utils/moodTagMarkers";
 
 import { filterMoodTags } from "./enrichmentMoodTags";
 import { withTimeout } from "./enrichmentTimeout";
@@ -34,9 +30,9 @@ async function loadTrackInfo(artistName: string, title: string) {
 /** Tags to store. A mark stands in for them when there are none. */
 function toStoredTags(info: Awaited<ReturnType<typeof loadTrackInfo>>) {
     const tags = info?.toptags?.tag;
-    if (!tags) return [NOT_FOUND_TAG];
+    if (!tags) return ["_not_found"];
     const moodTags = filterMoodTags(tags.map((tag: any) => tag.name));
-    return moodTags.length > 0 ? moodTags : [NO_MOOD_TAGS_TAG];
+    return moodTags.length > 0 ? moodTags : ["_no_mood_tags"];
 }
 
 /** Look up and store the mood tags of a song. Throws when the lookup fails. */
