@@ -173,51 +173,101 @@ function unchangedWhere(row: LinkRow): Prisma.TrackMappingWhereInput {
     };
 }
 
-/** A row for each provider song that leaves. Without one it counts as unused. */
-function ownRows(
+type Change = Prisma.TrackMappingUncheckedUpdateManyInput;
+
+/** Whether another active link already has this provider song. */
+async function isLinkedElsewhere(
+    tx: Prisma.TransactionClient,
+    row: LinkRow,
+    song: Partial<LinkKeys>,
+): Promise<boolean> {
+    const other = await tx.trackMapping.findFirst({
+        where: { ...song, stale: false, id: { not: row.id } },
+        select: { id: true },
+    });
+    return other !== null;
+}
+
+/**
+ * The provider songs that leave the row. Each needs a row of its own, or it
+ * counts as unused. A song with another link gets none, because a row without
+ * a library song could hide that link.
+ */
+async function songsWithoutLink(
+    tx: Prisma.TransactionClient,
     row: LinkRow,
     keys: LinkKeys,
-): Prisma.TrackMappingCreateManyInput[] {
-    const own = { confidence: 1, source: "gap-fill" };
+): Promise<Partial<LinkKeys>[]> {
     const { trackTidalId, trackYtMusicId } = row;
-    return [
-        ...(trackTidalId && !keys.trackTidalId
-            ? [{ ...own, trackTidalId }]
-            : []),
-        ...(trackYtMusicId && !keys.trackYtMusicId
-            ? [{ ...own, trackYtMusicId }]
-            : []),
+    const leaving = [
+        ...(trackTidalId && !keys.trackTidalId ? [{ trackTidalId }] : []),
+        ...(trackYtMusicId && !keys.trackYtMusicId ? [{ trackYtMusicId }] : []),
     ];
+    const unlinked: Partial<LinkKeys>[] = [];
+    for (const song of leaving) {
+        if (!(await isLinkedElsewhere(tx, row, song))) unlinked.push(song);
+    }
+    return unlinked;
+}
+
+/** Whether the row would keep one provider song alone that has another link. */
+async function isLeftover(
+    tx: Prisma.TransactionClient,
+    row: LinkRow,
+    { trackId, trackTidalId, trackYtMusicId }: LinkKeys,
+): Promise<boolean> {
+    if (trackId || (trackTidalId && trackYtMusicId)) return false;
+    const song = trackTidalId ? { trackTidalId } : { trackYtMusicId };
+    return isLinkedElsewhere(tx, row, song);
 }
 
 /** Change the row and add the own rows, or change nothing. */
-function changeRow(
+async function changeRow(
+    tx: Prisma.TransactionClient,
     row: LinkRow,
     keys: LinkKeys,
-    data: Prisma.TrackMappingUncheckedUpdateManyInput,
+    data: Change,
 ): Promise<boolean> {
-    return prisma.$transaction(async (tx) => {
-        const { count } = await tx.trackMapping.updateMany({
-            where: unchangedWhere(row),
-            data,
-        });
-        if (count === 0) return false;
-        await tx.trackMapping.createMany({
-            data: ownRows(row, keys),
-            skipDuplicates: true,
-        });
-        return true;
+    const { count } = await tx.trackMapping.updateMany({
+        where: unchangedWhere(row),
+        data,
     });
+    if (count === 0) return false;
+    const songs = await songsWithoutLink(tx, row, keys);
+    await tx.trackMapping.createMany({
+        data: songs.map((song) => ({
+            ...song,
+            confidence: 1,
+            source: "gap-fill",
+        })),
+        skipDuplicates: true,
+    });
+    return true;
+}
+
+function retireRow(
+    tx: Prisma.TransactionClient,
+    row: LinkRow,
+    keys: LinkKeys,
+): Promise<boolean> {
+    return changeRow(tx, row, keys, { stale: true, staleAt: new Date() });
 }
 
 async function storeKeys(row: LinkRow, keys: LinkKeys): Promise<Outcome> {
     try {
-        return (await changeRow(row, keys, { ...keys })) ? "released" : "kept";
+        return await prisma.$transaction(async (tx) => {
+            if (await isLeftover(tx, row, keys))
+                return (await retireRow(tx, row, keys)) ? "retired" : "kept";
+            const isChanged = await changeRow(tx, row, keys, { ...keys });
+            return isChanged ? "released" : "kept";
+        });
     } catch (error) {
         if (!hasErrorCode(error, "P2002")) throw error;
         // Another active link already has exactly the remaining songs.
-        const retired = { stale: true, staleAt: new Date() };
-        return (await changeRow(row, keys, retired)) ? "retired" : "kept";
+        const isRetired = await prisma.$transaction((tx) =>
+            retireRow(tx, row, keys),
+        );
+        return isRetired ? "retired" : "kept";
     }
 }
 

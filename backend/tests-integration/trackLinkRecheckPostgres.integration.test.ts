@@ -304,6 +304,45 @@ withPostgres("recheck of song links in PostgreSQL", () => {
         ).toBe(1);
     });
 
+    it("adds no weaker link for a song that another link joins correctly", async () => {
+        // The TIDAL song leaves the first link and remains alone in the second.
+        await addLink("a-three", {
+            library: { artist: LANTERNS },
+            tidal: { artist: HARBORS },
+            youtube: { artist: LANTERNS },
+        });
+        await addLink("b-alone", {
+            library: { artist: LANTERNS },
+            tidal: { artist: HARBORS },
+        });
+        for (const id of ["a-three", "b-alone"]) {
+            await prisma.trackMapping.create({
+                data: {
+                    trackId: await addLibrarySong(`${id}-right`, {
+                        artist: HARBORS,
+                    }),
+                    trackTidalId: `${id}-tidal`,
+                    confidence: 0.9,
+                    source: "manual",
+                },
+            });
+        }
+
+        await expect(recheckTrackLinks()).resolves.toMatchObject({
+            released: 1,
+            retired: 1,
+        });
+        expect(await joined("a-three")).toBe("library+youtube");
+        expect(await joined("b-alone")).toBe("stale library+tidal");
+        for (const id of ["a-three", "b-alone"]) {
+            const active = await prisma.trackMapping.findMany({
+                where: { trackTidalId: `${id}-tidal`, stale: false },
+                select: { trackId: true },
+            });
+            expect(active).toEqual([{ trackId: `${id}-right-library` }]);
+        }
+    });
+
     it("keeps the finished part of an interrupted run and continues", async () => {
         for (const id of ["a", "b", "c"])
             await addLink(id, {
