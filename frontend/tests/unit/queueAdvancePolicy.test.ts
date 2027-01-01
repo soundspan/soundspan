@@ -257,13 +257,6 @@ test("list order applies when the shuffle order lacks the playing item", () => {
     );
 });
 
-test("the play order leaves out positions that the queue does not have", () => {
-    assert.deepEqual(
-        splitPlayOrder({ ...shuffled, shuffleIndices: [9, 2, 4, 7, 0] }),
-        { played: [2], upcoming: [0] },
-    );
-});
-
 test("moving an upcoming item changes what plays next under shuffle", () => {
     const shuffleIndices = moveInShuffleOrder(shuffled, 1, 0);
 

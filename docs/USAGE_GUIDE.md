@@ -228,7 +228,7 @@ Soundspan saves the queue, selected media, playback position, play intent, shuff
 
 With shuffle on, `Next Up` on the queue page lists songs in the shuffled order. Moving a song there changes when it plays, and the list order stays as it was.
 
-A reload keeps shuffle on and keeps the shuffled order. A queue that the server restores from an earlier save plays in list order until you turn shuffle off and on again.
+A reload keeps shuffle on and keeps the shuffled order. A queue that the server restores from an earlier save plays in list order until you turn shuffle off and on again, and `Next Up` shows that order.
 
 Soundspan leaves browser playback entries without an account untouched. It cannot restore an unsynced queue from those entries. Account separation in the player does not encrypt browser storage. Use separate browser profiles to keep locally saved data private from other people who use the device.
 

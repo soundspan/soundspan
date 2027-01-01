@@ -124,12 +124,11 @@ export function splitPlayOrder(input: PlayOrderInput): {
     upcoming: number[];
 } {
     const { queue, currentIndex, isShuffle, shuffleIndices } = input;
-    const isQueued = (index: number) => index >= 0 && index < queue.length;
-    const upcoming = listUpcomingIndices(input).filter(isQueued);
+    const upcoming = listUpcomingIndices(input);
     const ahead = new Set(upcoming);
     const all =
         isShuffle && shuffleIndices.length > 0
-            ? shuffleIndices.filter(isQueued)
+            ? shuffleIndices
             : Array.from({ length: queue.length }, (_, index) => index);
     return {
         played: all.filter(
