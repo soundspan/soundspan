@@ -32,26 +32,29 @@ export interface GenreCount {
 }
 
 /**
- * Folds a stored tag to the form that two spellings share. Returns null for a
- * tag that the genre catalog leaves out. The two forms of a Greek small sigma
- * count as one, because `toLowerCase` picks one by its position in the word.
+ * Folds a stored tag to the form that its spellings share. Returns null for a
+ * tag that the genre catalog leaves out. The catalog groups with PostgreSQL
+ * `LOWER`, which depends on the locale of the database. This form joins
+ * everything that any locale joins: also the dotted capital I, and both forms
+ * of a small sigma.
  */
 export function toGenreKey(tag: unknown): string | null {
     if (typeof tag !== "string") return null;
     const label = tag.trim();
     if (label === "" || label.startsWith("_")) return null;
     if (Array.from(label).length > MAX_GENRE_LENGTH) return null;
-    return label.toLowerCase().replace(/ς/g, "σ");
+    return label.replace(/İ/g, "i").toLowerCase().replace(/ς/g, "σ");
 }
 
 /**
  * Returns the longest part of a key that PostgreSQL finds in every spelling.
  * `LOWER` changes only ASCII letters in a database with the C locale, so the
- * part holds ASCII and letters without case. It can be empty.
+ * part holds ASCII and letters without case. It leaves out i and k, which can
+ * stem from a dotted capital I and a Kelvin sign. It can be empty.
  */
 function toSearchText(key: string): string {
     return key
-        .split(/i\u0307|[^\p{ASCII}\p{Lo}]/u)
+        .split(/[ik]|[^\p{ASCII}\p{Lo}]/u)
         .reduce((longest, part) =>
             part.length > longest.length ? part : longest,
         );
@@ -141,6 +144,8 @@ export async function listGenreCounts(): Promise<GenreCount[]> {
     });
     const members = await countGenreMembers();
     const genres: GenreCount[] = [];
+    // The catalog can list two spellings of one key. The most used one is kept.
+    catalog.sort((left, right) => right.weight - left.weight);
     for (const { label } of catalog) {
         const key = toGenreKey(label) ?? "";
         const found = members.get(key);
@@ -150,7 +155,6 @@ export async function listGenreCounts(): Promise<GenreCount[]> {
             songCount: found.songs,
             albumCount: found.albumIds.size,
         });
-        // A database with the C locale lists two spellings. Keep the first.
         members.delete(key);
     }
     return genres.sort((left, right) => left.value.localeCompare(right.value));

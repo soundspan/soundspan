@@ -77,11 +77,11 @@ const ARTISTS: Record<string, ArtistSeed> = {
     },
     Gamma: {
         found: ["Lo_Fi"],
-        edited: ["hip-hop ", "русский рок", "ΡΟΚΣ", "Alpha"],
+        edited: ["hip-hop ", "русский рок", "Indie", "ΡΟΚΣ", "Alpha"],
         albums: [{ id: "gamma-1", songs: 2 }],
     },
     Near: {
-        found: ["Trip Hip-Hop", "Lo-Fi", "100x Electronica"],
+        found: ["Trip Hip-Hop", "Lo-Fi", "100x Electronica", "İndie"],
         albums: [{ id: "near-1", songs: 1 }],
     },
     Hidden: {
@@ -92,11 +92,11 @@ const ARTISTS: Record<string, ArtistSeed> = {
         ],
     },
     Peer: {
-        found: ["Hip-Hop", "Peer Genre"],
+        found: ["Hip-Hop", "Peer Genre", "chanson été"],
         albums: [
             {
                 id: "peer-own",
-                songs: 1,
+                songs: 3,
                 location: "FEDERATED",
                 isPeer: true,
             },
@@ -120,11 +120,13 @@ const EXPECTED_GENRES = [
     { value: "100x Electronica", songCount: 1, albumCount: 1 },
     { value: "ambient", songCount: 2, albumCount: 2 },
     { value: "Bulk", songCount: BULK_SONGS, albumCount: 1 },
-    { value: "Chanson Été", songCount: 1, albumCount: 1 },
-    { value: "Hip-Hop", songCount: 12, albumCount: 5 },
+    { value: "chanson été", songCount: 4, albumCount: 2 },
+    { value: "Hip-Hop", songCount: 14, albumCount: 5 },
+    { value: "Indie", songCount: 3, albumCount: 2 },
+    { value: "\u212a-Pop", songCount: 1, albumCount: 1 },
     { value: "Lo_Fi", songCount: 2, albumCount: 1 },
     { value: "Lo-Fi", songCount: 1, albumCount: 1 },
-    { value: "Peer Genre", songCount: 1, albumCount: 1 },
+    { value: "Peer Genre", songCount: 3, albumCount: 1 },
     { value: "Trip Hip-Hop", songCount: 1, albumCount: 1 },
     { value: "ΡΟΚΣ", songCount: 2, albumCount: 1 },
     { value: "Русский рок", songCount: 6, albumCount: 2 },
@@ -221,7 +223,7 @@ async function seedLibrary(): Promise<void> {
     // this column.
     await prisma.track.update({
         where: { id: "near-1-1" },
-        data: { essentiaGenres: ["Chanson Été", "Шансон"] },
+        data: { essentiaGenres: ["Chanson Été", "Шансон", "\u212a-Pop"] },
     });
 }
 
@@ -336,9 +338,10 @@ describeWithPostgres.each(["en_US.utf8", "C"])(
         });
 
         it("finds song tags with capital letters outside ASCII", async () => {
-            expect(await songPage("chanson ÉTÉ", 50, 0)).toEqual([
+            expect(await songPage("chanson ÉTÉ", 50, 0)).toContain(
                 "tr-near-1-1",
-            ]);
+            );
+            expect(await songPage("K-POP", 50, 0)).toEqual(["tr-near-1-1"]);
             expect(await songPage("ШАНСОН", 50, 0)).toEqual(["tr-near-1-1"]);
         });
 
@@ -381,8 +384,10 @@ describeWithPostgres.each(["en_US.utf8", "C"])(
         it("leaves out hidden songs and copies", async () => {
             expect(await songPage("Hidden Genre", 50, 0)).toEqual([]);
             expect(await albumPage("Hidden Genre", 50, 0)).toEqual([]);
-            expect(await songPage("Peer Genre", 50, 0)).toEqual([
+            expect((await songPage("Peer Genre", 50, 0)).sort()).toEqual([
                 "tr-peer-own-1",
+                "tr-peer-own-2",
+                "tr-peer-own-3",
             ]);
         });
     },
