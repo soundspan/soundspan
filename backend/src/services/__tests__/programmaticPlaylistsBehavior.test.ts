@@ -52,6 +52,10 @@ jest.mock("../musicData/similarArtists", () => {
     return { getSimilarArtists: lastFmService.getSimilarArtists };
 });
 
+jest.mock("../libraryRadioRandomSample", () =>
+    jest.requireActual("./support/singlePageSampler"),
+);
+
 jest.mock("../moodBucketService", () => ({
     moodBucketService: {
         getUserMoodMix: jest.fn(),
@@ -988,9 +992,7 @@ describe("ProgrammaticPlaylistService behavior coverage", () => {
         const genreTracks = makeTracks(4, "workout-genre", { artistGroups: 4 });
 
         (mockPrisma.genre.findMany as jest.Mock).mockResolvedValue([
-            {
-                trackGenres: genreTracks.map((track) => ({ track })),
-            },
+            { id: "genre-1" },
         ]);
 
         (mockPrisma.track.findMany as jest.Mock)
@@ -1000,6 +1002,7 @@ describe("ProgrammaticPlaylistService behavior coverage", () => {
             .mockResolvedValueOnce(
                 makeTracks(3, "workout-audio", { artistGroups: 3 }),
             )
+            .mockResolvedValueOnce(genreTracks)
             .mockResolvedValueOnce(
                 makeTracks(2, "workout-album-genre", { artistGroups: 2 }),
             )

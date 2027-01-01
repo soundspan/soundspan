@@ -476,6 +476,7 @@ describe("subsonic core compatibility handlers", () => {
                     album: {
                         location: { in: ["LIBRARY", "FEDERATED"] },
                     },
+                    random: { gte: 0.6 },
                 },
                 select: expect.objectContaining({
                     loudnessLufs: true,

@@ -4,6 +4,7 @@ import {
     type CuratedVibeMixDefinition,
 } from "../curatedVibeMixDefinitions";
 import { ProgrammaticPlaylistContextualMixService } from "./contextualMixes";
+import { sampleTracks } from "../libraryRadioRandomSample";
 import {
     getMixColor,
     type ProgrammaticMix,
@@ -29,7 +30,7 @@ export class ProgrammaticPlaylistCuratedMixService extends ProgrammaticPlaylistC
             return null;
         }
 
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 ...definition.where,
@@ -214,7 +215,7 @@ export class ProgrammaticPlaylistCuratedMixService extends ProgrammaticPlaylistC
         today: string,
     ): Promise<ProgrammaticMix | null> {
         // STRICT criteria: cozy, background-appropriate music only
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 AND: [
@@ -269,6 +270,7 @@ export class ProgrammaticPlaylistCuratedMixService extends ProgrammaticPlaylistC
                 },
             },
             take: 120,
+            seedKey: `coffee-shop-${today}-${userId}`,
         });
 
         if (tracks.length < this.MIN_TRACKS_DAILY) {

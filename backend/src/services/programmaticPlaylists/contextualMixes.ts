@@ -1,6 +1,7 @@
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { ProgrammaticPlaylistAudioAnalysisMixService } from "./audioAnalysisMixes";
+import { sampleTracks } from "../libraryRadioRandomSample";
 import {
     findTracksByGenrePatterns,
     getMixColor,
@@ -22,7 +23,7 @@ export class ProgrammaticPlaylistContextualMixService extends ProgrammaticPlayli
         mixName: string,
         mixDescription: string,
     ): Promise<ProgrammaticMix | null> {
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 lastfmTags: {
                     has: moodTag,
@@ -32,6 +33,7 @@ export class ProgrammaticPlaylistContextualMixService extends ProgrammaticPlayli
                 album: { select: { coverUrl: true } },
             },
             take: 100,
+            seedKey: `mood-${moodTag}-${today}`,
         });
 
         if (tracks.length < 15) return null;
@@ -68,7 +70,7 @@ export class ProgrammaticPlaylistContextualMixService extends ProgrammaticPlayli
         let tracks: any[] = [];
 
         // Strategy 1: Last.fm/mood tags
-        const taggedTracks = await prisma.track.findMany({
+        const taggedTracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 OR: [
                     {
@@ -86,13 +88,14 @@ export class ProgrammaticPlaylistContextualMixService extends ProgrammaticPlayli
             }),
             include: { album: { select: { coverUrl: true } } },
             take: 100,
+            seedKey: `road-trip-${today}`,
         });
         tracks = taggedTracks;
         logger.debug(`[ROAD TRIP MIX] Found ${tracks.length} tracks from tags`);
 
         // Strategy 2: Audio analysis (medium-high energy, good tempo)
         if (tracks.length < 15) {
-            const audioTracks = await prisma.track.findMany({
+            const audioTracks = await sampleTracks(prisma, {
                 where: this.trackWhere({
                     analysisStatus: "completed",
                     energy: { gte: 0.5, lte: 0.8 },
@@ -100,6 +103,7 @@ export class ProgrammaticPlaylistContextualMixService extends ProgrammaticPlayli
                 }),
                 include: { album: { select: { coverUrl: true } } },
                 take: 100,
+                seedKey: `road-trip-${today}`,
             });
             const existingIds = new Set(tracks.map((t) => t.id));
             tracks = [
@@ -123,6 +127,7 @@ export class ProgrammaticPlaylistContextualMixService extends ProgrammaticPlayli
             const albumGenreTracks = await findTracksByGenrePatterns(
                 roadTripGenres,
                 100,
+                `road-trip-${today}`,
             );
             const existingIds = new Set(tracks.map((t) => t.id));
             tracks = [
@@ -189,7 +194,7 @@ export class ProgrammaticPlaylistContextualMixService extends ProgrammaticPlayli
         userId: string,
         today: string,
     ): Promise<ProgrammaticMix | null> {
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 OR: [
                     {
@@ -243,7 +248,7 @@ export class ProgrammaticPlaylistContextualMixService extends ProgrammaticPlayli
         userId: string,
         today: string,
     ): Promise<ProgrammaticMix | null> {
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 OR: [
                     {
@@ -296,7 +301,7 @@ export class ProgrammaticPlaylistContextualMixService extends ProgrammaticPlayli
         userId: string,
         today: string,
     ): Promise<ProgrammaticMix | null> {
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 OR: [
                     {

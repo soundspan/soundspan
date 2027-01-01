@@ -8,6 +8,7 @@ import {
 import { logger } from "../utils/logger";
 import { redisClient } from "../utils/redis";
 import { findSimilarTracks } from "./hybridSimilarity";
+import { sampleTracks } from "./libraryRadioRandomSample";
 import { getSearchCacheVersion } from "./searchCacheVersion";
 
 const CACHE_TTL_SECONDS = 300;
@@ -356,7 +357,7 @@ function toScalarCandidate(row: RadioScalarCandidate): RadioScalarCandidate {
 async function loadScalarCandidatesFromDatabase(): Promise<
     RadioScalarCandidate[]
 > {
-    const rows = await prisma.track.findMany({
+    const rows = await sampleTracks(prisma, {
         where: {
             analysisStatus: "completed",
             removedAt: null,
@@ -376,13 +377,12 @@ async function loadScalarCandidatesFromDatabase(): Promise<
             ],
         },
         select: scalarCandidateSelect,
-        orderBy: { id: "asc" },
         take: RADIO_SCALAR_CANDIDATE_LIMIT,
     });
     return rows.map(toScalarCandidate);
 }
 
-/** Loads the cached, composite-index-filtered scalar candidate pool. */
+/** Loads the cached scalar candidate pool, a random sample of the library. */
 export async function loadScalarRadioCandidatePool(): Promise<
     RadioScalarCandidate[]
 > {

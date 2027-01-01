@@ -46,6 +46,10 @@ jest.mock("../musicData/similarArtists", () => {
     return { getSimilarArtists: lastFmService.getSimilarArtists };
 });
 
+jest.mock("../libraryRadioRandomSample", () =>
+    jest.requireActual("./support/singlePageSampler"),
+);
+
 jest.mock("../moodBucketService", () => ({
     moodBucketService: {
         getUserMoodMix: jest.fn(),

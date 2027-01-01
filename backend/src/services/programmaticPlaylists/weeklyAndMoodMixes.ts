@@ -1,5 +1,6 @@
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
+import { sampleTracks } from "../libraryRadioRandomSample";
 import { ProgrammaticPlaylistCuratedMixService } from "./curatedMixes";
 import {
     getMixColor,
@@ -14,17 +15,17 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
 
     /**
      * "Deep Cuts" - Hidden gems from your library
-     * Tracks with playCount < 3 from artists you play often
+     * Tracks that the listener never played, or at most 3 times
      */
     async generateDeepCuts(
         userId: string,
         today: string,
     ): Promise<ProgrammaticMix | null> {
-        // Get tracks that haven't been played much
-        const tracks = await prisma.track.findMany({
+        // Tracks that this listener has never played
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 plays: {
-                    none: {},
+                    none: { userId },
                 },
             }),
             include: {
@@ -39,12 +40,12 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
         });
 
         if (tracks.length < 15) {
-            // Fallback: tracks with few plays
-            const lowPlayTracks = await prisma.track.findMany({
+            // Fallback: tracks that this listener played at most 3 times
+            const lowPlayTracks = await sampleTracks(prisma, {
                 where: this.trackWhere(),
                 include: {
                     album: { select: { coverUrl: true } },
-                    _count: { select: { plays: true } },
+                    _count: { select: { plays: { where: { userId } } } },
                 },
                 take: 200,
             });
@@ -121,13 +122,14 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
             "F",
         ];
 
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 key: { not: null },
             }),
             include: { album: { select: { coverUrl: true } } },
             take: 200,
+            seedKey: `key-journey-${today}`,
         });
 
         if (tracks.length < 15) return null;
@@ -193,7 +195,7 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
         userId: string,
         today: string,
     ): Promise<ProgrammaticMix | null> {
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 bpm: { not: null },
@@ -279,7 +281,7 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
         userId: string,
         today: string,
     ): Promise<ProgrammaticMix | null> {
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 instrumentalness: { gte: 0.75 },
@@ -324,7 +326,7 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
         const dayOfWeek = new Date().getDay();
         if (dayOfWeek !== 1) return null;
 
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere({
                 analysisStatus: "completed",
                 keyScale: "minor",
@@ -604,7 +606,7 @@ export class ProgrammaticPlaylistWeeklyAndMoodMixService extends ProgrammaticPla
                 where.moodElectronic.lte = params.moodElectronic.max;
         }
 
-        const tracks = await prisma.track.findMany({
+        const tracks = await sampleTracks(prisma, {
             where: this.trackWhere(where),
             include: { album: { select: { coverUrl: true } } },
             take: 100,

@@ -10,6 +10,7 @@ import {
 } from "./trackPreference";
 import { buildTrackPreferenceScoreMapForUser } from "./libraryTrackPreferences";
 import { loadScalarRadioCandidatePool } from "./libraryRadioCache";
+import { sampleTrackIds } from "./libraryRadioRandomSample";
 import { getMergedGenres } from "../utils/metadataOverrides";
 import { shuffleArray } from "../utils/shuffle";
 import { escapeLikePattern } from "../utils/likePattern";
@@ -256,16 +257,13 @@ export const buildMultiTrackRadio = async (
     if (resultIds.length < limitNum) {
         // Fallback C: Random library fill
         const currentExclude = [...excludeSet, ...resultIds];
-        const randomTracks = await prisma.track.findMany({
-            where: {
-                ...TRACK_VISIBLE_WHERE,
-                id: { notIn: currentExclude },
-            },
-            select: { id: true },
-            take: (limitNum - resultIds.length) * 3,
-        });
-        const shuffled = shuffleArray(randomTracks.map((t) => t.id));
-        const newRandomIds = shuffled.slice(0, limitNum - resultIds.length);
+        const newRandomIds = shuffleArray(
+            await sampleTrackIds(
+                prisma,
+                { ...TRACK_VISIBLE_WHERE, id: { notIn: currentExclude } },
+                limitNum - resultIds.length,
+            ),
+        );
         resultIds.push(...newRandomIds);
         if (newRandomIds.length > 0) {
             logger.debug(

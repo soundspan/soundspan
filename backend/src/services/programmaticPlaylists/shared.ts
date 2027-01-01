@@ -14,6 +14,10 @@ import {
     seededShuffle,
 } from "../artistSlotAllocation";
 import {
+    sampleTracks,
+    walkTracksInSampleOrder,
+} from "../libraryRadioRandomSample";
+import {
     applyArtistCap,
     type ArtistCapTrack,
 } from "../programmaticPlaylistArtistCap";
@@ -213,15 +217,17 @@ export type TrackWithAlbumCover = {
  * Helper to find tracks matching genre patterns.
  * Uses lastfmTags and essentiaGenres on tracks (String[]) first,
  * then falls back to filtering album.genres (JSON array) in memory.
+ * Both draw from the whole library. The same seed key gives the same tracks.
  */
 export async function findTracksByGenrePatterns(
     genrePatterns: string[],
-    limit: number = 100,
+    limit: number,
+    seedKey: string,
 ): Promise<TrackWithAlbumCover[]> {
     // Strategy 1: Use track's lastfmTags and essentiaGenres (native String[] fields)
     const tagPatterns = genrePatterns.map((g) => g.toLowerCase());
 
-    const tracks = await prisma.track.findMany({
+    const tracks = await sampleTracks(prisma, {
         where: {
             ...TRACK_VISIBLE_WHERE,
             ...TRACK_BROWSE_WHERE,
@@ -246,58 +252,51 @@ export async function findTracksByGenrePatterns(
             },
         },
         take: limit,
+        seedKey,
     });
 
     if (tracks.length >= 15) {
         return tracks as TrackWithAlbumCover[];
     }
 
-    // Strategy 2: Paged scan over canonical + user genres to avoid first-page bias.
+    // Strategy 2: Paged scan over canonical + user genres.
     const genreMatched: TrackWithAlbumCover[] = [];
-    const batchSize = 100;
-    let cursorId: string | undefined;
-
-    while (genreMatched.length + tracks.length < limit) {
-        const albumTracks = await prisma.track.findMany({
-            where: {
-                ...TRACK_VISIBLE_WHERE,
-                ...TRACK_BROWSE_WHERE,
-                album: {
-                    OR: [
-                        { genres: { not: { equals: null } } },
-                        { userGenres: { not: { equals: null } } },
-                        {
-                            artist: {
-                                userGenres: { not: { equals: null } },
-                            },
-                        },
-                    ],
-                },
-            },
-            include: {
-                album: {
-                    select: {
-                        coverUrl: true,
-                        genres: true,
-                        userGenres: true,
+    const pages = walkTracksInSampleOrder(prisma, {
+        where: {
+            ...TRACK_VISIBLE_WHERE,
+            ...TRACK_BROWSE_WHERE,
+            album: {
+                OR: [
+                    { genres: { not: { equals: null } } },
+                    { userGenres: { not: { equals: null } } },
+                    {
                         artist: {
-                            select: {
-                                id: true,
-                                userGenres: true,
-                            },
+                            userGenres: { not: { equals: null } },
+                        },
+                    },
+                ],
+            },
+        },
+        include: {
+            album: {
+                select: {
+                    coverUrl: true,
+                    genres: true,
+                    userGenres: true,
+                    artist: {
+                        select: {
+                            id: true,
+                            userGenres: true,
                         },
                     },
                 },
             },
-            orderBy: { id: "asc" },
-            take: batchSize,
-            ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
-        });
+        },
+        take: 100,
+        seedKey,
+    });
 
-        if (albumTracks.length === 0) {
-            break;
-        }
-
+    for await (const albumTracks of pages) {
         for (const track of albumTracks) {
             const albumGenres = track.album.genres as string[] | null;
             const albumUserGenres =
@@ -323,10 +322,7 @@ export async function findTracksByGenrePatterns(
             }
         }
 
-        if (albumTracks.length < batchSize) {
-            break;
-        }
-        cursorId = albumTracks[albumTracks.length - 1].id;
+        if (genreMatched.length + tracks.length >= limit) break;
     }
 
     // Merge unique tracks.
@@ -463,7 +459,7 @@ export class ProgrammaticPlaylistServiceBase {
         );
 
         const selectedIds = new Set(selectedTracks.map((track) => track.id));
-        const fallbackTracks = (await prisma.track.findMany({
+        const fallbackTracks = (await sampleTracks(prisma, {
             where: this.trackWhere({ id: { notIn: Array.from(selectedIds) } }),
             include: {
                 album: {
@@ -473,8 +469,8 @@ export class ProgrammaticPlaylistServiceBase {
                     },
                 },
             },
-            orderBy: { id: "asc" },
             take: targetCount * 50,
+            seedKey: `${seedKey}-library-diversity-backfill`,
         })) as unknown as T[];
 
         const shuffledFallback = seededShuffle(

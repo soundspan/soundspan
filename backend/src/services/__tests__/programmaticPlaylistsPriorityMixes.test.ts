@@ -44,6 +44,10 @@ jest.mock("../musicData/similarArtists", () => {
     return { getSimilarArtists: lastFmService.getSimilarArtists };
 });
 
+jest.mock("../libraryRadioRandomSample", () =>
+    jest.requireActual("./support/singlePageSampler"),
+);
+
 jest.mock("../moodBucketService", () => ({
     moodBucketService: {
         getUserMoodMix: jest.fn(),
@@ -446,7 +450,6 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
                     AND: expect.any(Array),
                     id: { notIn: ["overplayed-1", "overplayed-2"] },
                 },
-                orderBy: { id: "asc" },
                 take: 1000,
             }),
         );
@@ -484,7 +487,6 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
                     },
                     AND: expect.any(Array),
                 },
-                orderBy: { id: "asc" },
                 take: 1000,
             }),
         );
@@ -506,13 +508,10 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
             },
         }));
 
-        const genres = [
-            {
-                trackGenres: partyTracks.map((track) => ({ track })),
-            },
-        ];
-
-        (mockPrisma.genre.findMany as jest.Mock).mockResolvedValue(genres);
+        (mockPrisma.genre.findMany as jest.Mock).mockResolvedValue([
+            { id: "genre-1" },
+        ]);
+        (mockPrisma.track.findMany as jest.Mock).mockResolvedValue(partyTracks);
 
         const mix = await service.generatePartyMix("user-1", "2026-02-13");
         expect(mix).not.toBeNull();
@@ -673,10 +672,9 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
         }));
 
         (mockPrisma.genre.findMany as jest.Mock).mockResolvedValue([
-            {
-                trackGenres: focusTracks.map((track) => ({ track })),
-            },
+            { id: "genre-1" },
         ]);
+        (mockPrisma.track.findMany as jest.Mock).mockResolvedValue(focusTracks);
 
         const mix = await service.generateFocusMix("user-1", "2026-02-13");
         expect(mix).not.toBeNull();

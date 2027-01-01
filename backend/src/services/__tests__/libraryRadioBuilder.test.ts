@@ -166,8 +166,7 @@ describe("buildMultiTrackRadio genre fallback", () => {
     ])("binds genre %j as literal LIKE pattern %j", async (genre, pattern) => {
         mockTrackFindMany
             .mockResolvedValueOnce([createSeedTrack(genre)])
-            .mockResolvedValueOnce([])
-            .mockResolvedValueOnce([]);
+            .mockResolvedValue([]);
 
         await buildMultiTrackRadio(["seed-1"], ["seed-1"], 10, "user-1");
 
