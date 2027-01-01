@@ -130,6 +130,14 @@ test("a save sends the Audiobookshelf server, key and user together or not at al
     await edit({ audiobookshelfApiKey: "second-key" });
     assert.equal(await save(), true);
     assert.deepEqual(account(), ["http://abs", "second-key", "first"]);
+
+    await edit({ audiobookshelfProgressUserId: "second" });
+    assert.equal(await save(), true);
+    assert.deepEqual(account(), ["http://abs", "second-key", "second"]);
+
+    await edit({ audiobookshelfUrl: "http://other" });
+    assert.equal(await save(), true);
+    assert.deepEqual(account(), ["http://other", "second-key", "second"]);
 });
 
 test("a save leaves the Audiobookshelf user out unless this admin edited it", async (t) => {
