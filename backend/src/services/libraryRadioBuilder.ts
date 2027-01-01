@@ -64,6 +64,65 @@ export const selectTracksWithArtistDiversity = <
     });
 };
 
+type SeedVector = NonNullable<ReturnType<typeof computeAggregateFeatureVector>>;
+
+/** Score the candidate pool against the seeds, and limit each artist. */
+async function selectVibeMatches(
+    seedVector: SeedVector,
+    seedTracks: { lastfmTags: string[]; essentiaGenres: string[] }[],
+    excludeSet: ReadonlySet<string>,
+    limitNum: number,
+): Promise<string[]> {
+    // Merge tags and genres from all seeds
+    const allTags = new Set<string>();
+    const allGenres = new Set<string>();
+    for (const t of seedTracks) {
+        for (const tag of t.lastfmTags || []) allTags.add(tag);
+        for (const genre of t.essentiaGenres || []) allGenres.add(genre);
+    }
+
+    const candidates = (await loadScalarRadioCandidatePool()).filter(
+        (candidate) => !excludeSet.has(candidate.id),
+    );
+
+    logger.debug(
+        `[Radio:multi-seed] Found ${candidates.length} analyzed candidates to score against ${seedTracks.length} seed tracks`,
+    );
+
+    const scored = scoreTracksAgainstSeed(
+        seedVector,
+        [...allTags],
+        [...allGenres],
+        candidates,
+        new Map(),
+        applyTrackPreferenceSimilarityBias,
+    );
+
+    logger.debug(
+        `[Radio:multi-seed] Vibe scoring matched ${scored.length} tracks above threshold`,
+    );
+
+    // Apply artist diversity to scored results
+    const candidateArtistMap = new Map(
+        candidates.map((c) => [c.id, c.album?.artistId ?? ""]),
+    );
+    const scoredWithArtist = scored.map((s) => ({
+        id: s.id,
+        score: s.score,
+        artistId: candidateArtistMap.get(s.id) ?? "",
+    }));
+
+    const strictCap = getRadioArtistCapForLimit(limitNum);
+    const relaxedCap = getRelaxedRadioArtistCapForLimit(limitNum);
+    const diverseMatches = selectTracksWithArtistDiversity(
+        scoredWithArtist,
+        limitNum,
+        strictCap,
+        relaxedCap,
+    );
+    return diverseMatches.map((m) => m.id);
+}
+
 /**
  * Builds a multi-track seeded radio queue using vibe-matching against a centroid
  * computed from the seed tracks' audio features.
@@ -129,14 +188,6 @@ export const buildMultiTrackRadio = async (
     // 2. Compute aggregate feature vector (centroid)
     const seedVector = computeAggregateFeatureVector(seedTracks);
 
-    // 3. Merge tags and genres from all seeds
-    const allTags = new Set<string>();
-    const allGenres = new Set<string>();
-    for (const t of seedTracks) {
-        for (const tag of t.lastfmTags || []) allTags.add(tag);
-        for (const genre of t.essentiaGenres || []) allGenres.add(genre);
-    }
-
     // Collect seed artist IDs for fallback
     const seedArtistIds = new Set<string>();
     for (const t of seedTracks) {
@@ -146,51 +197,17 @@ export const buildMultiTrackRadio = async (
     const excludeSet = new Set(excludeTrackIds);
     let resultIds: string[] = [];
 
-    // 4. Score candidates via vibe matching (if we have a valid centroid)
+    // 3. Score candidates via vibe matching (if we have a valid centroid)
     if (seedVector) {
-        const candidates = (await loadScalarRadioCandidatePool()).filter(
-            (candidate) => !excludeSet.has(candidate.id),
-        );
-
-        logger.debug(
-            `[Radio:multi-seed] Found ${candidates.length} analyzed candidates to score against ${seedTracks.length} seed tracks`,
-        );
-
-        const scored = scoreTracksAgainstSeed(
+        resultIds = await selectVibeMatches(
             seedVector,
-            [...allTags],
-            [...allGenres],
-            candidates,
-            new Map(),
-            applyTrackPreferenceSimilarityBias,
-        );
-
-        logger.debug(
-            `[Radio:multi-seed] Vibe scoring matched ${scored.length} tracks above threshold`,
-        );
-
-        // Apply artist diversity to scored results
-        const candidateArtistMap = new Map(
-            candidates.map((c) => [c.id, c.album?.artistId ?? ""]),
-        );
-        const scoredWithArtist = scored.map((s) => ({
-            id: s.id,
-            score: s.score,
-            artistId: candidateArtistMap.get(s.id) ?? "",
-        }));
-
-        const strictCap = getRadioArtistCapForLimit(limitNum);
-        const relaxedCap = getRelaxedRadioArtistCapForLimit(limitNum);
-        const diverseMatches = selectTracksWithArtistDiversity(
-            scoredWithArtist,
+            seedTracks,
+            excludeSet,
             limitNum,
-            strictCap,
-            relaxedCap,
         );
-        resultIds = diverseMatches.map((m) => m.id);
     }
 
-    // 5. Fallback chain (if not enough vibe matches)
+    // 4. Fallback chain (if not enough vibe matches)
     if (resultIds.length < limitNum) {
         // Fallback A: Other tracks from seed artists (not already in results)
         const currentExclude = new Set([...excludeSet, ...resultIds]);

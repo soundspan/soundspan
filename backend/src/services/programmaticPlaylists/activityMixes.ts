@@ -12,7 +12,10 @@ import { ProgrammaticPlaylistLibraryMixService } from "./libraryMixes";
 
 const TRACKS_PER_GENRE = 50;
 
-/** A random pool from the genre table, with up to 50 tracks of each genre. */
+/**
+ * A random pool from the genre table, with up to 50 tracks of each genre. A
+ * track with several of the genres is in it once.
+ */
 async function sampleTracksByGenreName(
     names: string[],
     seedKey: string,
@@ -22,7 +25,7 @@ async function sampleTracksByGenreName(
         select: { id: true },
         orderBy: { id: "asc" },
     });
-    const tracks: TrackWithAlbumCover[] = [];
+    const tracks = new Map<string, TrackWithAlbumCover>();
     for (const { id } of genres) {
         const pool = await sampleTracks(prisma, {
             where: { trackGenres: { some: { genreId: id } } },
@@ -35,11 +38,11 @@ async function sampleTracksByGenreName(
                 },
             },
             take: TRACKS_PER_GENRE,
-            seedKey,
+            seedKey: `${seedKey}-${id}`,
         });
-        tracks.push(...pool);
+        for (const track of pool) tracks.set(track.id, track);
     }
-    return tracks;
+    return [...tracks.values()];
 }
 
 /** Party, chill, workout, and focus mix generators. */

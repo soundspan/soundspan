@@ -111,12 +111,39 @@ async function seedGenre(name: string, perGroup: number): Promise<void> {
     });
 }
 
+/** A song without analysis, genres or other songs of its artist. */
+async function seedLonelySeed(): Promise<void> {
+    const id = "lonely";
+    await prisma.artist.create({ data: { id, mbid: id, name: id } });
+    await prisma.album.create({
+        data: {
+            id,
+            rgMbid: id,
+            artistId: id,
+            title: id,
+            primaryType: "Album",
+        },
+    });
+    await prisma.track.create({
+        data: {
+            id,
+            albumId: id,
+            title: id,
+            trackNo: 1,
+            duration: 180,
+            fileModified: FIXED_TIME,
+            fileSize: 1_000,
+        },
+    });
+}
+
 async function seedLibrary(): Promise<void> {
     await prisma.user.createMany({
         data: ["listener", "other"].map((id) => ({ id, username: id })),
     });
     await seedArtists("a", 10);
     await seedArtists("z", 3);
+    await seedLonelySeed();
     await prisma.track.createMany({ data: songRows("a", EARLY_SONGS, 10) });
     await prisma.track.createMany({ data: songRows("z", LATE_SONGS, 3) });
     for (const name of ["disco", "techno", "jazz"]) await seedGenre(name, 60);
@@ -195,6 +222,7 @@ async function songsOfTenDays(run: MixRun): Promise<string[]> {
     for (const day of days) {
         const mix = await run(day);
         expect(mix).not.toBeNull();
+        expect(new Set(mix!.trackIds).size).toBe(mix!.trackIds.length);
         songs.push(...mix!.trackIds);
     }
     return songs;
@@ -266,6 +294,17 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
         });
     });
 
+    it("fills radio at random when nothing matches the seeds", async () => {
+        const radio = async () =>
+            (await buildMultiTrackRadio(["lonely"], ["lonely"], 50, "listener"))
+                .trackIds;
+        const first = await radio();
+        expect(new Set(first).size).toBe(50);
+        expect(first).not.toContain("lonely");
+        expect(first.some(isLate)).toBe(true);
+        expect(await radio()).not.toEqual(first);
+    });
+
     describe.each(["standard", "enhanced"])("mixes, %s analysis", (mode) => {
         beforeAll(async () => {
             jest.spyOn(Date.prototype, "getDay").mockReturnValue(1);
@@ -306,6 +345,16 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
                 const songs = await songsOfTenDays(run);
                 expect(songs.some(isLate)).toBe(true);
                 expect(songs.every(isLate)).toBe(false);
+            },
+        );
+
+        it.each(UNSEEDED_MIXES)(
+            "%s picks other songs each time",
+            async (_name, run) => {
+                const first = await run("2026-12-10");
+                expect((await run("2026-12-10"))!.trackIds).not.toEqual(
+                    first!.trackIds,
+                );
             },
         );
 
