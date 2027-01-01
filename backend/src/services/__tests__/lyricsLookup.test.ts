@@ -356,16 +356,65 @@ describe("LRCLIB answers and failures", () => {
         expect(storedLyrics.size).toBe(0);
     });
 
-    it("stops after the total time limit, stores nothing and pauses", async () => {
-        mockAxiosGet.mockReturnValue(new Promise(() => {}));
+    /** Like Axios: a request without an answer fails after its own timeout. */
+    function requestWithoutAnswer(
+        _url: string,
+        { timeout }: { timeout: number },
+    ): Promise<never> {
+        return new Promise((_resolve, reject) => {
+            setTimeout(() => {
+                reject(
+                    Object.assign(new Error("timeout"), {
+                        code: "ECONNABORTED",
+                    }),
+                );
+            }, timeout);
+        });
+    }
+
+    it("stores nothing and pauses when LRCLIB does not answer", async () => {
+        mockAxiosGet.mockImplementation(requestWithoutAnswer);
+
+        await expect(view("track")).resolves.toEqual(NO_LYRICS);
+        await expect(getLyrics("other")).resolves.toEqual(NO_LYRICS);
+
+        expect(mockAxiosGet).toHaveBeenCalledTimes(1);
+        expect(storedLyrics.size).toBe(0);
+    });
+
+    it("pauses also when the lookup ended before its last request", async () => {
+        addTrack("track", { duration: 200 });
+        mockAxiosGet
+            .mockImplementationOnce(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 5_000));
+                throw httpError(404);
+            })
+            .mockImplementation(requestWithoutAnswer);
         const first = getLyrics("track");
 
         await jest.advanceTimersByTimeAsync(12_000);
-
         await expect(first).resolves.toEqual(NO_LYRICS);
+        await jest.advanceTimersByTimeAsync(4_000);
         await expect(getLyrics("other")).resolves.toEqual(NO_LYRICS);
-        expect(mockAxiosGet).toHaveBeenCalledTimes(1);
+
+        expect(mockAxiosGet).toHaveBeenCalledTimes(2);
         expect(storedLyrics.size).toBe(0);
+    });
+
+    it("does not pause when lookups only wait for their turn", async () => {
+        mockAxiosGet.mockRejectedValue(httpError(404));
+        const ids = Array.from({ length: 10 }, (_, index) => `song-${index}`);
+        ids.forEach((id) => addTrack(id, { duration: 200 }));
+
+        const views = Promise.all(ids.map((id) => getLyrics(id)));
+        await jest.advanceTimersByTimeAsync(20_000);
+        await views;
+        expect(redisValues.has(PAUSE_KEY)).toBe(false);
+
+        answerWithLyrics();
+        await expect(view("other")).resolves.toMatchObject({
+            source: "lrclib",
+        });
     });
 
     it("drops waiting requests when LRCLIB starts to fail", async () => {

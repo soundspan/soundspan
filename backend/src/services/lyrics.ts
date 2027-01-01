@@ -474,7 +474,11 @@ async function resolveFromLrclib(
     return unavailable ? LRCLIB_UNAVAILABLE : search;
 }
 
-/** Looks up LRCLIB within the total time limit. A timeout starts a pause. */
+/**
+ * Looks up LRCLIB within the total time limit. The limit includes the wait in
+ * the local queue, so it says nothing about LRCLIB and starts no pause. A
+ * request without an answer starts one after its own timeout.
+ */
 async function lookupLrclib(
     context: LyricsLookupContext & { artistName: string; trackName: string },
     logLabel: string,
@@ -491,11 +495,6 @@ async function lookupLrclib(
         () => {
             logger.warn(
                 `[Lyrics] LRCLIB lookup timed out for ${logLabel} after ${LRCLIB_LOOKUP_TIMEOUT_MS}ms`,
-            );
-            // The listener does not wait for Redis. The function handles its errors.
-            void setLrclibBackoff(
-                LRCLIB_DEFAULT_FAILURE_BACKOFF_SECONDS,
-                `timeout on ${logLabel}`,
             );
             return LRCLIB_UNAVAILABLE;
         },
