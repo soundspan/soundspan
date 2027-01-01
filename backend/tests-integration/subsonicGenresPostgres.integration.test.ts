@@ -400,6 +400,20 @@ describeWithPostgres.each(["en_US.utf8", "C"])(
             expect(await albumPage(genre, 50, 0)).toEqual([]);
         });
 
+        it("returns an empty page for any offset past the end", async () => {
+            for (const offset of ["14", "9007199254740992", "9".repeat(310)]) {
+                const query = { genre: "Hip-Hop", offset };
+                const songs = await callRest("getSongsByGenre", query);
+                const albums = await callRest("getAlbumList2", {
+                    ...query,
+                    type: "byGenre",
+                });
+
+                expect(songs.songsByGenre.song).toEqual([]);
+                expect(albums.albumList2.album).toEqual([]);
+            }
+        });
+
         it("leaves out hidden songs and copies", async () => {
             expect(await songPage("Hidden Genre", 50, 0)).toEqual([]);
             expect(await albumPage("Hidden Genre", 50, 0)).toEqual([]);
