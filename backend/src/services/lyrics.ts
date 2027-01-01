@@ -679,7 +679,7 @@ function joinSyncText(entries: Array<{ text: string }> = []): string {
     const texts = entries.map((entry) => entry.text);
     // With line breaks in the entries, an entry can be a part of a line.
     const hasLineBreaks = texts.some((text) => /[\r\n]/.test(text));
-    return texts.join(hasLineBreaks ? "" : "\n").trim();
+    return texts.join(hasLineBreaks ? "" : "\n");
 }
 
 /**
@@ -703,7 +703,8 @@ async function extractEmbeddedLyrics(
             return null;
         }
 
-        const { lyricsToLrc, parseFile } = await import("music-metadata");
+        const { LyricsContentType, lyricsToLrc, parseFile } =
+            await import("music-metadata");
         const metadata = await parseFile(absolutePath, {
             duration: false,
             skipCovers: true,
@@ -711,36 +712,27 @@ async function extractEmbeddedLyrics(
 
         // music-metadata exposes lyrics in common.lyrics as ILyricsTag[]
         // Each entry has: .text (plain string), .syncText (ILyricsText[]), .timeStampFormat
-        const lyricsTag = metadata.common.lyrics;
-        if (lyricsTag && lyricsTag.length > 0) {
-            const entry = lyricsTag[0];
+        // Higher content types hold events, chords or trivia instead of words.
+        const entry = metadata.common.lyrics?.find(
+            ({ contentType }) =>
+                (contentType ?? LyricsContentType.lyrics) <=
+                LyricsContentType.text,
+        );
+        if (!entry) return null;
 
-            // Synchronized lyrics (SYLT, or LRC text in any lyrics tag)
-            const hasTimedWords = entry.syncText?.some((line) =>
-                line.text.trim(),
-            );
-            const lrc = hasTimedWords ? lyricsToLrc(entry) : undefined;
-            if (lrc) {
-                return {
-                    syncedLyrics: lrc,
-                    plainLyrics: lrc.replace(/^\[\d+:\d{2}\.\d{3}\]/gm, ""),
-                };
-            }
-
-            // Fall back to unsynchronized text (USLT / Vorbis LYRICS / MP4 ©lyr)
-            const lyricsText = entry.text ?? joinSyncText(entry.syncText);
-            if (lyricsText?.trim()) {
-                // Check if the text is already in LRC format
-                const isLrc = /\[\d{2}:\d{2}[.:]\d{2,3}\]/.test(lyricsText);
-
-                return {
-                    syncedLyrics: isLrc ? lyricsText : null,
-                    plainLyrics: isLrc ? null : lyricsText,
-                };
-            }
+        // Synchronized lyrics (SYLT, or LRC text in any lyrics tag)
+        const hasTimedWords = entry.syncText?.some((line) => line.text.trim());
+        const lrc = hasTimedWords ? lyricsToLrc(entry) : undefined;
+        if (lrc) {
+            return {
+                syncedLyrics: lrc,
+                plainLyrics: lrc.replace(/^\[\d+:\d{2}\.\d{3}\]/gm, ""),
+            };
         }
 
-        return null;
+        // Unsynchronized text (USLT / Vorbis LYRICS / MP4 ©lyr)
+        const plainLyrics = (entry.text ?? joinSyncText(entry.syncText)).trim();
+        return plainLyrics ? { syncedLyrics: null, plainLyrics } : null;
     } catch (error: any) {
         logger.warn(
             `[Lyrics] Failed to extract embedded lyrics from "${filePath}": ${error.message}`,

@@ -38,6 +38,7 @@ jest.mock(
     "music-metadata",
     () => ({
         parseFile: mockParseFile,
+        LyricsContentType: { lyrics: 1, text: 2 },
     }),
     { virtual: true },
 );

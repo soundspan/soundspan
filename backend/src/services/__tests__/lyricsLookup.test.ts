@@ -10,6 +10,8 @@ import * as path from "path";
  * - frame-times-sylt.mp3: the same frame type with times in MPEG frames
  * - synced-lrc.flac: LRC text in the LYRICS comment
  * - empty-times-lrc.flac: LRC text whose time tags have no words
+ * - trailing-times-uslt.mp3: an unsynchronized frame with times after the words
+ * - chords-sylt.mp3: a synchronized frame that holds chords, not words
  * - untagged.mp3: a title, but no lyrics
  */
 const FIXTURES = path.join(__dirname, "fixtures/lyrics");
@@ -211,6 +213,26 @@ describe("lyrics in music files", () => {
             plainLyrics: "First line\nSecond line",
             source: "embedded",
             synced: false,
+        });
+    });
+
+    it("keeps text with times after the words as plain lyrics", async () => {
+        addFileTrack("trailing-times-uslt.mp3");
+
+        await expect(getLyrics("track")).resolves.toEqual({
+            syncedLyrics: null,
+            plainLyrics: "First line [00:01.00]\nSecond line [00:02.00]",
+            source: "embedded",
+            synced: false,
+        });
+    });
+
+    it("does not show chords as lyrics", async () => {
+        addFileTrack("chords-sylt.mp3");
+        answerWithLyrics();
+
+        await expect(getLyrics("track")).resolves.toMatchObject({
+            source: "lrclib",
         });
     });
 
