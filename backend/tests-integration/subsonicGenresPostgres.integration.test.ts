@@ -270,6 +270,13 @@ async function readAll(
     }
 }
 
+let clockOffset = 0;
+
+/** Move the clock past the lifetime of everything that was computed. */
+function expireGenreCaches(): void {
+    clockOffset += 2 * 60 * 1000;
+}
+
 /** Recreate the database of this run with another character locale. */
 async function createWithLocale(admin: Client, ctype: string): Promise<void> {
     if (!databaseName) throw new Error("Missing integration database name");
@@ -286,6 +293,12 @@ describeWithPostgres.each(["en_US.utf8", "C"])(
     (ctype) => {
         let admin: Client | undefined;
         beforeAll(async () => {
+            const now = Date.now.bind(Date);
+            jest.spyOn(Date, "now").mockImplementation(
+                () => now() + clockOffset,
+            );
+            // The lists of the other locale must not answer for this one.
+            expireGenreCaches();
             const url = process.env.DATABASE_URL;
             if (!integrationUrl || !databaseName || !url)
                 throw new Error("Missing PostgreSQL integration environment");
@@ -295,6 +308,7 @@ describeWithPostgres.each(["en_US.utf8", "C"])(
             await seedLibrary();
         });
         afterAll(async () => {
+            jest.restoreAllMocks();
             await prisma.$disconnect();
             if (admin && databaseName)
                 await dropScaleDatabase(admin, databaseName);
@@ -375,6 +389,7 @@ describeWithPostgres.each(["en_US.utf8", "C"])(
         });
 
         it("reports a failed read as a protocol error", async () => {
+            expireGenreCaches();
             jest.spyOn(prisma.track, "findMany").mockRejectedValueOnce(
                 new Error("read failed"),
             );
@@ -411,6 +426,59 @@ describeWithPostgres.each(["en_US.utf8", "C"])(
 
                 expect(songs.songsByGenre.song).toEqual([]);
                 expect(albums.albumList2.album).toEqual([]);
+            }
+        });
+
+        it("computes a genre once for its pages and for simultaneous requests", async () => {
+            expireGenreCaches();
+            const reads = jest.spyOn(prisma.artist, "findMany");
+
+            const [page, same] = await Promise.all([
+                songPage("Hip-Hop", 5, 0),
+                songPage("HIP-HOP", 5, 0),
+            ]);
+            expect(same).toEqual(page);
+            await songPage("hip-hop", 5, 5);
+            expect(reads).toHaveBeenCalledTimes(1);
+
+            await Promise.all([
+                albumPage("Hip-Hop", 2, 0),
+                albumPage("Hip-Hop", 2, 2),
+            ]);
+            await albumPage("Hip-Hop", 2, 4);
+            expect(reads).toHaveBeenCalledTimes(2);
+
+            await Promise.all([callRest("getGenres"), callRest("getGenres")]);
+            await callRest("getGenres");
+            expect(reads).toHaveBeenCalledTimes(3);
+            reads.mockRestore();
+        });
+
+        it("hides a song that was removed after the order was computed", async () => {
+            const songs = await songPage("Trip Hip-Hop", 5, 0);
+            const albums = await albumPage("Trip Hip-Hop", 5, 0);
+            expect([songs, albums]).toEqual([["tr-near-1-1"], ["al-near-1"]]);
+            const before = await songPage("Peer Genre", 3, 0);
+            const removed = [before[1].slice("tr-".length), "near-1-1"];
+            const setRemoved = (removedAt: Date | null) =>
+                prisma.track.updateMany({
+                    where: { id: { in: removed } },
+                    data: { removedAt },
+                });
+
+            await setRemoved(new Date());
+            try {
+                expect(await songPage("Peer Genre", 2, 1)).toEqual([before[2]]);
+                expect(await songPage("Trip Hip-Hop", 5, 0)).toEqual([]);
+                expect(await albumPage("Trip Hip-Hop", 5, 0)).toEqual([]);
+                expireGenreCaches();
+                expect(await songPage("Peer Genre", 2, 0)).toEqual([
+                    before[0],
+                    before[2],
+                ]);
+            } finally {
+                await setRemoved(null);
+                expireGenreCaches();
             }
         });
 

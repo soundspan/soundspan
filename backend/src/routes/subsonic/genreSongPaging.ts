@@ -1,5 +1,26 @@
 import { createHash } from "node:crypto";
-import { loadGenreSongs } from "./genreMembership";
+import { IdListCache } from "../../utils/idListCache";
+import { cachedSingleflight } from "../../utils/singleflight";
+import { listGenreCounts, loadGenreSongs, toGenreKey } from "./genreMembership";
+
+/**
+ * Long enough for a client to read the pages of a genre one after the other,
+ * short enough that a library change shows up soon.
+ */
+const GENRE_CACHE_MS = 2 * 60 * 1000;
+
+/** Sorted song and album ids. The id limit keeps it at some 30 MB. */
+const sortedIds = new IdListCache({
+    ttlMs: GENRE_CACHE_MS,
+    maxEntries: 200,
+    maxIds: 500_000,
+});
+
+/** Returns the result of `getGenres`, computed at most once per lifetime. */
+export const loadGenreCounts = cachedSingleflight(
+    listGenreCounts,
+    GENRE_CACHE_MS,
+);
 
 /** Sorts by key. The id breaks a tie, so that pages never overlap. */
 function sortIds(entries: Iterable<[id: string, key: string]>): string[] {
@@ -12,30 +33,49 @@ function sortIds(entries: Iterable<[id: string, key: string]>): string[] {
         .map(([id]) => id);
 }
 
-/** Returns one page of the songs of a genre, in an order that lasts a day. */
+async function sortSongIds(key: string, dayKey: string): Promise<string[]> {
+    const songs = await loadGenreSongs(key);
+    const dailyKey = (id: string) =>
+        createHash("sha256").update(`${dayKey}:${id}`).digest("hex");
+    return sortIds(songs.map(({ id }): [string, string] => [id, dailyKey(id)]));
+}
+
+async function sortAlbumIds(key: string): Promise<string[]> {
+    const songs = await loadGenreSongs(key);
+    return sortIds(
+        new Map(songs.map(({ albumId, album }) => [albumId, album.title])),
+    );
+}
+
+/**
+ * Returns one page of the songs of a genre, in an order that lasts a day. The
+ * ids can be some minutes old, so load them with the visibility rule.
+ */
 export async function loadSongsByGenrePageIds(
     genre: string,
     dayKey: string,
     count: number,
     offset: number,
 ): Promise<string[]> {
-    const songs = await loadGenreSongs(genre);
-    const dailyKey = (id: string) =>
-        createHash("sha256").update(`${dayKey}:${id}`).digest("hex");
-    return sortIds(
-        songs.map(({ id }): [string, string] => [id, dailyKey(id)]),
-    ).slice(offset, offset + count);
+    const key = toGenreKey(genre);
+    if (key === null) return [];
+    const ids = await sortedIds.read(`songs:${dayKey}:${key}`, () =>
+        sortSongIds(key, dayKey),
+    );
+    return ids.slice(offset, offset + count);
 }
 
-/** Returns one page of the albums with a song of a genre, by title. */
+/**
+ * Returns one page of the albums with a song of a genre, by title. The ids can
+ * be some minutes old, so load them with the visibility rule.
+ */
 export async function loadAlbumsByGenrePageIds(
     genre: string,
     size: number,
     offset: number,
 ): Promise<string[]> {
-    const songs = await loadGenreSongs(genre);
-    const titles = new Map(
-        songs.map(({ albumId, album }) => [albumId, album.title]),
-    );
-    return sortIds(titles).slice(offset, offset + size);
+    const key = toGenreKey(genre);
+    if (key === null) return [];
+    const ids = await sortedIds.read(`albums:${key}`, () => sortAlbumIds(key));
+    return ids.slice(offset, offset + size);
 }

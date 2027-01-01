@@ -222,10 +222,8 @@ async function loadSongsByOwnGenre(key: string): Promise<GenreSong[]> {
     return found.flat();
 }
 
-/** Loads every visible song of a genre once, in no particular order. */
-export async function loadGenreSongs(genre: string): Promise<GenreSong[]> {
-    const key = toGenreKey(genre);
-    if (key === null) return [];
+/** Loads every visible song of a genre key once, in no particular order. */
+export async function loadGenreSongs(key: string): Promise<GenreSong[]> {
     const [byArtist, byOwn] = await Promise.all([
         loadSongsByArtistGenre(key),
         loadSongsByOwnGenre(key),

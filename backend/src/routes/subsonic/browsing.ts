@@ -32,7 +32,7 @@ import {
     SUBSONIC_ALBUM_LOCATION_WHERE,
     SUBSONIC_MUSIC_FOLDER_ID,
 } from "./shared";
-import { listGenreCounts } from "./genreMembership";
+import { loadGenreCounts } from "./genreSongPaging";
 
 /**
  * Executes handleGetMusicFolders.
@@ -1063,7 +1063,7 @@ export async function handleGetGenres(
     try {
         sendSubsonicSuccess(
             res,
-            { genres: { genre: await listGenreCounts() } },
+            { genres: { genre: await loadGenreCounts() } },
             format,
             callback,
         );
