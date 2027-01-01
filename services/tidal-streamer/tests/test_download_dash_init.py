@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import logging
-import sys
 import types
 from base64 import b64encode
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 
@@ -56,18 +55,23 @@ def _configure_download(
     app: Any,
     media_bytes: dict[str, bytes],
 ) -> list[list[str]]:
-    """Stub download dependencies and record each URL list received by tiddl."""
+    """Stub download dependencies and record each URL list that is fetched."""
     received_urls: list[list[str]] = []
 
-    def download(urls: list[str]) -> bytes:
+    def fetch(urls: list[str], output: BinaryIO) -> None:
         received_urls.append(urls)
-        return b"".join(media_bytes[url] for url in urls)
+        output.write(b"".join(media_bytes[url] for url in urls))
 
-    download_module = types.ModuleType("tiddl.core.utils.download")
-    download_module.__dict__["download"] = download
-    monkeypatch.setitem(sys.modules, "tiddl.core.utils.download", download_module)
+    monkeypatch.setattr(app, "write_audio_segments", fetch)
+    monkeypatch.setattr(app, "require_complete_audio", lambda *_args: None)
+    track_ids: list[int] = []
+    monkeypatch.setattr(app, "_read_embedded_tidal_id", lambda _path: track_ids[-1])
     monkeypatch.setattr(app, "format_template", lambda **_kwargs: "Artist/Album/01. Track")
-    monkeypatch.setattr(app, "add_track_metadata", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        app,
+        "add_track_metadata",
+        lambda *, comment, **_kwargs: track_ids.append(int(comment.removeprefix("tidal:"))),
+    )
     return received_urls
 
 
@@ -75,12 +79,12 @@ def test_dash_download_prepends_init_segment_and_writes_all_bytes_in_order(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import tidal_downloads
+    import app
 
     init_url = "https://cdn.tidal.com/init.mp4"
     media_urls = [
-        "https://cdn.tidal.com/segment-1.mp4",
-        "https://cdn.tidal.com/segment-2.mp4",
+        "https://cdn.tidal.com/0.mp4",
+        "https://cdn.tidal.com/1.mp4",
     ]
     stream = types.SimpleNamespace(
         audioQuality="HI_RES_LOSSLESS",
@@ -92,10 +96,10 @@ def test_dash_download_prepends_init_segment_and_writes_all_bytes_in_order(
         media_urls[0]: b"segment-one",
         media_urls[1]: b"segment-two",
     }
-    received_urls = _configure_download(monkeypatch, tidal_downloads, media_bytes)
-    monkeypatch.setattr(tidal_downloads, "parse_track_stream", lambda _stream: (media_urls, ".m4a"))
+    received_urls = _configure_download(monkeypatch, app, media_bytes)
+    monkeypatch.setattr(app, "parse_track_stream", lambda _stream: (media_urls, ".m4a"))
 
-    result = tidal_downloads._download_track_sync(
+    result = app._download_track_sync(
         _FakeDownloadApi(stream),
         1,
         "HI_RES_LOSSLESS",
@@ -113,23 +117,21 @@ def test_dash_download_deduplicates_init_url_already_in_media_urls(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import tidal_downloads
+    import app
 
     init_url = "https://cdn.tidal.com/init.mp4"
-    media_url = "https://cdn.tidal.com/segment-1.mp4"
-    parsed_urls = [init_url, media_url, init_url]
+    media_urls = ["https://cdn.tidal.com/0.mp4", "https://cdn.tidal.com/1.mp4"]
+    parsed_urls = [init_url, *media_urls, init_url]
     stream = types.SimpleNamespace(
         audioQuality="HI_RES_LOSSLESS",
         manifestMimeType="application/dash+xml",
         manifest=_build_mpd(init_url),
     )
-    media_bytes = {init_url: b"init", media_url: b"media"}
-    received_urls = _configure_download(monkeypatch, tidal_downloads, media_bytes)
-    monkeypatch.setattr(
-        tidal_downloads, "parse_track_stream", lambda _stream: (parsed_urls, ".m4a")
-    )
+    media_bytes = {init_url: b"init", media_urls[0]: b"one", media_urls[1]: b"two"}
+    received_urls = _configure_download(monkeypatch, app, media_bytes)
+    monkeypatch.setattr(app, "parse_track_stream", lambda _stream: (parsed_urls, ".m4a"))
 
-    tidal_downloads._download_track_sync(
+    app._download_track_sync(
         _FakeDownloadApi(stream),
         2,
         "HI_RES_LOSSLESS",
@@ -137,14 +139,14 @@ def test_dash_download_deduplicates_init_url_already_in_media_urls(
         tmp_path / "music",
     )
 
-    assert received_urls == [[init_url, media_url]]
+    assert received_urls == [[init_url, *media_urls]]
 
 
 def test_bts_download_passes_parsed_urls_through_unchanged(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import tidal_downloads
+    import app
 
     media_urls = ["https://cdn.tidal.com/track.m4a"]
     stream = types.SimpleNamespace(
@@ -154,12 +156,12 @@ def test_bts_download_passes_parsed_urls_through_unchanged(
     )
     received_urls = _configure_download(
         monkeypatch,
-        tidal_downloads,
+        app,
         {media_urls[0]: b"track-bytes"},
     )
-    monkeypatch.setattr(tidal_downloads, "parse_track_stream", lambda _stream: (media_urls, ".m4a"))
+    monkeypatch.setattr(app, "parse_track_stream", lambda _stream: (media_urls, ".m4a"))
 
-    result = tidal_downloads._download_track_sync(
+    result = app._download_track_sync(
         _FakeDownloadApi(stream),
         2,
         "HIGH",
@@ -176,12 +178,11 @@ def test_valid_dash_manifest_without_init_warns_and_downloads_media_segments(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    import tidal_downloads
+    import app
 
     media_urls = [
         "https://cdn.tidal.com/0.mp4",
         "https://cdn.tidal.com/1.mp4",
-        "https://cdn.tidal.com/2.mp4",
     ]
     stream = types.SimpleNamespace(
         trackId=3,
@@ -191,13 +192,13 @@ def test_valid_dash_manifest_without_init_warns_and_downloads_media_segments(
     )
     received_urls = _configure_download(
         monkeypatch,
-        tidal_downloads,
+        app,
         {url: f"segment-{index}".encode() for index, url in enumerate(media_urls)},
     )
-    monkeypatch.setattr(tidal_downloads, "parse_track_stream", lambda _stream: (media_urls, ".m4a"))
+    monkeypatch.setattr(app, "parse_track_stream", lambda _stream: (media_urls, ".m4a"))
 
     with caplog.at_level(logging.WARNING, logger="tidal-streamer"):
-        result = tidal_downloads._download_track_sync(
+        result = app._download_track_sync(
             _FakeDownloadApi(stream),
             3,
             "HI_RES_LOSSLESS",
@@ -206,7 +207,7 @@ def test_valid_dash_manifest_without_init_warns_and_downloads_media_segments(
         )
 
     assert received_urls == [media_urls]
-    assert Path(result["file_path"]).read_bytes() == b"segment-0segment-1segment-2"
+    assert Path(result["file_path"]).read_bytes() == b"segment-0segment-1"
     assert "DASH init segment" in caplog.text
     assert "track 3" in caplog.text
 

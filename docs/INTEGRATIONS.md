@@ -353,7 +353,18 @@ The download account is separate from personal streaming accounts. An admin can 
 
 ### Existing files
 
-A download never replaces or deletes a file. If the song is already in the planned place, as FLAC or as M4A, soundspan keeps that file and counts the song as present. To get a song in another quality, delete it in soundspan first.
+A download never deletes a file, and it replaces only the [broken files](#broken-files) below. If the song is already in the planned place, as FLAC or as M4A, soundspan keeps that file and counts the song as present. To get a song in another quality, delete it in soundspan first.
+
+soundspan checks every TIDAL track before it enters the library. The audio must play and have its full length. A track that fails is missing from the album and counts as failed in Activity, and the other tracks continue. The next download of the album fetches only the missing tracks. The album page has no download button while the album is in the library, so delete the album there first. For one missing song, use [`Add song to library`](#single-songs) where it is offered.
+
+#### Broken files
+
+An album download also repairs broken files, and so does `Add song to library`. These files are replaced after the new download passes the check:
+
+- A file in the planned place that contains no playable audio, such as a saved error page.
+- A file with this song's TIDAL tag that is more than 2 seconds shorter than the song on TIDAL, even if it plays. If you shortened such a song yourself, take it back from the folder below.
+
+The old file moves to the hidden folder `.soundspan-replaced` in your music folder. soundspan does not scan or clean that folder. If the new download fails, the old file stays where it is. A shorter file without the TIDAL tag also stays, because it can be another version of the song. Songs that are [saved automatically](#saving-songs-users-play) never repair a file.
 
 ### Albums, EPs and singles
 

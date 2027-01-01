@@ -234,19 +234,27 @@ class LibraryTarget(Generic[Identity]):
 
     def find_existing(self) -> FiledTrack | None:
         """Find this track, or else an unidentified file at a planned path."""
-        unidentified: Path | None = None
+        return next(self.existing_files(), None)
+
+    def candidate_paths(self) -> Iterator[Path]:
+        """Yield every path that this track can have, each planned path before its alternatives."""
         for planned_path in self.planned_paths:
-            candidates = build_identity_candidates(planned_path, self.identity_token)
-            for index, candidate in enumerate(candidates):
-                path = require_contained_download_path(candidate, self.destination_root)
-                if not path.is_file():
-                    continue
-                embedded_id = self.read_embedded_id(path)
-                if embedded_id == self.expected_identity:
-                    return FiledTrack(path, "same_track")
-                if embedded_id is None and index == 0 and unidentified is None:
-                    unidentified = path
-        return FiledTrack(unidentified, "other_file") if unidentified is not None else None
+            yield from build_identity_candidates(planned_path, self.identity_token)
+
+    def existing_files(self) -> Iterator[FiledTrack]:
+        """Yield each file of this track, then the unidentified files at planned paths."""
+        unidentified: list[Path] = []
+        for candidate in self.candidate_paths():
+            path = require_contained_download_path(candidate, self.destination_root)
+            if not path.is_file():
+                continue
+            embedded_id = self.read_embedded_id(path)
+            if embedded_id == self.expected_identity:
+                yield FiledTrack(path, "same_track")
+            elif embedded_id is None and candidate in self.planned_paths:
+                unidentified.append(path)
+        for path in unidentified:
+            yield FiledTrack(path, "other_file")
 
     def publish(
         self,

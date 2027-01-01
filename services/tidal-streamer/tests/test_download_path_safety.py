@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 import types
 from pathlib import Path
 from typing import Any
@@ -43,9 +42,9 @@ def _configure_download(
     monkeypatch: pytest.MonkeyPatch, app: Any, rendered_path: str, payload: bytes = b"audio"
 ) -> None:
     """Stub provider helpers while preserving real filesystem writes."""
-    download_module = types.ModuleType("tiddl.core.utils.download")
-    download_module.__dict__["download"] = lambda _urls: payload
-    monkeypatch.setitem(sys.modules, "tiddl.core.utils.download", download_module)
+    monkeypatch.setattr(app, "write_audio_segments", lambda _urls, output: output.write(payload))
+    monkeypatch.setattr(app, "require_complete_audio", lambda *_args: None)
+    monkeypatch.setattr(app, "_read_embedded_tidal_id", lambda _path: 1)
     monkeypatch.setattr(app, "format_template", lambda **_kwargs: rendered_path)
     monkeypatch.setattr(app, "parse_track_stream", lambda _stream: (["url"], ".m4a"))
     monkeypatch.setattr(app, "add_track_metadata", lambda **_kwargs: None)
@@ -54,30 +53,30 @@ def _configure_download(
 def test_download_rejects_absolute_rendered_template(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import tidal_downloads
+    import app
 
     destination = tmp_path / "music"
     outside_stem = tmp_path / "outside" / "track"
-    _configure_download(monkeypatch, tidal_downloads, outside_stem.as_posix())
+    _configure_download(monkeypatch, app, outside_stem.as_posix())
 
     with pytest.raises(ValueError, match="output template path"):
-        tidal_downloads._download_track_sync(_FakeDownloadApi(), 1, "HIGH", "ignored", destination)
+        app._download_track_sync(_FakeDownloadApi(), 1, "HIGH", "ignored", destination)
 
     assert not outside_stem.with_suffix(".m4a").exists()
 
 
 def test_download_rejects_symlink_escape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import tidal_downloads
+    import app
 
     destination = tmp_path / "music"
     outside = tmp_path / "outside"
     destination.mkdir()
     outside.mkdir()
     (destination / "linked").symlink_to(outside, target_is_directory=True)
-    _configure_download(monkeypatch, tidal_downloads, "linked/track")
+    _configure_download(monkeypatch, app, "linked/track")
 
     with pytest.raises(ValueError, match="outside MUSIC_PATH"):
-        tidal_downloads._download_track_sync(_FakeDownloadApi(), 1, "HIGH", "ignored", destination)
+        app._download_track_sync(_FakeDownloadApi(), 1, "HIGH", "ignored", destination)
 
     assert not (outside / "track.m4a").exists()
 
@@ -85,14 +84,12 @@ def test_download_rejects_symlink_escape(tmp_path: Path, monkeypatch: pytest.Mon
 def test_download_writes_valid_rendered_template_beneath_destination(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import tidal_downloads
+    import app
 
     destination = tmp_path / "music"
-    _configure_download(monkeypatch, tidal_downloads, "Artist/Album/01. Track")
+    _configure_download(monkeypatch, app, "Artist/Album/01. Track")
 
-    result = tidal_downloads._download_track_sync(
-        _FakeDownloadApi(), 1, "HIGH", "ignored", destination
-    )
+    result = app._download_track_sync(_FakeDownloadApi(), 1, "HIGH", "ignored", destination)
 
     expected = destination / "Artist" / "Album" / "01. Track.m4a"
     assert expected.read_bytes() == b"audio"
@@ -107,12 +104,11 @@ async def test_download_route_sanitizes_component_that_becomes_empty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import app
-    import tidal_downloads
 
     destination = tmp_path / "music"
     outside_stem = tmp_path / "outside" / "escaped"
     rendered_path = f"..{outside_stem.as_posix()}"
-    _configure_download(monkeypatch, tidal_downloads, rendered_path)
+    _configure_download(monkeypatch, app, rendered_path)
     monkeypatch.setattr(app, "MUSIC_PATH", destination)
     monkeypatch.setattr(app, "_build_api", lambda *_args: _FakeDownloadApi())
 

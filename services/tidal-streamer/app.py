@@ -21,6 +21,7 @@ from services.common.sidecar_runtime_utils import ensure_repository_root_on_path
 ensure_repository_root_on_path(__file__)
 
 import tidal_auth as _auth
+import tidal_broken_files as _broken_files
 import tidal_browse as _browse
 import tidal_cache as _cache
 import tidal_download_routes as _download_routes
@@ -45,6 +46,7 @@ _MODULES = (
     _auth,
     _search,
     _downloads,
+    _broken_files,
     _song_downloads,
     _download_routes,
     _seekable,

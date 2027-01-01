@@ -250,12 +250,13 @@ def test_track_warnings(
     from unittest.mock import Mock
 
     import tidal_downloads as downloads
+    import tidal_song_downloads as song_downloads
 
     fail = Mock(side_effect=PermissionError(13, "denied token=" + MARKER))
     album = types.SimpleNamespace(cover="cover", releaseDate=None, artists=[])
     if site == "cover":
-        monkeypatch.setattr(downloads, "Cover", fail)
-        downloads._fetch_download_cover(album, 42)
+        monkeypatch.setattr(song_downloads, "Cover", fail)
+        song_downloads._fetch_artwork(album, 42)
     else:
         monkeypatch.setattr(downloads, "add_track_metadata", fail)
         downloads._embed_download_metadata(
