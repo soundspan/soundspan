@@ -123,6 +123,16 @@ const BASE_GENRES = [
     "singer-songwriter",
 ];
 
+const ALL_GENRES = Array.from(
+    new Set([
+        ...PARTY_GENRES,
+        ...WORKOUT_GENRES,
+        ...FOCUS_GENRES,
+        ...CHILL_GENRES,
+        ...BASE_GENRES,
+    ]),
+);
+
 const GENERATORS: GeneratorSpec[] = [
     {
         id: "generateEraMix",
@@ -350,6 +360,19 @@ async function seedStratum(config: StratumConfig): Promise<{ userId: string }> {
         },
     });
 
+    await prisma.genre.createMany({
+        data: ALL_GENRES.map((name) => ({ name })),
+        skipDuplicates: true,
+    });
+
+    const genreRows = await prisma.genre.findMany({
+        where: { name: { in: ALL_GENRES } },
+        select: { id: true, name: true },
+    });
+    const genreIdByName = new Map(
+        genreRows.map((genre) => [genre.name, genre.id]),
+    );
+
     const decades = [1980, 1990, 2000, 2010, 2020];
     const artistRows = [] as Array<{
         id: string;
@@ -429,6 +452,7 @@ async function seedStratum(config: StratumConfig): Promise<{ userId: string }> {
 
     const trackCounts = buildArtistTrackCounts(config);
     const trackRows: Array<Record<string, unknown>> = [];
+    const trackGenreRows: Array<{ trackId: string; genreId: string }> = [];
     const moodBucketRows: Array<{
         trackId: string;
         mood: string;
@@ -572,6 +596,15 @@ async function seedStratum(config: StratumConfig): Promise<{ userId: string }> {
                 analyzedAt: now,
             });
 
+            const primaryGenreId = genreIdByName.get(primaryGenre);
+            if (primaryGenreId) {
+                trackGenreRows.push({ trackId, genreId: primaryGenreId });
+            }
+            const secondaryGenreId = genreIdByName.get(secondaryGenre);
+            if (secondaryGenreId && secondaryGenreId !== primaryGenreId) {
+                trackGenreRows.push({ trackId, genreId: secondaryGenreId });
+            }
+
             moodBucketRows.push({
                 trackId,
                 mood: category === "workout" ? "energetic" : category,
@@ -592,6 +625,13 @@ async function seedStratum(config: StratumConfig): Promise<{ userId: string }> {
 
     await createManyBatches(trackRows, 1000, async (batch) => {
         await prisma.track.createMany({ data: batch as Array<any> });
+    });
+
+    await createManyBatches(trackGenreRows, 2000, async (batch) => {
+        await prisma.trackGenre.createMany({
+            data: batch,
+            skipDuplicates: true,
+        });
     });
 
     await createManyBatches(moodBucketRows, 2000, async (batch) => {

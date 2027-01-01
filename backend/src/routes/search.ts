@@ -530,7 +530,7 @@ router.get("/", async (req, res) => {
  * /api/search/genres:
  *   get:
  *     summary: Get all genres with track counts
- *     description: Lists the genres of the visible library tracks, from their tags and from their artists. The list is up to two minutes old.
+ *     description: Lists the genres of the visible library tracks, from their tags and from their artists. Leaves out tags that are the name of an artist in the library. The list is up to two minutes old.
  *     tags: [Search]
  *     security:
  *       - apiKeyAuth: []

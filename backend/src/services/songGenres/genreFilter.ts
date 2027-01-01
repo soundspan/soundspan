@@ -101,13 +101,12 @@ export async function genreTrackWhere(
     return sources.length > 0 ? { OR: sources } : { id: { in: [] } };
 }
 
-/** Reads the distinct genres of the matching songs, in lower case. */
-export async function loadGenresOfTracks(
-    where: Prisma.TrackWhereInput,
-): Promise<string[]> {
-    const songs = await prisma.track.findMany({
+/** Reads the matching songs with the columns that hold their genres. */
+function readGenreColumns(where: Prisma.TrackWhereInput) {
+    return prisma.track.findMany({
         where,
         select: {
+            id: true,
             lastfmTags: true,
             essentiaGenres: true,
             album: {
@@ -117,46 +116,94 @@ export async function loadGenresOfTracks(
             },
         },
     });
-    const tags = songs.flatMap((song) => [
-        ...songTags(song),
-        ...artistTags(song.album.artist),
-    ]);
-    return [...toGenreKeys(tags)];
 }
 
-const NO_GENRES = [
+type GenreColumns = Awaited<ReturnType<typeof readGenreColumns>>[number];
+
+const genreKeysOf = (song: GenreColumns): Set<string> =>
+    toGenreKeys([...songTags(song), ...artistTags(song.album.artist)]);
+
+/** Reads the distinct genres of the matching songs, in lower case. */
+export async function loadGenresOfTracks(
+    where: Prisma.TrackWhereInput,
+): Promise<string[]> {
+    const songs = await readGenreColumns(where);
+    return [...new Set(songs.flatMap((song) => [...genreKeysOf(song)]))];
+}
+
+/**
+ * Finds which of the matching songs have the genre, in any case. It reads only
+ * these songs, so use it for a short list of songs.
+ */
+export async function findTrackIdsWithGenre(
+    where: Prisma.TrackWhereInput,
+    genre: string,
+): Promise<Set<string>> {
+    const key = toGenreKey(genre);
+    if (key === null) return new Set();
+    const songs = await readGenreColumns(where);
+    return new Set(
+        songs.filter((song) => genreKeysOf(song).has(key)).map(({ id }) => id),
+    );
+}
+
+/** An artist column without a list of genres. */
+const EMPTY_GENRES = [
     { equals: Prisma.DbNull },
     { equals: Prisma.JsonNull },
     { equals: [] },
 ];
+const WITHOUT_SONG_TAGS = [
+    {
+        OR: [
+            { lastfmTags: { equals: null } },
+            { lastfmTags: { isEmpty: true } },
+            ...TAG_MARKS.map((mark) => ({ lastfmTags: { equals: [mark] } })),
+        ],
+    },
+    {
+        OR: [
+            { essentiaGenres: { equals: null } },
+            { essentiaGenres: { isEmpty: true } },
+        ],
+    },
+] satisfies Prisma.TrackWhereInput[];
 
-/** Matches the songs for which neither they nor their artist have a genre. */
-export const WITHOUT_GENRE_WHERE = {
-    AND: [
-        {
-            OR: [
-                { lastfmTags: { equals: null } },
-                { lastfmTags: { isEmpty: true } },
-                ...TAG_MARKS.map((mark) => ({
-                    lastfmTags: { equals: [mark] },
-                })),
-            ],
-        },
-        {
-            OR: [
-                { essentiaGenres: { equals: null } },
-                { essentiaGenres: { isEmpty: true } },
-            ],
-        },
-        {
-            album: {
-                artist: {
-                    AND: [
-                        { OR: NO_GENRES.map((genres) => ({ genres })) },
-                        { OR: NO_GENRES.map((userGenres) => ({ userGenres })) },
-                    ],
+/**
+ * Finds the artists that have only entries that are no genre, such as a blank
+ * one from the metadata editor. There are few, and a filter cannot express it.
+ */
+async function findArtistIdsWithUnusableGenres(): Promise<string[]> {
+    const artists = await prisma.artist.findMany({
+        where: {
+            albums: {
+                some: {
+                    location: { in: [...LIBRARY_SURFACE_ALBUM_LOCATIONS] },
                 },
             },
         },
-    ],
-} satisfies Prisma.TrackWhereInput;
+        select: { id: true, genres: true, userGenres: true },
+    });
+    return artists
+        .filter((artist) => {
+            const tags = artistTags(artist);
+            return tags.length > 0 && toGenreKeys(tags).size === 0;
+        })
+        .map(({ id }) => id);
+}
+
+/** Matches the songs for which neither they nor their artist have a genre. */
+export async function withoutGenreWhere(): Promise<Prisma.TrackWhereInput> {
+    const artist = {
+        OR: [
+            {
+                AND: [
+                    { OR: EMPTY_GENRES.map((genres) => ({ genres })) },
+                    { OR: EMPTY_GENRES.map((userGenres) => ({ userGenres })) },
+                ],
+            },
+            { id: { in: await findArtistIdsWithUnusableGenres() } },
+        ],
+    };
+    return { AND: [...WITHOUT_SONG_TAGS, { album: { artist } }] };
+}

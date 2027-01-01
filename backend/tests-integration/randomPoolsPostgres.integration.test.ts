@@ -426,6 +426,25 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
         },
     );
 
+    it("leaves catalog songs out of the scan by album genre", async () => {
+        const inCatalog = (location: "CATALOG" | "LIBRARY") =>
+            prisma.album.update({
+                where: { id: "a-artist-0" },
+                data: { location },
+            });
+        await inCatalog("CATALOG");
+        try {
+            const songs = await findTracksByGenrePatterns(
+                ["ambient house"],
+                EARLY_SONGS + LATE_SONGS,
+                "day",
+            );
+            expect(songs).toHaveLength(EARLY_SONGS - 510 + LATE_SONGS);
+        } finally {
+            await inCatalog("LIBRARY");
+        }
+    });
+
     it("finds every song by album genre once when the scan wraps", async () => {
         const songs = await findTracksByGenrePatterns(
             ["ambient house"],

@@ -266,6 +266,7 @@ export async function findTracksByGenrePatterns(
             ...TRACK_VISIBLE_WHERE,
             ...TRACK_BROWSE_WHERE,
             album: {
+                ...TRACK_VISIBLE_WHERE.album,
                 OR: [
                     { genres: { not: { equals: null } } },
                     { userGenres: { not: { equals: null } } },

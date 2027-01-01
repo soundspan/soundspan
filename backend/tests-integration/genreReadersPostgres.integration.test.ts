@@ -73,6 +73,7 @@ const ARTISTS: Record<string, ArtistSeed> = {
     longer: { found: ["Shoe_Gaze Revival"], songs: 1 },
     discover: { found: ["shoe_gaze"], songs: 1, location: "DISCOVER" },
     bare: { songs: 2, firstSongTags: ["nothing that fits"] },
+    blank: { edited: [" ", NOT_FOUND_TAG], songs: 1 },
     removed: { found: ["shoe_gaze"], songs: 1, removed: true },
     catalog: { found: ["shoe_gaze"], songs: 1, location: "CATALOG" },
     filler: { found: ["Filler Beat"], songs: 20 },
@@ -273,10 +274,15 @@ describeWithPostgres("features that read the genres of a song", () => {
             offset: 0,
         });
 
-        expect(sortedIds(page.items)).toEqual(["bare-1", "bare-2", "tagged-2"]);
-        expect(page.total).toBe(3);
+        expect(sortedIds(page.items)).toEqual([
+            "bare-1",
+            "bare-2",
+            "blank-1",
+            "tagged-2",
+        ]);
+        expect(page.total).toBe(4);
         await expect(getMetadataGapSummary()).resolves.toMatchObject({
-            missingGenres: 3,
+            missingGenres: 4,
         });
         // The analyzer and the peer sync, which are not part of this suite,
         // write this column.
@@ -285,7 +291,7 @@ describeWithPostgres("features that read the genres of a song", () => {
             data: { essentiaGenres: ["Folk"] },
         });
         await expect(getMetadataGapSummary()).resolves.toMatchObject({
-            missingGenres: 2,
+            missingGenres: 3,
         });
     });
 });
