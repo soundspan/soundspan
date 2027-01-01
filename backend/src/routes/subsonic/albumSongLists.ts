@@ -2,6 +2,7 @@ import { type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { allocateTracksWithArtistWeighting } from "../../services/artistSlotAllocation";
 import { sampleTracks } from "../../services/libraryRadioRandomSample";
+import { genreTrackWhere } from "../../services/songGenres/genreFilter";
 import { prisma } from "../../utils/db";
 import {
     sendSubsonicError,
@@ -471,19 +472,6 @@ export async function handleGetRandomSongs(
             },
         };
 
-        if (genre) {
-            where.trackGenres = {
-                some: {
-                    genre: {
-                        name: {
-                            equals: genre,
-                            mode: "insensitive",
-                        },
-                    },
-                },
-            };
-        }
-
         if (fromYear !== null || toYear !== null) {
             const minYear = fromYear ?? toYear;
             const maxYear = toYear ?? fromYear;
@@ -497,7 +485,9 @@ export async function handleGetRandomSongs(
         }
 
         const candidates = await sampleTracks(prisma, {
-            where,
+            where: genre
+                ? { AND: [where, await genreTrackWhere([genre])] }
+                : where,
             select: {
                 id: true,
                 title: true,

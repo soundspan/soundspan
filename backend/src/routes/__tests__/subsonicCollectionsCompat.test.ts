@@ -889,13 +889,6 @@ describe("subsonic collections/core compatibility handlers", () => {
                 genres: ["rock"],
                 userGenres: null,
             },
-            trackGenres: [
-                {
-                    genre: {
-                        name: "rock",
-                    },
-                },
-            ],
         });
         mockArtistFindFirst.mockResolvedValue({
             similarFrom: [

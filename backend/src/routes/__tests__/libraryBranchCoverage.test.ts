@@ -453,7 +453,6 @@ function makeHydratedTrack(id: string, artistId = "artist-x") {
             coverUrl: null,
             artist: { id: artistId, name: `Artist ${artistId}` },
         },
-        trackGenres: [],
     };
 }
 

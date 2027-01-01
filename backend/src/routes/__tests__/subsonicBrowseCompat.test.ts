@@ -44,6 +44,10 @@ jest.mock("../../utils/db", () => ({
     },
 }));
 
+jest.mock("../../services/songGenres/genreFilter", () => ({
+    genreTrackWhere: async (genres: string[]) => ({ genres }),
+    loadGenresOfTracks: async () => ["rock"],
+}));
 jest.mock("../../services/searchCacheVersion", () => ({
     getSearchCacheVersion: jest.fn().mockResolvedValue(1),
 }));
@@ -743,7 +747,7 @@ describe("subsonic browse compatibility handlers", () => {
         expect(mockTrackFindMany).toHaveBeenCalledWith(
             expect.objectContaining({
                 where: expect.objectContaining({
-                    trackGenres: expect.anything(),
+                    AND: expect.arrayContaining([{ genres: ["rock"] }]),
                 }),
                 take: 5000,
             }),
@@ -1424,7 +1428,6 @@ describe("subsonic browse compatibility handlers", () => {
                 genres: [],
                 userGenres: null,
             },
-            trackGenres: [],
         });
 
         await handleGetSimilarSongs2(

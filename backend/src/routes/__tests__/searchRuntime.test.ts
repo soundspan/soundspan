@@ -25,9 +25,6 @@ jest.mock("../../utils/db", () => ({
         similarArtist: {
             findMany: jest.fn(),
         },
-        genre: {
-            findMany: jest.fn(),
-        },
     },
 }));
 
@@ -63,6 +60,9 @@ jest.mock("axios", () => ({
     },
 }));
 
+jest.mock("../../services/songGenres/genreCounts", () => ({
+    loadLibraryGenreCounts: jest.fn(),
+}));
 jest.mock("../../services/search", () => ({
     searchService: {
         searchAll: jest.fn(),
@@ -86,6 +86,7 @@ import router, {
     remoteAlbumSearchLimitFor,
     remoteSearchLimitFor,
 } from "../search";
+import { loadLibraryGenreCounts } from "../../services/songGenres/genreCounts";
 import { prisma } from "../../utils/db";
 import { redisClient } from "../../utils/redis";
 import { lastFmService } from "../../services/lastfm";
@@ -95,7 +96,7 @@ import { searchRemoteLibrary } from "../../services/remoteLibrary/remoteLibraryS
 const mockArtistFindMany = prisma.artist.findMany as jest.Mock;
 const mockArtistFindFirst = prisma.artist.findFirst as jest.Mock;
 const mockSimilarArtistFindMany = prisma.similarArtist.findMany as jest.Mock;
-const mockGenreFindMany = prisma.genre.findMany as jest.Mock;
+const mockLoadGenreCounts = jest.mocked(loadLibraryGenreCounts);
 const mockRedisGet = redisClient.get as jest.Mock;
 const mockRedisSetEx = redisClient.setEx as jest.Mock;
 const mockGetArtistCorrection = lastFmService.getArtistCorrection as jest.Mock;
@@ -236,12 +237,12 @@ describe("search route runtime behavior", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        mockLoadGenreCounts.mockResolvedValue([]);
         mockRedisGet.mockResolvedValue(null);
         mockRedisSetEx.mockResolvedValue("OK");
         mockArtistFindMany.mockResolvedValue([]);
         mockArtistFindFirst.mockResolvedValue(null);
         mockSimilarArtistFindMany.mockResolvedValue([]);
-        mockGenreFindMany.mockResolvedValue([]);
         mockGetArtistCorrection.mockResolvedValue(null);
         mockSearchArtists.mockResolvedValue([]);
         mockSearchTracks.mockResolvedValue([]);
@@ -688,50 +689,22 @@ describe("search route runtime behavior", () => {
         expect(res.body).not.toHaveProperty("remoteTracks");
     });
 
-    it("returns empty and visible genres while hiding all-removed genres", async () => {
-        mockGenreFindMany.mockResolvedValueOnce([
-            { id: "genre-empty", name: "Ambient", _count: { trackGenres: 0 } },
-            { id: "genre-mixed", name: "Rock", _count: { trackGenres: 5 } },
+    it("returns the genres with their counts", async () => {
+        mockLoadGenreCounts.mockResolvedValueOnce([
+            { value: "Hip-Hop", songCount: 5, albumCount: 2 },
         ]);
-
-        const req = {} as any;
         const res = createRes();
-        await genresHandler(req, res);
 
-        expect(mockGenreFindMany).toHaveBeenCalledWith({
-            where: {
-                OR: [
-                    { trackGenres: { none: {} } },
-                    {
-                        trackGenres: {
-                            some: { track: { removedAt: null } },
-                        },
-                    },
-                ],
-            },
-            orderBy: { name: "asc" },
-            include: {
-                _count: {
-                    select: {
-                        trackGenres: {
-                            where: { track: { removedAt: null } },
-                        },
-                    },
-                },
-            },
-        });
+        await genresHandler({} as any, res);
+
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual([
-            { id: "genre-empty", name: "Ambient", trackCount: 0 },
-            { id: "genre-mixed", name: "Rock", trackCount: 5 },
+            { id: "hip-hop", name: "Hip-Hop", trackCount: 5 },
         ]);
-        expect(res.body).not.toContainEqual(
-            expect.objectContaining({ id: "genre-all-removed" }),
-        );
     });
 
     it("returns 500 when genre lookup fails", async () => {
-        mockGenreFindMany.mockRejectedValueOnce(new Error("db error"));
+        mockLoadGenreCounts.mockRejectedValueOnce(new Error("db error"));
         const req = {} as any;
         const res = createRes();
 

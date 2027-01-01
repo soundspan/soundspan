@@ -425,6 +425,7 @@
                     "programmaticPlaylists/service.ts",
                     "programmaticPlaylists/shared.ts",
                     "programmaticPlaylists/libraryMixes.ts",
+                    "songGenres/",
                     "programmaticPlaylists/activityMixes.ts",
                     "programmaticPlaylists/audioAnalysisMixes.ts",
                     "programmaticPlaylists/contextualMixes.ts",
@@ -920,7 +921,7 @@
                     "subsonic/searching.ts",
                     "subsonic/usersMisc.ts"
                 ],
-                "services": []
+                "services": ["songGenres/"]
             },
             "tests": {
                 "backend_route": [

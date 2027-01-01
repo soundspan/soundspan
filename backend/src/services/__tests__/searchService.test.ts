@@ -88,6 +88,9 @@ jest.mock("../../utils/logger", () => ({
 }));
 
 jest.mock("../searchCacheVersion", () => ({ getSearchCacheVersion }));
+jest.mock("../songGenres/genreFilter", () => ({
+    genreTrackWhere: async (genres: string[]) => ({ genres }),
+}));
 
 import { normalizeCacheQuery, searchService } from "../search";
 
@@ -976,6 +979,12 @@ describe("search service", () => {
             "jazz",
         );
         expect(filtered).toEqual([expect.objectContaining({ id: "track-2" })]);
+        expect(prisma.track.findMany.mock.calls[0][0].where.AND).toEqual(
+            expect.arrayContaining([
+                { id: { in: ["track-1", "track-2"] } },
+                { genres: ["jazz"] },
+            ]),
+        );
 
         redisClient.get.mockResolvedValueOnce(
             JSON.stringify({

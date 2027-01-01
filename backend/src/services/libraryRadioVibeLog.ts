@@ -6,6 +6,7 @@ import {
 } from "../utils/librarySorting";
 import { logger } from "../utils/logger";
 import type { RadioTrackRow } from "./libraryRadioStationSelection";
+import { songTags } from "./songGenres/genreKey";
 
 const MAX_LOGGED_TRACKS = 50;
 const WIDE_LINE = "=".repeat(100);
@@ -22,7 +23,7 @@ const TABLE_HEADER = [
     "R".padEnd(4),
     "A".padEnd(4),
     "MODE   ",
-    "GENRES",
+    "TAGS",
 ].join(" | ");
 
 function loadLoggedSource(trackId: string) {
@@ -34,7 +35,6 @@ function loadLoggedSource(trackId: string) {
         },
         include: {
             album: { include: { artist: { select: { name: true } } } },
-            trackGenres: { include: { genre: { select: { name: true } } } },
         },
     });
 }
@@ -60,15 +60,12 @@ function logSource(source: LoggedSource): void {
     logger.debug(
         `  ML Moods: Happy=${formatNumber(source.moodHappy)}, Sad=${formatNumber(source.moodSad)}, Relaxed=${formatNumber(source.moodRelaxed)}, Aggressive=${formatNumber(source.moodAggressive)}`,
     );
-    logger.debug(
-        `  Genres: ${formatList(source.trackGenres.map((tg) => tg.genre.name))}`,
-    );
+    logger.debug(`  Analyzer Genres: ${formatList(source.essentiaGenres)}`);
     logger.debug(`  Last.fm Tags: ${formatList(source.lastfmTags)}`);
     logger.debug(`  Mood Tags: ${formatList(source.moodTags)}`);
 }
 
 function formatRow(track: RadioTrackRow, index: number): string {
-    const genres = track.trackGenres.slice(0, 3).map((tg) => tg.genre.name);
     return [
         String(index + 1).padEnd(3),
         track.title.substring(0, 33).padEnd(35),
@@ -81,7 +78,7 @@ function formatRow(track: RadioTrackRow, index: number): string {
         formatNumber(track.moodRelaxed).padEnd(4),
         formatNumber(track.moodAggressive).padEnd(4),
         (track.analysisMode || "std").substring(0, 7).padEnd(8),
-        genres.join(", "),
+        songTags(track).slice(0, 3).join(", "),
     ].join(" | ");
 }
 

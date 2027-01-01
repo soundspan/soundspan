@@ -1,6 +1,11 @@
 import { prisma } from "../../utils/db";
+import {
+    TRACK_BROWSE_WHERE,
+    TRACK_VISIBLE_WHERE,
+} from "../../utils/librarySorting";
 import { logger } from "../../utils/logger";
 import { sampleTracks } from "../libraryRadioRandomSample";
+import { genreTrackWhere } from "../songGenres/genreFilter";
 import {
     findTracksByGenrePatterns,
     getMixColor,
@@ -13,22 +18,23 @@ import { ProgrammaticPlaylistLibraryMixService } from "./libraryMixes";
 const TRACKS_PER_GENRE = 50;
 
 /**
- * A random pool from the genre table, with up to 50 tracks of each genre. A
- * track with several of the genres is in it once.
+ * A random pool with up to 50 tracks of each genre. A track with several of the
+ * genres is in it once.
  */
 async function sampleTracksByGenreName(
     names: string[],
     seedKey: string,
 ): Promise<TrackWithAlbumCover[]> {
-    const genres = await prisma.genre.findMany({
-        where: { name: { in: names, mode: "insensitive" } },
-        select: { id: true },
-        orderBy: { id: "asc" },
-    });
     const tracks = new Map<string, TrackWithAlbumCover>();
-    for (const { id } of genres) {
+    for (const name of names) {
         const pool = await sampleTracks(prisma, {
-            where: { trackGenres: { some: { genreId: id } } },
+            where: {
+                AND: [
+                    TRACK_VISIBLE_WHERE,
+                    TRACK_BROWSE_WHERE,
+                    await genreTrackWhere([name]),
+                ],
+            },
             include: {
                 album: {
                     select: {
@@ -38,7 +44,7 @@ async function sampleTracksByGenreName(
                 },
             },
             take: TRACKS_PER_GENRE,
-            seedKey: `${seedKey}-${id}`,
+            seedKey: `${seedKey}-${name}`,
         });
         for (const track of pool) tracks.set(track.id, track);
     }
@@ -49,7 +55,7 @@ async function sampleTracksByGenreName(
 export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylistLibraryMixService {
     /**
      * Generate "Party Playlist" mix - upbeat dance, electronic, pop tracks
-     * Uses multiple strategies: Genre table, album.genre, audio analysis
+     * Uses multiple strategies: song and artist genres, album genres, audio analysis
      */
     async generatePartyMix(
         userId: string,
@@ -76,14 +82,12 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
 
         let tracks: any[] = [];
 
-        // Strategy 1: Genre table
+        // Strategy 1: Song and artist genres
         tracks = await sampleTracksByGenreName(
             partyGenres,
             `party-${today}-${userId}`,
         );
-        logger.debug(
-            `[PARTY MIX] Found ${tracks.length} tracks from Genre table`,
-        );
+        logger.debug(`[PARTY MIX] Found ${tracks.length} tracks by genre`);
 
         // Strategy 2: Album genre field (using helper for proper JSON array handling)
         if (tracks.length < 15) {
@@ -406,7 +410,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
             );
         }
 
-        // Strategy 2: Genre table
+        // Strategy 2: Song and artist genres
         if (tracks.length < 15) {
             const genreTracks = await sampleTracksByGenreName(
                 workoutGenres,
@@ -417,9 +421,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
                 ...tracks,
                 ...genreTracks.filter((t) => !existingIds.has(t.id)),
             ];
-            logger.debug(
-                `[WORKOUT MIX] After Genre table: ${tracks.length} tracks`,
-            );
+            logger.debug(`[WORKOUT MIX] After genres: ${tracks.length} tracks`);
         }
 
         // Strategy 3: Album genre field (using helper for proper JSON array handling)
@@ -470,7 +472,7 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
 
     /**
      * Generate "Focus Mix" - instrumental, minimal vocals, concentration music
-     * Uses multiple strategies: Genre table, album.genre, audio analysis
+     * Uses multiple strategies: song and artist genres, album genres, audio analysis
      */
     async generateFocusMix(
         userId: string,
@@ -494,14 +496,12 @@ export class ProgrammaticPlaylistActivityMixService extends ProgrammaticPlaylist
 
         let tracks: any[] = [];
 
-        // Strategy 1: Genre table
+        // Strategy 1: Song and artist genres
         tracks = await sampleTracksByGenreName(
             focusGenres,
             `focus-${today}-${userId}`,
         );
-        logger.debug(
-            `[FOCUS MIX] Found ${tracks.length} tracks from Genre table`,
-        );
+        logger.debug(`[FOCUS MIX] Found ${tracks.length} tracks by genre`);
 
         // Strategy 2: Album genre field (using helper for proper JSON array handling)
         if (tracks.length < 15) {

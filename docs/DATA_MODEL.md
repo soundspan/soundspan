@@ -321,7 +321,7 @@ never feed Discover Weekly or another path that can acquire music.
 | `PodcastSubscription` / `PodcastProgress` / `PodcastDownload` | Per-user podcast state                                                              |
 | `PodcastRecommendation`                                       | Cached podcast recommendations                                                      |
 | `Audiobook` / `AudiobookProgress`                             | Local Audiobookshelf rows and peer-mirrored audiobooks with local per-user progress |
-| `Genre` / `TrackGenre`                                        | Genre tagging                                                                       |
+| `Genre` / `TrackGenre`                                        | Unused. Genres are in the tag columns of `Track` and `Artist`                       |
 | `MoodBucket`                                                  | ML-derived mood classifications                                                     |
 
 ### System

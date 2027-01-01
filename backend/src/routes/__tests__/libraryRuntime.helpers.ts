@@ -406,6 +406,10 @@ jest.mock("../../services/searchCacheVersion", () => ({
     bumpSearchCacheVersion: mockBumpSearchCacheVersion,
 }));
 
+jest.mock("../../services/songGenres/genreFilter", () => ({
+    genreTrackWhere: async () => ({ album: { artist: { genres: "stored" } } }),
+    loadGenresOfTracks: async () => ["rock"],
+}));
 jest.mock("../../services/libraryRadioCache", () => ({
     loadGenreRadioAggregates: mockLoadGenreRadioAggregates,
     loadDecadeRadioAggregates: mockLoadDecadeRadioAggregates,
@@ -559,7 +563,8 @@ const mockOwnedAlbumGroupBy = prisma.ownedAlbum.groupBy as jest.Mock;
 const mockOwnedAlbumFindMany = prisma.ownedAlbum.findMany as jest.Mock;
 const mockOwnedAlbumFindUnique = prisma.ownedAlbum.findUnique as jest.Mock;
 const mockOwnedAlbumDeleteMany = prisma.ownedAlbum.deleteMany as jest.Mock;
-const mockGenreFindMany = prisma.genre.findMany as jest.Mock;
+/** The filter of the stubbed genre service. */
+const SAME_GENRE_WHERE = { album: { artist: { genres: "stored" } } };
 const mockSimilarArtistFindMany = prisma.similarArtist.findMany as jest.Mock;
 const mockSimilarArtistDeleteMany = prisma.similarArtist
     .deleteMany as jest.Mock;
@@ -745,7 +750,6 @@ function createRadioTrack(id: string, overrides?: Partial<any>) {
                 name: `Artist ${id}`,
             },
         },
-        trackGenres: [],
         ...overrides,
     };
 }
@@ -909,7 +913,7 @@ export {
     mockOwnedAlbumFindMany,
     mockOwnedAlbumFindUnique,
     mockOwnedAlbumDeleteMany,
-    mockGenreFindMany,
+    SAME_GENRE_WHERE,
     mockSimilarArtistFindMany,
     mockSimilarArtistDeleteMany,
     mockPrismaTransaction,

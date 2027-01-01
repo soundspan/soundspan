@@ -86,6 +86,10 @@ jest.mock("../../config", () => ({
     },
 }));
 
+jest.mock("../../services/songGenres/genreFilter", () => ({
+    genreTrackWhere: jest.fn(),
+    loadGenresOfTracks: async () => [],
+}));
 jest.mock("../../workers/queues", () => ({
     scanQueue: {
         add: jest.fn(),
@@ -301,7 +305,6 @@ describe("library vibe radio reliability compatibility", () => {
             moodTags: ["upbeat"],
             lastfmTags: ["rock"],
             essentiaGenres: ["rock"],
-            trackGenres: [{ genre: { name: "Rock" } }],
             album: {
                 id: "album-1",
                 title: "Album One",
@@ -363,7 +366,6 @@ describe("library vibe radio reliability compatibility", () => {
                 coverUrl: null,
                 artist: { id: "artist-2", name: "Artist Two" },
             },
-            trackGenres: [],
         };
 
         mockTrackFindUnique.mockResolvedValue(sourceTrack);
@@ -436,7 +438,6 @@ describe("library vibe radio reliability compatibility", () => {
             moodTags: ["energetic"],
             lastfmTags: ["dance"],
             essentiaGenres: ["dance"],
-            trackGenres: [{ genre: { name: "Dance" } }],
             album: {
                 id: "album-enhanced",
                 title: "Enhanced Album",
@@ -498,7 +499,6 @@ describe("library vibe radio reliability compatibility", () => {
                 coverUrl: null,
                 artist: { id: "artist-candidate", name: "Candidate Artist" },
             },
-            trackGenres: [],
         };
 
         mockTrackFindUnique.mockResolvedValueOnce(sourceTrack);
@@ -574,7 +574,6 @@ describe("library vibe radio reliability compatibility", () => {
             moodTags: [],
             lastfmTags: [],
             essentiaGenres: [],
-            trackGenres: [{ genre: { name: "Rock" } }],
             album: {
                 id: "album-source",
                 title: "Source Album",
@@ -611,7 +610,6 @@ describe("library vibe radio reliability compatibility", () => {
                 coverUrl: null,
                 artist: { id: "artist-fallback", name: "Fallback Artist" },
             },
-            trackGenres: [],
         };
 
         mockTrackFindUnique.mockResolvedValueOnce(sourceTrack);
@@ -676,7 +674,6 @@ describe("library vibe radio reliability compatibility", () => {
                             name: "Unknown Artist",
                         },
                     },
-                    trackGenres: [],
                 },
                 {
                     id: "all-track-2",
@@ -693,7 +690,6 @@ describe("library vibe radio reliability compatibility", () => {
                             name: "Known Artist",
                         },
                     },
-                    trackGenres: [],
                 },
             ]);
 

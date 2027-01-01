@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
+import { WITHOUT_GENRE_WHERE } from "../songGenres/genreFilter";
 import {
     normalizePagination,
     type LibraryHealthPagination,
@@ -41,8 +42,7 @@ const MISSING_MBID_ALBUM_WHERE = {
 } satisfies Prisma.AlbumWhereInput;
 const MISSING_GENRES_WHERE = {
     ...VISIBLE_LOCAL_TRACK_WHERE,
-    essentiaGenres: { isEmpty: true },
-    trackGenres: { none: {} },
+    ...WITHOUT_GENRE_WHERE,
 } satisfies Prisma.TrackWhereInput;
 const MISSING_LYRICS_WHERE = {
     ...VISIBLE_LOCAL_TRACK_WHERE,

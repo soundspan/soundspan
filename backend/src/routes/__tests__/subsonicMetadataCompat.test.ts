@@ -50,6 +50,10 @@ jest.mock("../../utils/db", () => ({
     },
 }));
 
+jest.mock("../../services/songGenres/genreFilter", () => ({
+    genreTrackWhere: async (genres: string[]) => ({ genres }),
+    loadGenresOfTracks: async () => ["rock"],
+}));
 jest.mock("../../workers/queues", () => ({
     scanQueue: {
         getActive: jest.fn(),
@@ -482,16 +486,7 @@ describe("subsonic metadata compatibility handlers", () => {
                 artist: {
                     id: "artist-1",
                 },
-                genres: ["indie"],
-                userGenres: null,
             },
-            trackGenres: [
-                {
-                    genre: {
-                        name: "rock",
-                    },
-                },
-            ],
         });
         mockArtistFindFirst.mockResolvedValue({
             similarFrom: [

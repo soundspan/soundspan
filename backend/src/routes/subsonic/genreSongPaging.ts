@@ -1,13 +1,9 @@
 import { createHash } from "node:crypto";
 import { IdListCache } from "../../utils/idListCache";
 import { cachedSingleflight } from "../../utils/singleflight";
-import { listGenreCounts, loadGenreSongs, toGenreKey } from "./genreMembership";
-
-/**
- * Long enough for a client to read the pages of a genre one after the other,
- * short enough that a library change shows up soon.
- */
-const GENRE_CACHE_MS = 2 * 60 * 1000;
+import { GENRE_CACHE_MS } from "../../services/songGenres/genreCounts";
+import { toGenreKey } from "../../services/songGenres/genreKey";
+import { listSubsonicGenreCounts, loadGenreSongs } from "./genreMembership";
 
 /**
  * Sorted song and album ids. The id limit keeps it at some 30 MB. A computation
@@ -22,7 +18,7 @@ const sortedIds = new IdListCache({
 
 /** Returns the result of `getGenres`, computed at most once per lifetime. */
 export const loadGenreCounts = cachedSingleflight(
-    listGenreCounts,
+    listSubsonicGenreCounts,
     GENRE_CACHE_MS,
 );
 

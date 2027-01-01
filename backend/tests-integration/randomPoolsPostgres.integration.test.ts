@@ -11,6 +11,7 @@ import {
     RELIABLE_ENHANCED_ANALYSIS_VERSION_PREFIX,
 } from "../src/services/programmaticPlaylists/shared";
 import { prisma } from "../src/utils/db";
+import { storeArtistGenres, tagSong } from "./genreWriters";
 import {
     applyScaleMigrations,
     createScaleDatabase,
@@ -98,17 +99,13 @@ async function seedArtists(prefix: "a" | "z", count: number): Promise<void> {
     });
 }
 
-/** Give the same songs of both groups a row in the genre table. */
-async function seedGenre(name: string, perGroup: number): Promise<void> {
-    const genre = await prisma.genre.create({ data: { name } });
-    await prisma.trackGenre.createMany({
-        data: ["a", "z"].flatMap((prefix) =>
-            Array.from({ length: perGroup }, (_unused, index) => ({
-                genreId: genre.id,
-                trackId: `${prefix}-${String(index).padStart(5, "0")}`,
-            })),
-        ),
-    });
+/** Tag the same songs of both groups. */
+async function tagBothGroups(tag: string, perGroup: number): Promise<void> {
+    for (const prefix of ["a", "z"]) {
+        for (let index = 0; index < perGroup; index += 1) {
+            await tagSong(`${prefix}-${String(index).padStart(5, "0")}`, [tag]);
+        }
+    }
 }
 
 /** A song without analysis, genres or other songs of its artist. */
@@ -146,11 +143,14 @@ async function seedLibrary(): Promise<void> {
     await seedLonelySeed();
     await prisma.track.createMany({ data: songRows("a", EARLY_SONGS, 10) });
     await prisma.track.createMany({ data: songRows("z", LATE_SONGS, 3) });
-    // Party and Focus read the first three. No mix reads the last one.
-    for (const name of ["disco", "techno", "ambient"]) {
-        await seedGenre(name, LATE_SONGS);
+    // Party and Focus read these. No mix reads the tag.
+    const artists = await prisma.artist.findMany({
+        where: { id: { not: "lonely" } },
+    });
+    for (const { id } of artists) {
+        await storeArtistGenres(id, ["disco", "techno", "ambient"]);
     }
-    await seedGenre("shoegaze", 60);
+    await tagBothGroups("dreamy shoegaze", 60);
 }
 
 const app = express();
@@ -268,19 +268,21 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
 
         it.each([
             ["no filter", { size: "500" }, 500],
-            ["a genre", { size: "100", genre: "SHOEGAZE" }, 100],
+            ["a genre", { size: "100", genre: "DREAMY Shoegaze" }, 100],
             ["years", { size: "500", fromYear: "2015", toYear: "2025" }, 500],
             [
                 "a genre and years",
                 {
                     size: "60",
-                    genre: "shoegaze",
+                    genre: "dreamy shoegaze",
                     fromYear: "2015",
                     toYear: "2025",
                 },
                 60,
             ],
-            ["too few matches", { size: "500", genre: "shoegaze" }, 120],
+            ["an unknown genre", { size: "50", genre: "no such genre" }, 0],
+            ["part of a genre", { size: "50", genre: "shoegaze" }, 0],
+            ["too few matches", { size: "500", genre: "dreamy shoegaze" }, 120],
         ])("fills the requested size with %s", async (_name, query, count) => {
             const songs = await randomSongs(query);
             expect(new Set(songs).size).toBe(count);

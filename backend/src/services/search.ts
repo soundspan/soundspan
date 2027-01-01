@@ -10,6 +10,7 @@ import {
 import { trackBrowseSql } from "../utils/libraryRadioPredicates";
 import { escapeLikePattern } from "../utils/likePattern";
 import { getSearchCacheVersion } from "./searchCacheVersion";
+import { genreTrackWhere } from "./songGenres/genreFilter";
 
 const MAX_TRACK_SEARCH_TERMS = 6;
 
@@ -974,18 +975,11 @@ export class SearchService {
         const trackIds = tracks.map((t) => t.id);
         const tracksWithGenre = await prisma.track.findMany({
             where: {
-                ...TRACK_VISIBLE_WHERE,
-                id: { in: trackIds },
-                trackGenres: {
-                    some: {
-                        genre: {
-                            name: {
-                                equals: genre,
-                                mode: "insensitive",
-                            },
-                        },
-                    },
-                },
+                AND: [
+                    TRACK_VISIBLE_WHERE,
+                    { id: { in: trackIds } },
+                    await genreTrackWhere([genre]),
+                ],
             },
             select: { id: true },
         });

@@ -1,5 +1,10 @@
 import { type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
+import { sampleTracks } from "../../services/libraryRadioRandomSample";
+import {
+    genreTrackWhere,
+    loadGenresOfTracks,
+} from "../../services/songGenres/genreFilter";
 import { prisma } from "../../utils/db";
 import { parseSubsonicId } from "../../utils/subsonicIds";
 import {
@@ -8,7 +13,6 @@ import {
     SubsonicErrorCode,
 } from "../../utils/subsonicResponse";
 import {
-    extractGenreValues,
     formatSongForSubsonic,
     getRequestContext,
     getRequiredQueryString,
@@ -17,6 +21,7 @@ import {
     loadSongEnrichmentByTrackId,
     parseCountParam,
     parseEntityIdOrNotFound,
+    shuffleInPlace,
     SONG_LOUDNESS_ALBUM_SELECT,
     SONG_LOUDNESS_TRACK_SELECT,
     SUBSONIC_ALBUM_LOCATION_WHERE,
@@ -62,53 +67,6 @@ async function findSimilarArtistIds(artistId: string): Promise<string[]> {
         .map((entry) => entry.toArtist)
         .filter((candidate) => candidate.albums.length > 0)
         .map((candidate) => candidate.id);
-}
-
-function collectTrackGenreValues(track: {
-    album: {
-        genres?: unknown;
-        userGenres?: unknown;
-    };
-    trackGenres: Array<{
-        genre: {
-            name: string;
-        };
-    }>;
-}): string[] {
-    const explicitTrackGenres = track.trackGenres
-        .map((entry) => entry.genre.name.trim())
-        .filter((value) => value.length > 0);
-
-    return Array.from(
-        new Set([
-            ...explicitTrackGenres,
-            ...extractGenreValues(track.album.userGenres),
-            ...extractGenreValues(track.album.genres),
-        ]),
-    );
-}
-
-function buildGenreTrackFilter(
-    genreValues: string[],
-): Prisma.TrackWhereInput | null {
-    if (genreValues.length === 0) {
-        return null;
-    }
-
-    return {
-        trackGenres: {
-            some: {
-                OR: genreValues.map((genre) => ({
-                    genre: {
-                        name: {
-                            equals: genre,
-                            mode: "insensitive",
-                        },
-                    },
-                })),
-            },
-        },
-    };
 }
 
 const similarSongTrackSelect = Prisma.validator<Prisma.TrackSelect>()({
@@ -393,17 +351,6 @@ export async function handleGetSimilarSongs2(
                                 id: true,
                             },
                         },
-                        genres: true,
-                        userGenres: true,
-                    },
-                },
-                trackGenres: {
-                    select: {
-                        genre: {
-                            select: {
-                                name: true,
-                            },
-                        },
                     },
                 },
             },
@@ -422,8 +369,7 @@ export async function handleGetSimilarSongs2(
 
         const sourceArtistId = sourceTrack.album.artist.id;
         const similarArtistIds = await findSimilarArtistIds(sourceArtistId);
-        const genreValues = collectTrackGenreValues(sourceTrack);
-        const genreFilter = buildGenreTrackFilter(genreValues);
+        const genres = await loadGenresOfTracks({ id: trackId });
 
         const similarArtistTracks =
             similarArtistIds.length > 0
@@ -452,24 +398,19 @@ export async function handleGetSimilarSongs2(
                   })
                 : [];
 
-        const genreTracks =
-            genreFilter !== null
-                ? await prisma.track.findMany({
-                      where: {
-                          ...LIBRARY_TRACK_WHERE,
-                          id: {
-                              not: trackId,
-                          },
-                          album: {
-                              location: SUBSONIC_ALBUM_LOCATION_WHERE,
-                          },
-                          ...genreFilter,
-                      },
-                      select: similarSongTrackSelect,
-                      orderBy: [{ title: "asc" }, { id: "asc" }],
-                      take: Math.max(count, Math.min(5000, count * 6)),
-                  })
-                : [];
+        // A random part, so that a large genre does not always give the same songs.
+        const genreTracks = await sampleTracks(prisma, {
+            where: {
+                AND: [
+                    LIBRARY_TRACK_WHERE,
+                    { id: { not: trackId } },
+                    await genreTrackWhere(genres),
+                ],
+            },
+            select: similarSongTrackSelect,
+            take: Math.max(count, Math.min(5000, count * 6)),
+        });
+        shuffleInPlace(genreTracks);
 
         const sameArtistTracks = await prisma.track.findMany({
             where: {

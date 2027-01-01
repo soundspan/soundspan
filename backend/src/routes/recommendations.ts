@@ -14,6 +14,7 @@ import {
     listTrendingSongs,
     MAX_TRENDING_SONGS,
 } from "../services/listenerDiscovery/trendingSongs";
+import { findAlbumsOfSameGenre } from "../services/songGenres/sameGenreAlbums";
 import { loadTrackRecommendations } from "../services/trackRecommendations";
 import { logger } from "../utils/logger";
 import { prismaErrorSummary } from "../utils/prismaErrors";
@@ -476,30 +477,12 @@ router.get("/albums", async (req, res) => {
             where: { id: seedAlbumId as string },
             include: {
                 artist: true,
-                tracks: {
-                    include: {
-                        trackGenres: {
-                            include: {
-                                genre: true,
-                            },
-                        },
-                    },
-                },
             },
         });
 
         if (!seedAlbum) {
             return res.status(404).json({ error: "Album not found" });
         }
-
-        // Get genre tags from the album's tracks
-        const genreTags = Array.from(
-            new Set(
-                seedAlbum.tracks.flatMap((track) =>
-                    track.trackGenres.map((tg) => tg.genre.name),
-                ),
-            ),
-        );
 
         // Strategy 1: Get albums from similar artists
         const similarArtists = await prisma.similarArtist.findMany({
@@ -521,29 +504,7 @@ router.get("/albums", async (req, res) => {
         });
 
         // Strategy 2: Get albums with matching genres
-        let genreMatchAlbums: any[] = [];
-        if (genreTags.length > 0) {
-            genreMatchAlbums = await prisma.album.findMany({
-                where: {
-                    id: { not: seedAlbumId as string },
-                    tracks: {
-                        some: {
-                            trackGenres: {
-                                some: {
-                                    genre: {
-                                        name: { in: genreTags },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-                include: {
-                    artist: true,
-                },
-                take: 10,
-            });
-        }
+        const genreMatchAlbums = await findAlbumsOfSameGenre(seedAlbum.id);
 
         // Combine and deduplicate
         const allAlbums = [...similarArtistAlbums, ...genreMatchAlbums];

@@ -35,7 +35,6 @@ function loadSourceTrack(trackId: string) {
             album: {
                 select: {
                     artistId: true,
-                    genres: true,
                     artist: { select: { id: true, name: true } },
                 },
             },
@@ -80,10 +79,6 @@ const toSourceFeatures = (source: SourceTrack): VibeSourceFeatures => ({
     moodElectronic: source.moodElectronic,
     analysisMode: isEnhanced(source) ? "enhanced" : "standard",
 });
-
-/** The genres of an album, which the database stores as unchecked JSON. */
-const toGenreNames = (genres: SourceTrack["album"]["genres"]): string[] =>
-    Array.isArray(genres) ? (genres as string[]) : [];
 
 /** Rank the nearest songs by embedding with the audio features and tags. */
 async function findVibeMatches(
@@ -132,7 +127,6 @@ export async function buildVibeQueue({
         {
             trackId: sourceTrackId,
             artistId: source.album.artistId,
-            genres: toGenreNames(source.album.genres),
         },
         limit,
     );
