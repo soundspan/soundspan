@@ -198,7 +198,9 @@ assert_uninstall_policy() {
           my ($metadata) = $doc =~ /^metadata:\n((?:  .*\n)+)/m;
           my ($name) = $metadata =~ /^  name: (\S+)$/m;
           my ($annotations) = $metadata =~ /^  annotations:\n((?:    .*\n)+)/m;
-          my $policy = ($annotations // "") =~ /^    (["\x27]?)helm\.sh\/resource-policy\1:\s+(["\x27]?)keep\2$/m ? "keep"
+          # The last of two annotation blocks wins, so the first one proves nothing.
+          my $blocks = () = $metadata =~ /^  annotations:/mg;
+          my $policy = $blocks < 2 && ($annotations // "") =~ /^    (["\x27]?)helm\.sh\/resource-policy\1:\s+(["\x27]?)keep\2$/m ? "keep"
               : $doc =~ /resource-policy/ ? "unclear" : "delete";
           print "$kind/$name $policy\n";
       }' | LC_ALL=C sort)"; then
