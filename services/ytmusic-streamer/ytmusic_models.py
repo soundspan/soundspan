@@ -1,6 +1,7 @@
 """Request models for the YouTube Music sidecar HTTP boundary."""
 
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -67,6 +68,7 @@ class YtAlbumDownloadRequest(BaseModel):
     """Server-rooted YouTube Music album download request."""
 
     browse_id: str
+    release_group_id: UUID | None = None
     format: Literal["mp3", "opus", "flac", "m4a"] = "mp3"
     quality: Literal["LOW", "MEDIUM", "HIGH", "LOSSLESS"] = "HIGH"
 

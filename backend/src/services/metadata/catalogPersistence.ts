@@ -3,6 +3,8 @@ import type { AlbumLocation, Prisma } from "@prisma/client";
 import { config } from "../../config";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
+import { resolveScannerArtist } from "../musicScannerIdentity";
+import { canonicalizeVariousArtists, extractPrimaryArtist } from "../../utils/artistNormalization";
 import { recordCatalogWrite } from "../../metrics";
 
 const MAX_RELEASE_GROUPS_PER_SYNC = 100;
@@ -511,6 +513,46 @@ async function upsertCatalogTracks(
         written += 1;
     }
     return written;
+}
+
+/** Preserve gaps before the scanner promotes the downloaded album. */
+export async function persistMissingAlbumTracks(
+    rgMbid: string,
+    result: {
+        albumArtist: string;
+        albumTitle: string;
+        errors: readonly { title: string; trackNo?: number }[];
+    },
+): Promise<void> {
+    if (!isCatalogPersistenceEnabled()) return;
+    const rawArtistName = result.albumArtist;
+    const extractedPrimaryArtist = extractPrimaryArtist(rawArtistName);
+    const { artist } = await resolveScannerArtist({
+        rawArtistName,
+        extractedPrimaryArtist,
+        artistName: canonicalizeVariousArtists(extractedPrimaryArtist),
+    });
+    const album = await prisma.album.upsert({
+        where: { rgMbid },
+        create: {
+            rgMbid,
+            artistId: artist.id,
+            title: result.albumTitle,
+            primaryType: "Album",
+            location: "CATALOG",
+        },
+        update: {},
+        select: {
+            id: true,
+            tracks: { where: { removedAt: null, discNo: 1 }, select: { trackNo: true } },
+        },
+    });
+    const present = new Set(album.tracks.map((track) => track.trackNo));
+    const gaps = result.errors
+        .filter(({ trackNo }) => trackNo && !present.has(trackNo))
+        .map(({ title, trackNo }) => ({ title, trackNo, discNo: 1, duration: 0 }));
+    if (!gaps.length) return;
+    await upsertCatalogTracks(album.id, gaps, new Date());
 }
 
 /** Persists a bounded MusicBrainz tracklist only beneath a CATALOG album. */

@@ -14,6 +14,8 @@ import {
     resumeYoutubeAlbum,
     type YoutubeAlbumReceipt,
 } from "./download/youtubeAlbumTransfer";
+import { persistMissingAlbumTracks } from "./metadata/catalogPersistence";
+import { isValidMbid } from "../utils/musicIds";
 import { logger } from "../utils/logger";
 import { type AlbumMatchRequest, pickBestAlbumMatch } from "./albumMatchPolicy";
 import {
@@ -155,6 +157,7 @@ async function findAlbum(
 async function submitAlbum(
     save: SaveAlbumAttempt,
     browseId: string,
+    albumMbid: string | null,
 ): Promise<YoutubeAlbumReceipt> {
     // Reserve the submission before POST. A worker that loses the response
     // must not submit another transfer for the same attempt.
@@ -163,7 +166,12 @@ async function submitAlbum(
         albumSubmittedAt: new Date().toISOString(),
         statusText: "Starting YouTube Music download...",
     });
-    const { jobId } = await youtubeDownloadService.startAlbumDownload(browseId);
+    const { jobId } = await youtubeDownloadService.startAlbumDownload(
+        browseId,
+        undefined,
+        undefined,
+        albumMbid,
+    );
     await save({
         youtubeAlbumJobId: jobId,
         statusText: "Downloading from YouTube Music...",
@@ -237,12 +245,19 @@ const youtubeLibraryDownloadConfig = {
     failedStatusText: "YouTube Music failed",
     findMatch: findAlbum,
     resumeMatch: resumeYoutubeAlbum,
-    download: async (match, { save }) => {
+    download: async (match, { save, albumMbid }) => {
         const receipt =
-            "jobId" in match ? match : await submitAlbum(save, match.browseId);
-        return watchAlbum(save, receipt);
+            "jobId" in match ? match : await submitAlbum(save, match.browseId, albumMbid);
+        const result = await watchAlbum(save, receipt);
+        if (isValidMbid(albumMbid) && result.errors.length) {
+            await persistMissingAlbumTracks(albumMbid, result).catch((error) =>
+                youtubeLibraryDownloadLogger.warn("Could not save missing album tracks", error),
+            );
+        }
+        return result;
     },
     resultSummary: (_match, result) => ({
+        failedTitles: result.errors.map(({ title }) => title.trim()).filter(Boolean),
         statusText: `YouTube Music ✓ ${result.downloaded}/${result.totalTracks} tracks`,
         metadata: {
             youtubeAlbumJobId: result.jobId,

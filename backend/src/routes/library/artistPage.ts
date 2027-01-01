@@ -29,8 +29,6 @@ import {
 } from "./artistPageMatching";
 
 const DAY_SECONDS = 24 * 60 * 60;
-/** Seconds after which a failed discography lookup is tried again. */
-const DISCOGRAPHY_RETRY_SECONDS = 120;
 /** Songs and similar artists on the page. */
 const PAGE_ROWS = 10;
 const UNKNOWN_ALBUM = "Unknown Album";
@@ -88,7 +86,9 @@ export async function resolveArtistPageMbid(
 ): Promise<string> {
     if (isRealArtistMbid(artist.mbid)) return artist.mbid;
     try {
-        const [found] = await musicBrainzService.searchArtist(artist.name, 1);
+        const [found] = await musicBrainzService.searchArtist(artist.name, 1, {
+            strict: true,
+        });
         if (!found) return artist.mbid;
         await storeMbid(artist.id, found.id);
         return found.id;
@@ -112,7 +112,9 @@ async function readReleaseGroups(
     });
     const releaseGroups: any[] =
         catalog ??
-        (await musicBrainzService.getReleaseGroups(mbid, ["album", "ep"], 100));
+        (await musicBrainzService.getReleaseGroups(mbid, ["album", "ep"], 100, {
+            strict: true,
+        }));
     await redisClient.setEx(
         cacheKey,
         discographyCacheTtlSeconds(releaseGroups.length),
@@ -167,29 +169,12 @@ function isTransientError(error: any): boolean {
     );
 }
 
-/** Log a failed discography lookup and hold back the next one for a while. */
-async function noteDiscographyFailure(
-    artist: LibraryArtist,
-    cacheKey: string,
-    error: unknown,
-): Promise<void> {
+function noteDiscographyFailure(artist: LibraryArtist, error: unknown): void {
     if (isTransientError(error))
         logger.warn(
             `[Artist] MusicBrainz discography lookup failed for ${artist.name}: ${toErrorMessage(error)}`,
         );
     else logger.error("Failed to fetch MusicBrainz discography:", error);
-    try {
-        await redisClient.setEx(
-            cacheKey,
-            DISCOGRAPHY_RETRY_SECONDS,
-            JSON.stringify([]),
-        );
-    } catch (cacheError) {
-        logger.debug(
-            "[Artist] Failed to write transient discography fallback cache:",
-            cacheError,
-        );
-    }
 }
 
 /**
@@ -199,7 +184,7 @@ async function noteDiscographyFailure(
 export async function loadDiscography<
     Album extends Parameters<typeof filterDistinctDiscographyAlbums>[0][number],
 >(artist: LibraryArtist, mbid: string, dbAlbums: Album[]) {
-    if (!isRealArtistMbid(mbid)) return { albums: dbAlbums, isComplete: true };
+    if (!isRealArtistMbid(mbid)) return { albums: dbAlbums, isComplete: false };
     const cacheKey = `discography:${mbid}`;
     try {
         const owned = new Set(artist.ownedAlbums.map(({ rgMbid }) => rgMbid));
@@ -219,7 +204,7 @@ export async function loadDiscography<
             isComplete: true,
         };
     } catch (error) {
-        await noteDiscographyFailure(artist, cacheKey, error);
+        noteDiscographyFailure(artist, error);
         return { albums: dbAlbums, isComplete: false };
     }
 }

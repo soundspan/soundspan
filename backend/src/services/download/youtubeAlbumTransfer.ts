@@ -31,7 +31,11 @@ const snapshotSchema = receiptSchema.extend({
     failed: count,
     album_title: z.string(),
     album_artist: z.string(),
-    errors: z.array(z.object({ video_id: z.string(), title: z.string() })),
+    errors: z.array(z.object({
+        video_id: z.string(),
+        title: z.string(),
+        track_no: z.number().int().positive().optional(),
+    })),
     created_at: z.number().nonnegative(),
 });
 
@@ -137,6 +141,7 @@ export function readAlbumSnapshot(
         errors: snapshot.errors.map((entry) => ({
             videoId: entry.video_id,
             title: entry.title,
+            trackNo: entry.track_no,
             error: "Track download failed",
         })),
         error: snapshot.status === "failed" ? "Album download failed" : null,

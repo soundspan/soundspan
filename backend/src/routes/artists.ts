@@ -389,6 +389,7 @@ router.get<{ nameOrMbid: string }>(
             let mbid: string | null = isMbid ? nameOrMbid : null;
             let artistName = isMbid ? "" : nameOrMbid;
 
+            let lookupFailed = false;
             // If we have a name but no MBID, search for it
             if (!mbid && artistName) {
                 const mbResult = await findRouteNameMatch(
@@ -397,13 +398,17 @@ router.get<{ nameOrMbid: string }>(
                         const [result] = await musicBrainzService.searchArtist(
                             candidate,
                             1,
+                            { strict: true },
                         );
                         return result ?? null;
                     },
                     (candidate, result) =>
                         normalizeArtistName(result.name) ===
                         normalizeArtistName(candidate),
-                );
+                ).catch(() => {
+                    lookupFailed = true;
+                    return null;
+                });
                 if (mbResult) {
                     mbid = mbResult.id;
                     artistName = mbResult.name;
@@ -470,9 +475,7 @@ router.get<{ nameOrMbid: string }>(
                 listeners: parseInt(lastFmInfo?.stats?.listeners || "0"),
                 playcount: parseInt(lastFmInfo?.stats?.playcount || "0"),
                 url: lastFmInfo?.url || null,
-                albums: includeDiscography
-                    ? albums.map((album) => ({ ...album, owned: false }))
-                    : [], // Mark discovery albums as not owned
+                albums: albums ?? [],
                 topTracks: includeTopTracks
                     ? topTracks.map((track) => ({
                           id: `lastfm-${mbid || artistName}-${track.name}`,
@@ -488,6 +491,10 @@ router.get<{ nameOrMbid: string }>(
                     : [],
                 similarArtists,
             };
+
+            if (lookupFailed || albums === null) {
+                return res.json({ ...response, discographyComplete: false });
+            }
 
             // Missing parts can stem from an outage, so they are soon tried again
             const isComplete =

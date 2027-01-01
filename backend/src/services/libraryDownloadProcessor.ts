@@ -44,6 +44,7 @@ interface ProcessorContext extends DownloadContext {
 }
 
 interface ResultSummary {
+    failedTitles?: string[];
     statusText: string;
     metadata: DownloadMetadata;
 }
@@ -322,8 +323,10 @@ async function failPartialJob<TMatch, TResult>(
     downloadedTracks: number,
     expectedTracks: number,
 ): Promise<void> {
-    const statusText = `Partial download: ${downloadedTracks}/${expectedTracks} tracks`;
     const summary = config.resultSummary(match, result);
+    const failed = summary.failedTitles?.join(", ");
+    const statusText = `Partial download: ${downloadedTracks}/${expectedTracks} tracks` +
+        (failed ? `. Failed: ${failed}` : "");
     logger.warn("Album download is incomplete", {
         jobId: context.jobId,
         source: config.sourceKey,

@@ -405,7 +405,38 @@ describe("artists routes runtime", () => {
         expect(mockFindFreshCatalogReleaseGroups).toHaveBeenCalledWith(
             "artist-stale-mbid",
         );
-        expect(mockGetReleaseGroups).toHaveBeenCalledWith("artist-stale-mbid");
+        expect(mockGetReleaseGroups).toHaveBeenCalledWith(
+            "artist-stale-mbid",
+            ["album", "ep"],
+            100,
+            { strict: true },
+        );
+        expect(mockRedisSetEx).toHaveBeenCalledWith(
+            "discovery:artist:Stale Artist:disc:1:top:0:sim:0",
+            24 * 60 * 60,
+            expect.any(String),
+        );
+    });
+
+    it.each(["artist", "albums"])("does not cache a failed %s lookup", async (step) => {
+        const error = new Error("MusicBrainz unavailable");
+        if (step === "artist") mockSearchArtist.mockRejectedValueOnce(error);
+        else {
+            mockSearchArtist.mockResolvedValueOnce([{ id: "artist-id", name: "Band" }]);
+            mockGetReleaseGroups.mockRejectedValueOnce(error);
+        }
+        const res = createRes();
+        await getDiscover(
+            {
+                params: { nameOrMbid: "Band" },
+                query: { includeTopTracks: "0", includeSimilarArtists: "0" },
+            } as any,
+            res,
+        );
+
+        expect(res.body.albums).toEqual([]);
+        expect(res.body.discographyComplete).toBe(false);
+        expect(mockRedisSetEx).not.toHaveBeenCalled();
     });
 
     it("continues when /discover cache lookup fails", async () => {
@@ -426,7 +457,7 @@ describe("artists routes runtime", () => {
 
         await getDiscover(req, res);
 
-        expect(mockSearchArtist).toHaveBeenCalledWith("Recovery Artist", 1);
+        expect(mockSearchArtist).toHaveBeenCalledWith("Recovery Artist", 1, { strict: true });
         expect(mockGetArtist).not.toHaveBeenCalled();
         expect(mockGetArtistInfo).toHaveBeenCalledWith(
             "Recovery Artist",
@@ -470,7 +501,7 @@ describe("artists routes runtime", () => {
 
             await getDiscover(req, res);
 
-            expect(mockSearchArtist).toHaveBeenNthCalledWith(1, routeName, 1);
+            expect(mockSearchArtist).toHaveBeenNthCalledWith(1, routeName, 1, { strict: true });
             expect(mockGetArtistInfo).toHaveBeenCalledWith(
                 routeName,
                 "resolved-mbid",
@@ -510,8 +541,9 @@ describe("artists routes runtime", () => {
             1,
             legacyRouteParam,
             1,
+            { strict: true },
         );
-        expect(mockSearchArtist).toHaveBeenNthCalledWith(2, storedName, 1);
+        expect(mockSearchArtist).toHaveBeenNthCalledWith(2, storedName, 1, { strict: true });
         expect(mockGetArtistInfo).toHaveBeenCalledWith(
             storedName,
             "legacy-mbid",
@@ -549,8 +581,8 @@ describe("artists routes runtime", () => {
         await getDiscover(req, res);
 
         expect(mockSearchArtist.mock.calls).toEqual([
-            ["Legacy%20Artist", 1],
-            ["Legacy Artist", 1],
+            ["Legacy%20Artist", 1, { strict: true }],
+            ["Legacy Artist", 1, { strict: true }],
         ]);
         expect(mockGetArtistInfo).toHaveBeenCalledWith(
             "Legacy Artist",
@@ -582,7 +614,7 @@ describe("artists routes runtime", () => {
         await getDiscover(req, res);
 
         expect(mockSearchArtist).toHaveBeenCalledTimes(1);
-        expect(mockSearchArtist).toHaveBeenCalledWith("A%2FB", 1);
+        expect(mockSearchArtist).toHaveBeenCalledWith("A%2FB", 1, { strict: true });
         expect(mockGetArtistInfo).toHaveBeenCalledWith(
             "a%2fb",
             "raw-exact-mbid",
@@ -615,8 +647,8 @@ describe("artists routes runtime", () => {
         await getDiscover(req, res);
 
         expect(mockSearchArtist.mock.calls).toEqual([
-            ["Legacy%20Artist", 1],
-            ["Legacy Artist", 1],
+            ["Legacy%20Artist", 1, { strict: true }],
+            ["Legacy Artist", 1, { strict: true }],
         ]);
         expect(mockGetArtistInfo).toHaveBeenCalledWith(
             "Legacy Artists",
@@ -843,13 +875,18 @@ describe("artists routes runtime", () => {
 
         await getDiscover(req, res);
 
-        expect(mockSearchArtist).toHaveBeenCalledWith("The Artist", 1);
+        expect(mockSearchArtist).toHaveBeenCalledWith("The Artist", 1, { strict: true });
         expect(mockGetArtistTopTracks).toHaveBeenCalledWith(
             "artist-mbid-1",
             "Resolved Artist",
             10,
         );
-        expect(mockGetReleaseGroups).toHaveBeenCalledWith("artist-mbid-1");
+        expect(mockGetReleaseGroups).toHaveBeenCalledWith(
+            "artist-mbid-1",
+            ["album", "ep"],
+            100,
+            { strict: true },
+        );
         expect(mockPersistCatalogReleaseGroups).toHaveBeenCalledWith({
             artistMbid: "artist-mbid-1",
             releaseGroups: [

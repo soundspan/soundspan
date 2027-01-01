@@ -14,6 +14,7 @@ interface PageSlice {
 export interface LibraryMusicSearchOptions {
     query: string;
     albumLocations: readonly AlbumLocation[];
+    trackWhere?: Prisma.TrackWhereInput;
     artists: PageSlice;
     albums: PageSlice;
     tracks: PageSlice;
@@ -202,8 +203,12 @@ function mapAlbum(album: AlbumRow): LibrarySearchAlbum {
 export async function searchLibraryMusic(
     options: LibraryMusicSearchOptions,
 ): Promise<LibraryMusicSearchResult> {
-    const albumWhere = buildLibraryAlbumWhere(options.albumLocations);
-    const trackWhere = buildLibraryTrackWhere(options.albumLocations);
+    const trackWhere =
+        options.trackWhere ?? buildLibraryTrackWhere(options.albumLocations);
+    const albumWhere = buildLibraryAlbumWhere(
+        options.albumLocations,
+        trackWhere,
+    );
     const [artists, albums, tracks] = await Promise.all([
         searchArtists(options, albumWhere),
         searchAlbums(options, albumWhere, trackWhere),

@@ -335,7 +335,7 @@ async def test_song_download_fetches_the_requested_video_and_stores_the_listing_
 async def test_album_download_recognises_a_song_that_was_saved_alone(
     client: AsyncClient, library: types.SimpleNamespace
 ) -> None:
-    """Both flows share files but not players: songs follow the playback policy."""
+    """Album and song downloads share files and primary player clients."""
     import app
 
     await _finish_download(client)
@@ -347,7 +347,7 @@ async def test_album_download_recognises_a_song_that_was_saved_alone(
 
     assert job["downloaded"] == 2
     assert library.fetched == ["otherVideo1"]
-    assert library.clients == [list(app.YTMUSIC_INFO_PLAYER_CLIENTS), app.YT_PLAYER_CLIENTS]
+    assert library.clients == [list(app.YTMUSIC_INFO_PLAYER_CLIENTS)] * 2
     files = _library_files(library.root)
     assert files.pop("Artist/Album/01. Opener.mp3")
     assert files == saved

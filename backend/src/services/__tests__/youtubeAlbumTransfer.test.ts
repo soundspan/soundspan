@@ -29,7 +29,7 @@ const status = {
     total_tracks: 9,
     downloaded: 8,
     failed: 1,
-    errors: [{ video_id: "v1", title: "track", error: "private peer text" }],
+    errors: [{ video_id: "v1", title: "track", track_no: 2, error: "private peer text" }],
     album_title: "Album",
     album_artist: "Artist",
     error: null,
@@ -95,6 +95,17 @@ describe("YouTube Music album stops", () => {
 });
 
 describe("YouTube album receipts", () => {
+    it("passes the release group to the album tagger", async () => {
+        const mbid = "01234567-89ab-cdef-0123-456789abcdef";
+        mockPost.mockResolvedValueOnce({ data: receipt });
+        await provider.startAlbumDownload(browseId, "mp3", "HIGH", mbid);
+        expect(mockPost).toHaveBeenCalledWith(
+            "/yt/download/album",
+            expect.objectContaining({ release_group_id: mbid }),
+            expect.anything(),
+        );
+    });
+
     it("validates the start receipt with bounded non-redirecting requests", async () => {
         mockPost.mockResolvedValueOnce({ data: receipt });
         await expect(provider.startAlbumDownload(browseId)).resolves.toEqual({
@@ -145,6 +156,7 @@ describe("YouTube album receipts", () => {
                 {
                     videoId: "v1",
                     title: "track",
+                    trackNo: 2,
                     error: "Track download failed",
                 },
             ],

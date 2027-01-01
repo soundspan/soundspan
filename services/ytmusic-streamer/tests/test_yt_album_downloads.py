@@ -196,6 +196,22 @@ def test_album_download_request_has_no_client_output_path() -> None:
     assert "output_template" not in app.YtAlbumDownloadRequest.model_fields
 
 
+def test_album_tag_preserves_the_requested_release_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app
+
+    tags: dict[str, str] = {}
+    monkeypatch.setattr(app, "_stamp_audio_tags", lambda _path, values, _log: tags.update(values))
+    monkeypatch.setattr(app, "_read_embedded_video_id", lambda _path: "video000001")
+    mbid = "01234567-89ab-cdef-0123-456789abcdef"
+    app._tag_album_track(
+        tmp_path / "song.mp3", _album()["tracks"][0], 1, "Album", "Artist", "2020", "video000001", mbid
+    )
+    assert tags["MusicBrainz Release Group Id"] == mbid
+    assert tags["comment"] == "ytmusic:video000001"
+
+
 def test_album_track_download_skips_existing_deterministic_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -279,7 +295,7 @@ async def test_album_job_completes_with_partial_failure(
     assert job["downloaded"] == 1
     assert job["failed"] == 1
     assert job["errors"] == [
-        {"video_id": "video000002", "title": "Two", "error": "Track download failed"}
+        {"video_id": "video000002", "title": "Two", "track_no": 2, "error": "Track download failed"}
     ]
     assert "token=leak" not in str(job)
 

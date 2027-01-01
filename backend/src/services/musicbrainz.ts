@@ -352,10 +352,14 @@ class MusicBrainzService {
         return this.cachedRequest(cacheKey, requestFn, 2592000, []);
     }
 
-    async searchArtist(query: string, limit = 10) {
+    async searchArtist(
+        query: string,
+        limit = 10,
+        options?: { strict?: boolean },
+    ) {
         const cacheKey = `mb:search:artist:${query}:${limit}`;
 
-        return this.cachedRequest(
+        return this.cachedArrayRequest<MusicBrainzArtistSearchResult>(
             cacheKey,
             async () => {
                 const response = await this.client.get("/artist", {
@@ -367,8 +371,7 @@ class MusicBrainzService {
                 });
                 return response.data.artists || [];
             },
-            2592000,
-            [],
+            options,
         );
     }
 
@@ -457,11 +460,12 @@ class MusicBrainzService {
         artistMbid: string,
         types: string[] = ["album", "ep"],
         limit = 100,
+        options?: { strict?: boolean },
     ) {
         const validatedArtistMbid = validateMbid(artistMbid, "artist");
         const cacheKey = `mb:rg:${validatedArtistMbid}:${types.join(",")}:${limit}`;
 
-        return this.cachedRequest(
+        return this.cachedArrayRequest<MusicBrainzReleaseGroupSearchResult>(
             cacheKey,
             async () => {
                 const response = await this.client.get("/release-group", {
@@ -474,8 +478,7 @@ class MusicBrainzService {
                 });
                 return response.data["release-groups"] || [];
             },
-            2592000,
-            [],
+            options,
         );
     }
 
