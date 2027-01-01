@@ -61,8 +61,14 @@ const loadSpellings = cachedSingleflight(
     GENRE_CACHE_MS,
 );
 
-/** PostgreSQL limits the bound values of a query, and a filter binds several. */
+/**
+ * PostgreSQL limits the bound values of a query, and a filter binds several. A
+ * genre has a few spellings, so only a request with very many genres reaches
+ * this, and then its songs come from a part of them.
+ */
 const MAX_SPELLINGS = 2_000;
+/** Artists that hold genres which are no genre. A library has very few. */
+const MAX_UNUSABLE_ARTISTS = 10_000;
 
 const spellingsOf = (spellings: Spellings, keys: Set<string>): string[] =>
     [...keys]
@@ -157,9 +163,13 @@ const EMPTY_GENRES = [
     { equals: Prisma.JsonNull },
     { equals: [] },
 ];
+const isFilled = (value: Prisma.JsonValue): boolean =>
+    value !== null && !(Array.isArray(value) && value.length === 0);
+
 /**
  * Finds the artists that have only entries that are no genre, such as a blank
- * one from the metadata editor. There are few, and a filter cannot express it.
+ * one from the metadata editor, or the single text of an old row. There are few,
+ * and a filter cannot express it.
  */
 async function findArtistIdsWithUnusableGenres(): Promise<string[]> {
     const artists = await prisma.artist.findMany({
@@ -173,10 +183,12 @@ async function findArtistIdsWithUnusableGenres(): Promise<string[]> {
         select: { id: true, genres: true, userGenres: true },
     });
     return artists
-        .filter((artist) => {
-            const tags = artistTags(artist);
-            return tags.length > 0 && toGenreKeys(tags).size === 0;
-        })
+        .filter(
+            (artist) =>
+                [artist.genres, artist.userGenres].some(isFilled) &&
+                toGenreKeys(artistTags(artist)).size === 0,
+        )
+        .slice(0, MAX_UNUSABLE_ARTISTS)
         .map(({ id }) => id);
 }
 
@@ -226,5 +238,7 @@ export async function withoutGenreWhere(
                 },
             ],
         }));
+    // Prisma drops an empty OR inside an AND, which would match every candidate.
+    if (withoutGenre.length === 0) return { id: { in: [] } };
     return { AND: [withoutArtistGenre, { OR: withoutGenre }] };
 }

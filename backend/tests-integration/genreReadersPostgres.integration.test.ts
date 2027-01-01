@@ -354,5 +354,33 @@ describeWithPostgres("features that read the genres of a song", () => {
         await expect(getMetadataGapSummary()).resolves.toMatchObject({
             missingGenres: 4,
         });
+
+        // An old row can hold one text, which no feature reads as a genre.
+        await prisma.artist.update({
+            where: { id: "bare" },
+            data: { genres: "Folk" },
+        });
+        await expect(getMetadataGapSummary()).resolves.toMatchObject({
+            missingGenres: 4,
+        });
+    });
+
+    it("AC-9: no song misses genres when every song has one", async () => {
+        const artists = Object.keys(ARTISTS).filter((id) => !ARTISTS[id].found);
+        // The tags of these songs are left, so they are still candidates.
+        for (const id of artists) {
+            await prisma.track.updateMany({
+                where: { albumId: id },
+                data: { essentiaGenres: ["Folk"] },
+            });
+        }
+        await expect(getMetadataGapSummary()).resolves.toMatchObject({
+            missingGenres: 0,
+        });
+        const page = await listMetadataGap("missing-genres", {
+            limit: 50,
+            offset: 0,
+        });
+        expect(page).toMatchObject({ total: 0, items: [] });
     });
 });
