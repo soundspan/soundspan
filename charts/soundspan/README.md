@@ -779,15 +779,15 @@ helm upgrade soundspan ./charts/soundspan -f my-values.yaml
 > a chart that sets `helm.sh/resource-policy: keep` on it. A rollback to a revision
 > without it removes the protection.
 
-1. Check the installed revision:
+1. List the protected objects of the installed revision:
 
    ```bash
-   helm get manifest soundspan | grep -c 'helm.sh/resource-policy: keep'
+   helm get manifest soundspan | grep -B 3 'helm.sh/resource-policy: keep'
    ```
 
-   With the default values, the result is `3`. It is lower when you use your own claims
-   or Secret. If it is `0` and the chart created your claims or Secret,
-   [upgrade](#upgrading) first and do not change other values in the same step.
+   Make sure that the list has each database claim, music claim and Secret that the
+   chart created. If one is missing, [upgrade](#upgrading) first and do not change other
+   values in the same step.
 
 2. Uninstall the release:
 
@@ -819,8 +819,8 @@ The chart never deletes a claim or Secret that you set with `existingClaim` or
 
 The same rule applies to an upgrade that stops using one of these objects. For
 example, a change of `deploymentMode` keeps the database of the other mode. It does
-not move your data: the other mode starts with its own, empty database.
-To move the database, use the [backup and restore guide](https://github.com/soundspan/soundspan/blob/main/docs/BACKUP_AND_RESTORE.md).
+not move your data. Each mode uses its own database: an empty one at first, and the
+kept one when you change back. To move the database, use the [backup and restore guide](https://github.com/soundspan/soundspan/blob/main/docs/BACKUP_AND_RESTORE.md).
 
 ### Reinstall with the kept data
 
@@ -864,22 +864,24 @@ aio:
 > the encryption key, soundspan cannot read the saved credentials in the database.
 
 1. Uninstall the release.
-2. List the claims and Secrets that stayed:
+2. List the claims and Secrets of the chart that stayed:
 
    ```bash
-   kubectl get pvc,secret -l app.kubernetes.io/instance=soundspan
+   kubectl get pvc,secret -l app.kubernetes.io/instance=soundspan,app.kubernetes.io/managed-by=Helm
    ```
 
-3. Delete the claims that you do not need:
+   Delete only objects from this list. The chart did not create the others.
+
+3. Delete each claim that you do not need:
 
    ```bash
-   kubectl delete pvc soundspan-data soundspan-postgresql soundspan-music --ignore-not-found
+   kubectl delete pvc <claim>
    ```
 
 4. If no database is left, delete the Secret:
 
    ```bash
-   kubectl delete secret soundspan
+   kubectl delete secret <secret>
    ```
 
 If the storage class has the reclaim policy `Retain`, the volume stays after you

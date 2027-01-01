@@ -164,8 +164,10 @@ namespace uses them again. The chart README lists
 1. Upgrade with your current values. Do not change `deploymentMode`, turn off
    persistence, or set an `existingClaim` or `existingSecret` in the same step. Helm
    still deletes the old objects in that case.
-2. Check the protection: `helm get manifest <release> | grep -c 'helm.sh/resource-policy: keep'`.
-   With the default values, the result is `3`.
+2. List the protected objects:
+   `helm get manifest <release> | grep -B 3 'helm.sh/resource-policy: keep'`.
+   Make sure that the list has each database claim, music claim and Secret that the
+   chart created.
 3. Make the other changes, or uninstall.
 
 A `kubectl annotate` on the old release does not protect it from `helm uninstall`.
