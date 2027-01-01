@@ -782,7 +782,7 @@ helm upgrade soundspan ./charts/soundspan -f my-values.yaml
 1. List the protected objects of the installed revision:
 
    ```bash
-   helm get manifest soundspan | grep -B 3 'helm.sh/resource-policy: keep'
+   helm get manifest soundspan | grep -B 4 'helm.sh/resource-policy: keep'
    ```
 
    Make sure that the list has each database claim, music claim and Secret that the
@@ -884,5 +884,6 @@ aio:
    kubectl delete secret <secret>
    ```
 
-If the storage class has the reclaim policy `Retain`, the volume stays after you
-delete its claim. Delete the volume too.
+If the storage class has the reclaim policy `Retain`, the volume and its files stay
+after you delete the claim. Delete the PersistentVolume, and then delete the files on
+the storage system.

@@ -165,7 +165,7 @@ namespace uses them again. The chart README lists
    persistence, or set an `existingClaim` or `existingSecret` in the same step. Helm
    still deletes the old objects in that case.
 2. List the protected objects:
-   `helm get manifest <release> | grep -B 3 'helm.sh/resource-policy: keep'`.
+   `helm get manifest <release> | grep -B 4 'helm.sh/resource-policy: keep'`.
    Make sure that the list has each database claim, music claim and Secret that the
    chart created.
 3. Make the other changes, or uninstall.

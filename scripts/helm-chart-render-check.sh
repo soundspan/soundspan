@@ -193,13 +193,12 @@ assert_uninstall_policy() {
 
   if ! actual="$(helm template "$RELEASE_NAME" "$CHART_PATH" "$@" | perl -0777 -ne '
       for my $doc (split /^---$/m, $_) {
-          $doc =~ tr/"\x27//d;
-          next unless $doc =~ /^kind: (PersistentVolumeClaim|Secret)\b/m;
+          next unless $doc =~ /^kind:\s+["\x27]?(PersistentVolumeClaim|Secret)\b/m;
           my $kind = $1;
           my ($metadata) = $doc =~ /^metadata:\n((?:  .*\n)+)/m;
           my ($name) = $metadata =~ /^  name: (\S+)$/m;
           my ($annotations) = $metadata =~ /^  annotations:\n((?:    .*\n)+)/m;
-          my $policy = ($annotations // "") =~ /^    helm\.sh\/resource-policy: keep$/m ? "keep"
+          my $policy = ($annotations // "") =~ /^    (["\x27]?)helm\.sh\/resource-policy\1:\s+(["\x27]?)keep\2$/m ? "keep"
               : $doc =~ /resource-policy/ ? "unclear" : "delete";
           print "$kind/$name $policy\n";
       }' | LC_ALL=C sort)"; then
