@@ -302,7 +302,7 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
         expect(new Set(first).size).toBe(50);
         expect(first).not.toContain("lonely");
         expect(first.some(isLate)).toBe(true);
-        expect(await radio()).not.toEqual(first);
+        expect((await radio()).sort()).not.toEqual(first.sort());
     });
 
     describe.each(["standard", "enhanced"])("mixes, %s analysis", (mode) => {
@@ -352,8 +352,9 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
             "%s picks other songs each time",
             async (_name, run) => {
                 const first = await run("2026-12-10");
-                expect((await run("2026-12-10"))!.trackIds).not.toEqual(
-                    first!.trackIds,
+                const second = await run("2026-12-10");
+                expect(second!.trackIds.sort()).not.toEqual(
+                    first!.trackIds.sort(),
                 );
             },
         );
@@ -405,18 +406,31 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
             );
         await prisma.play.createMany({ data: plays("other", everySong) });
         const playedByListener = everySong.filter(({ id }) => !isLate(id));
+        const playedOnce = everySong.filter(
+            ({ id }) => isLate(id) && Number(id.slice(2)) < LATE_SONGS / 2,
+        );
+        await prisma.play.createMany({
+            data: playedOnce.map(({ id }) => ({
+                userId: "listener",
+                trackId: id,
+            })),
+        });
         await prisma.play.createMany({
             data: plays("listener", playedByListener),
         });
 
         const mix = await mixes.generateDeepCuts("listener", "2026-12-10");
         expect(mix?.trackIds).toHaveLength(18);
-        expect(mix!.trackIds.every(isLate)).toBe(true);
+        // Only the songs that the listener never played, and not those with
+        // one play, which the "few plays" fallback would also return.
+        const neverPlayed = (id: string) =>
+            isLate(id) && Number(id.slice(2)) >= LATE_SONGS / 2;
+        expect(mix!.trackIds.every(neverPlayed)).toBe(true);
         await expect(
             mixes.generateDeepCuts("other", "2026-12-10"),
         ).resolves.toBeNull();
 
-        // One play of every other song leads to the "few plays" fallback.
+        // One more play of every late song leads to the "few plays" fallback.
         await prisma.play.createMany({
             data: everySong
                 .filter(({ id }) => isLate(id))
