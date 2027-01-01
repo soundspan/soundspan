@@ -46,6 +46,8 @@ export interface SystemSettings {
     audiobookshelfEnabled: boolean;
     audiobookshelfUrl: string;
     audiobookshelfApiKey: string;
+    /** The user who owns the API key. Only their progress goes to Audiobookshelf. */
+    audiobookshelfProgressUserId: string | null;
     // Soulseek (direct connection via slsk-client)
     soulseekUsername: string;
     soulseekPassword: string;

@@ -13,6 +13,8 @@ interface SettingsSelectProps {
     onChange: (value: string) => void;
     options: Option[];
     disabled?: boolean;
+    /** Fill the parent, so a long option cannot widen the row. */
+    fullWidth?: boolean;
 }
 
 /**
@@ -24,6 +26,7 @@ export function SettingsSelect({
     onChange,
     options,
     disabled,
+    fullWidth,
 }: SettingsSelectProps) {
     return (
         <div className="relative">
@@ -39,6 +42,7 @@ export function SettingsSelect({
                     ${SETTINGS_FIELD_FOCUS_RING}
                     cursor-pointer transition-colors
                     hover:bg-line-muted
+                    ${fullWidth ? "w-full text-ellipsis" : ""}
                     ${disabled ? "opacity-50 cursor-not-allowed" : ""}
                 `}
             >

@@ -3,6 +3,7 @@ import type { Audiobook } from "@prisma/client";
 import { z } from "zod";
 import { logger } from "../utils/logger";
 import { audiobookshelfService } from "../services/audiobookshelf";
+import { sendProgressToAudiobookshelf } from "../services/audiobookshelfProgress";
 import { audiobookCacheService } from "../services/audiobookCache";
 import { prisma } from "../utils/db";
 import { requireAdmin, requireAuthOrToken } from "../middleware/auth";
@@ -1357,20 +1358,11 @@ router.post<{ id: string }>(
             logger.debug(`   Progress saved to database`);
 
             if (!cachedAudiobook?.peerId) {
-                try {
-                    await audiobookshelfService.updateProgress(
-                        id,
-                        currentTime,
-                        fallbackDuration,
-                        isFinished,
-                    );
-                    logger.debug(`   Progress synced to Audiobookshelf`);
-                } catch (error) {
-                    logger.error(
-                        "Failed to sync progress to Audiobookshelf:",
-                        error,
-                    );
-                }
+                await sendProgressToAudiobookshelf(req.user!.id, id, {
+                    currentTime,
+                    duration: fallbackDuration,
+                    isFinished,
+                });
             }
 
             res.json({
@@ -1460,15 +1452,11 @@ router.delete<{ id: string }>(
             logger.debug(`   Progress removed from database`);
 
             if (!audiobook?.peerId) {
-                try {
-                    await audiobookshelfService.updateProgress(id, 0, 0, false);
-                    logger.debug(`   Progress reset in Audiobookshelf`);
-                } catch (error) {
-                    logger.error(
-                        "Failed to reset progress in Audiobookshelf:",
-                        error,
-                    );
-                }
+                await sendProgressToAudiobookshelf(req.user!.id, id, {
+                    currentTime: 0,
+                    duration: 0,
+                    isFinished: false,
+                });
             }
 
             res.json({

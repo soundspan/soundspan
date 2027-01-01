@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Trash2, Copy, Check } from "lucide-react";
 import { SettingsSection, SettingsInput, SettingsSelect } from "../ui";
 import { Modal } from "@/components/ui/Modal";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
+import { queryKeys } from "@/lib/queryKeys";
 import { createFrontendLogger } from "@/lib/logger";
 import { InlineStatus, StatusType } from "@/components/ui/InlineStatus";
 import { Badge } from "@/components/ui/Badge";
@@ -76,6 +78,15 @@ export function UserManagementSection() {
     const { users: connectedUsers, isLoading: connectedLoading } =
         useAdminConnectedUsers(Boolean(isAdmin));
 
+    // Other sections offer the same users as a choice.
+    const queryClient = useQueryClient();
+    const reloadChangedUsers = () => {
+        loadUsers();
+        void queryClient.invalidateQueries({
+            queryKey: queryKeys.adminUsers(),
+        });
+    };
+
     const loadInviteCodes = useCallback(async () => {
         try {
             const data = await api.getInviteCodes();
@@ -122,7 +133,7 @@ export function UserManagementSection() {
             setNewUsername("");
             setNewPassword("");
             setNewRole("user");
-            loadUsers();
+            reloadChangedUsers();
         } catch (error: unknown) {
             setCreateStatus("error");
             setCreateMessage(error instanceof Error ? error.message : "Failed");
@@ -138,7 +149,7 @@ export function UserManagementSection() {
             setDeleteStatus("success");
             setDeleteMessage("Deleted");
             setConfirmDelete(null);
-            loadUsers();
+            reloadChangedUsers();
         } catch (error: unknown) {
             setDeleteStatus("error");
             setDeleteMessage(error instanceof Error ? error.message : "Failed");
@@ -497,7 +508,7 @@ export function UserManagementSection() {
                     key={editingUser.id}
                     user={editingUser}
                     onClose={closeEditModal}
-                    onSaved={loadUsers}
+                    onSaved={reloadChangedUsers}
                 />
             )}
 

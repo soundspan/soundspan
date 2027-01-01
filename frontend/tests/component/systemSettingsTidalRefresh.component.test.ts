@@ -19,6 +19,9 @@ let saveCache: () => Promise<unknown>;
 const saved = {
     tidalEnabled: true,
     tidalStreamingUseInstanceAccount: false,
+    audiobookshelfUrl: "http://abs",
+    audiobookshelfApiKey: "first-key",
+    audiobookshelfProgressUserId: "first",
     showVersion: false,
 };
 mock.module("@/lib/auth-context", {
@@ -109,6 +112,42 @@ test("a save leaves the sharing mode out unless this admin edited it", async (t)
     await edit({ showVersion: false });
     assert.equal(await save(), true);
     assert.equal(sharing in sent[2], false);
+});
+
+test("a save sends the Audiobookshelf server, key and user together or not at all", async (t) => {
+    const { edit, save } = await mount(t);
+    const account = () =>
+        ["Url", "ApiKey", "ProgressUserId"].map((name) =>
+            Reflect.get(sent[sent.length - 1], `audiobookshelf${name}`),
+        );
+    await edit({ showVersion: true });
+    assert.equal(await save(), true);
+    assert.deepEqual(account(), [undefined, undefined, undefined]);
+
+    await edit({ audiobookshelfApiKey: "second-key" });
+    assert.equal(await save(), true);
+    assert.deepEqual(account(), ["http://abs", "second-key", "first"]);
+});
+
+test("a save leaves the Audiobookshelf user out unless this admin edited it", async (t) => {
+    const progressUser = "audiobookshelfProgressUserId";
+    const { edit, save } = await mount(t);
+    await edit({ showVersion: true });
+    assert.equal(await save(), true);
+    assert.equal(progressUser in sent[0], false);
+
+    saveSystem = async () => {
+        throw new Error("timeout");
+    };
+    await edit({ [progressUser]: null });
+    assert.equal(await save(), false);
+    saveSystem = async () => ({});
+    assert.equal(await save(), true);
+    assert.equal(Reflect.get(sent[2], progressUser), null);
+    assert.equal(sharing in sent[2], false);
+
+    assert.equal(await save(), true);
+    assert.equal(progressUser in sent[3], false);
 });
 
 test("another TIDAL country drops what the browser knows about TIDAL", async (t) => {

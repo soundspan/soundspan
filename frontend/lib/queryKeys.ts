@@ -179,6 +179,9 @@ export const queryKeys = {
     activeYouTubeDownloads: (userId: string | undefined) =>
         ["yt-active-downloads", userId] as const,
 
+    // Every account, for administrators
+    adminUsers: () => ["admin-users"] as const,
+
     // Enrichment admin surfaces
     enrichmentFailuresAll: () => ["enrichment-failures"] as const,
     enrichmentFailures: (type: string, page: number) =>

@@ -25,6 +25,7 @@ const defaultSystemSettings: SystemSettings = {
     audiobookshelfEnabled: false,
     audiobookshelfUrl: "http://localhost:13378",
     audiobookshelfApiKey: "",
+    audiobookshelfProgressUserId: null,
     soulseekUsername: "",
     soulseekPassword: "",
     tidalEnabled: false,
@@ -61,12 +62,33 @@ const defaultSystemSettings: SystemSettings = {
 };
 
 /**
- * Leave the sharing mode out unless this admin edited it. An older form must
- * not turn sharing on again after another admin turned it off.
+ * Groups of settings that a save sends only after this admin edited one of
+ * them. An older form must not turn sharing on again after another admin turned
+ * it off. It must not pair an old Audiobookshelf key with a new user either.
  */
-function withoutSharing(settings: SystemSettings): Partial<SystemSettings> {
-    const { tidalStreamingUseInstanceAccount: _shared, ...others } = settings;
-    return others;
+const SENT_WHEN_EDITED = {
+    tidalSharing: ["tidalStreamingUseInstanceAccount"],
+    audiobookshelfAccount: [
+        "audiobookshelfUrl",
+        "audiobookshelfApiKey",
+        "audiobookshelfProgressUserId",
+    ],
+} as const satisfies Record<string, readonly (keyof SystemSettings)[]>;
+type GuardedGroup = keyof typeof SENT_WHEN_EDITED;
+const GUARDED_GROUPS = Object.keys(SENT_WHEN_EDITED) as GuardedGroup[];
+
+const editsGroup = (updates: Partial<SystemSettings>, group: GuardedGroup) =>
+    SENT_WHEN_EDITED[group].some((key) => updates[key] !== undefined);
+
+function withoutUnedited(
+    settings: SystemSettings,
+    edited: ReadonlySet<GuardedGroup>,
+): Partial<SystemSettings> {
+    const sent: Partial<SystemSettings> = { ...settings };
+    for (const group of GUARDED_GROUPS)
+        if (!edited.has(group))
+            for (const key of SENT_WHEN_EDITED[group]) delete sent[key];
+    return sent;
 }
 
 /**
@@ -90,8 +112,8 @@ export function useSystemSettings() {
         useState<SystemSettings | null>(null);
     const [loadError, setLoadError] = useState(false);
     const lastLoadAttemptAtRef = useRef(0);
-    // Set by an edit of the sharing mode until a save sends it successfully.
-    const sharingEditedRef = useRef(false);
+    // Edits of guarded groups that no save has sent successfully yet.
+    const unsentEditsRef = useRef(new Set<GuardedGroup>());
 
     const isAdmin = user?.role === "admin";
 
@@ -204,17 +226,16 @@ export function useSystemSettings() {
             setIsSaving(true);
 
             // Save system settings
-            const sharingEdited = sharingEditedRef.current;
-            sharingEditedRef.current = false;
+            const edited = unsentEditsRef.current;
+            unsentEditsRef.current = new Set();
+            const sharingEdited = edited.has("tidalSharing");
             try {
                 await api.updateSystemSettings(
-                    sharingEdited
-                        ? settingsToSave
-                        : withoutSharing(settingsToSave),
+                    withoutUnedited(settingsToSave, edited),
                 );
             } catch (error) {
-                // The request can still have changed the mode. Send it again.
-                sharingEditedRef.current ||= sharingEdited;
+                // The request can still have changed them. Send them again.
+                for (const group of edited) unsentEditsRef.current.add(group);
                 throw error;
             }
             // The next request can fail. This change is already in effect.
@@ -284,8 +305,8 @@ export function useSystemSettings() {
     };
 
     const updateSystemSettings = (updates: Partial<SystemSettings>) => {
-        if (updates.tidalStreamingUseInstanceAccount !== undefined)
-            sharingEditedRef.current = true;
+        for (const group of GUARDED_GROUPS)
+            if (editsGroup(updates, group)) unsentEditsRef.current.add(group);
         setSystemSettings((prev) => (prev ? { ...prev, ...updates } : null));
     };
 

@@ -68,6 +68,7 @@ const settings: SystemSettings = {
     audiobookshelfEnabled: false,
     audiobookshelfUrl: "",
     audiobookshelfApiKey: "",
+    audiobookshelfProgressUserId: null,
     soulseekUsername: "",
     soulseekPassword: "",
     tidalEnabled: false,

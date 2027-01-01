@@ -2,7 +2,11 @@ import axios, { AxiosInstance } from "axios";
 import { Readable } from "stream";
 import { z } from "zod";
 import { logger } from "../utils/logger";
-import { resolveAudiobookshelfCredentials } from "./audiobookshelfCredentials";
+import {
+    resolveAudiobookshelfCredentials,
+    type AudiobookshelfCredentials,
+    type SystemSettings,
+} from "./audiobookshelfCredentials";
 import {
     buildAudiobookStreamMap,
     resolveAudiobookRange,
@@ -556,6 +560,19 @@ function bindStreamDisconnect(
     };
 }
 
+function createClient({
+    baseUrl,
+    apiKey,
+}: AudiobookshelfCredentials): AxiosInstance {
+    return axios.create({
+        baseURL: baseUrl,
+        headers: {
+            Authorization: `Bearer ${apiKey}`,
+        },
+        timeout: 30000, // 30 seconds for remote server
+    });
+}
+
 /**
  * Audiobookshelf API Service
  * Handles all interactions with the Audiobookshelf server
@@ -579,13 +596,7 @@ class AudiobookshelfService {
         const { baseUrl, apiKey, source } = resolved.credentials;
         this.baseUrl = baseUrl;
         this.apiKey = apiKey;
-        this.client = axios.create({
-            baseURL: baseUrl,
-            headers: {
-                Authorization: `Bearer ${apiKey}`,
-            },
-            timeout: 30000, // 30 seconds for remote server
-        });
+        this.client = createClient(resolved.credentials);
         logger.debug(`Audiobookshelf configured from ${source}`);
         this.initialized = true;
     }
@@ -787,23 +798,26 @@ class AudiobookshelfService {
     }
 
     /**
-     * Update user's progress for an audiobook
+     * Update the progress of the person who owns the API key. This uses the
+     * saved key, not the client that stays until a restart: after a change of
+     * the key, that client still belongs to the previous owner. Pass the
+     * settings that named the owner, so that both come from one read.
      */
     async updateProgress(
         audiobookId: string,
         currentTime: number,
         duration: number,
         isFinished: boolean = false,
+        settings?: SystemSettings,
     ) {
-        await this.ensureInitialized();
-        const response = await this.client!.patch(
-            `/api/me/progress/${encodeItemIdPathSegment(audiobookId)}`,
-            {
-                currentTime,
-                duration,
-                isFinished,
-            },
-        );
+        const path = `/api/me/progress/${encodeItemIdPathSegment(audiobookId)}`;
+        const resolved = await resolveAudiobookshelfCredentials(settings);
+        if (!resolved.ok) throw new Error(resolved.reason);
+        const response = await createClient(resolved.credentials).patch(path, {
+            currentTime,
+            duration,
+            isFinished,
+        });
         return response.data;
     }
 

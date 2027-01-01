@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, beforeEach, mock, test } from "node:test";
 import React from "react";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 GlobalRegistrator.register();
 (
@@ -127,7 +128,7 @@ async function flushAsyncWork(): Promise<void> {
     await Promise.resolve();
 }
 
-async function mountUserManagementSection() {
+async function mountUserManagementSection(client = new QueryClient()) {
     const { UserManagementSection } =
         await import("../../features/settings/components/sections/UserManagementSection");
     const { createRoot } = await import("react-dom/client");
@@ -136,7 +137,13 @@ async function mountUserManagementSection() {
     const root = createRoot(container);
 
     await React.act(async () => {
-        root.render(React.createElement(UserManagementSection));
+        root.render(
+            React.createElement(
+                QueryClientProvider,
+                { client },
+                React.createElement(UserManagementSection),
+            ),
+        );
         await flushAsyncWork();
     });
 
@@ -231,7 +238,10 @@ test("shows SSO badges and labels password setup for SSO-only users", async (t) 
 });
 
 test("sends an edited role for any user", async (t) => {
-    const harness = await mountUserManagementSection();
+    // Another section holds the same list. It must not keep the old names.
+    const client = new QueryClient();
+    client.setQueryData(["admin-users"], users);
+    const harness = await mountUserManagementSection(client);
     t.after(harness.unmount);
     const userRow = Array.from(harness.container.querySelectorAll("div")).find(
         (element) =>
@@ -252,6 +262,7 @@ test("sends an edited role for any user", async (t) => {
         "/auth/users/local-linked",
         { role: "admin" },
     ]);
+    assert.equal(client.getQueryState(["admin-users"])?.isInvalidated, true);
 });
 
 test("shows the OIDC role overwrite warning only for linked users", async (t) => {

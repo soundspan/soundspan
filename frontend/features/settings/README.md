@@ -20,6 +20,7 @@ Start-here guide for `frontend/features/settings`.
 | `components/sections/AIServicesSection.tsx` | components |
 | `components/sections/APIKeysSection.tsx` | components |
 | `components/sections/AudiobookshelfSection.tsx` | components |
+| `components/sections/AudiobookshelfProgressRow.tsx` | Names the one user whose audiobook progress goes to Audiobookshelf. |
 | `components/sections/BackupSection.tsx` | components |
 | `components/sections/CacheSection.tsx` | components |
 | `components/sections/DownloadPreferencesSection.tsx` | components |
@@ -74,7 +75,7 @@ Start-here guide for `frontend/features/settings`.
 | `hooks/useListenerProviderLink.ts` | Link and disconnect the current listener. Retire pending clipboard and timer work when the provider state changes. |
 | `hooks/useProviderDeviceAuth.ts` | Checks provider links and browser session ownership. Each TIDAL or YouTube Music `slowDown` reply adds five seconds to all remaining polling intervals for that code. |
 | `hooks/useSettingsData.ts` | Load the signed-in listener’s preferences before opening the editor. Save only edited fields. Keep later edits during a save or picture refresh. Returning to Settings in the same tab waits for an earlier save to finish. A session change retires the draft. |
-| `hooks/useSystemSettings.ts` | hooks |
+| `hooks/useSystemSettings.ts` | Load and save the admin settings. A save sends the TIDAL sharing mode only after this admin edited it. The same applies to the Audiobookshelf server, key and user, which a save sends together. |
 | `hooks/useTwoFactor.ts` | hooks |
 | `editUserForm.ts` | Pure form state for the user edit window: stored values, request-limit checks and the fields that changed |
 | `lastFmScrobblingCopy.ts` | root |

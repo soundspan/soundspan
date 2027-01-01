@@ -187,9 +187,9 @@ async function seedTypeFamilies(
         ],
     );
     await client.query(
-        `INSERT INTO "SystemSettings" ("id", "openaiApiKey", "fanartApiKey", "updatedAt")
-         VALUES ('default', $1, 'v2:broken-value', $2)`,
-        [encryptedSetting, timestamp],
+        `INSERT INTO "SystemSettings" ("id", "openaiApiKey", "fanartApiKey", "updatedAt", "audiobookshelfProgressUserId")
+         VALUES ('default', $1, 'v2:broken-value', $2, $3)`,
+        [encryptedSetting, timestamp, userId],
     );
     await client.query(
         `INSERT INTO "AppPassword" ("id", "userId", "displayName", "encryptedSecret")
@@ -419,9 +419,11 @@ describeWithPostgres("data-only backup and restore", () => {
             encryptedSecret: string;
             openaiApiKey: string;
             fanartApiKey: string;
+            audiobookshelfProgressUserId: string;
         }>(
             `SELECT u."username", u."profilePicture", a."encryptedSecret",
-                    s."openaiApiKey", s."fanartApiKey"
+                    s."openaiApiKey", s."fanartApiKey",
+                    s."audiobookshelfProgressUserId"
                FROM "User" u
                JOIN "AppPassword" a ON a."userId" = u."id"
                CROSS JOIN "SystemSettings" s
@@ -437,6 +439,7 @@ describeWithPostgres("data-only backup and restore", () => {
             "setting-secret",
         );
         expect(restored.rows[0]?.fanartApiKey).toBe("v2:broken-value");
+        expect(restored.rows[0]?.audiobookshelfProgressUserId).toBe(userId);
         const jsonNulls = await target.query<{
             preprocessing_is_json_null: boolean;
             mood_mix_is_sql_null: boolean;
