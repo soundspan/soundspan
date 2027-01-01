@@ -43,7 +43,10 @@ export function toGenreKey(tag: unknown): string | null {
     const label = tag.trim();
     if (label === "" || label.startsWith("_")) return null;
     if (Array.from(label).length > MAX_GENRE_LENGTH) return null;
-    return label.replace(/İ/g, "i").toLowerCase().replace(/ς/g, "σ");
+    return label
+        .toLowerCase()
+        .replace(/i\u0307/g, "i")
+        .replace(/ς/g, "σ");
 }
 
 /**

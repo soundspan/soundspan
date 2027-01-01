@@ -335,6 +335,9 @@ describeWithPostgres.each(["en_US.utf8", "C"])(
                 "al-gamma-1",
             ]);
             expect(await albumPage("ροκς", 50, 0)).toEqual(["al-gamma-1"]);
+            expect(await songPage("İndie".toLowerCase(), 50, 0)).toHaveLength(
+                3,
+            );
         });
 
         it("finds song tags with capital letters outside ASCII", async () => {
