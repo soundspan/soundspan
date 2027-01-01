@@ -3,7 +3,7 @@ import { type IAudioMetadata, parseFile } from "music-metadata";
 import { deriveAudioFormatLabel } from "../audioFormatLabel";
 import type { LibraryFile } from "../libraryFile";
 import { isSameName } from "../songDownload/songNames";
-import { artistNames } from "../songSave/songMatching";
+import { artistNames } from "../../utils/artistNormalization";
 
 // Tag ids that ffmpeg and the sidecars use for a comment or description in MP3,
 // M4A, Opus and FLAC files.

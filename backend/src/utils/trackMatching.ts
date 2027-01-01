@@ -10,6 +10,7 @@ import {
     normalizeNameText,
     toComparableText,
 } from "./nameText";
+import { canBeSameArtist } from "./artistCredit";
 import { normalizeQuotes, normalizeFullwidth } from "./stringNormalization";
 import type { M3UEntry } from "../services/m3uParser";
 
@@ -139,6 +140,7 @@ export interface LocalTrackCandidate {
     albumTitle: string;
     artistName: string;
     filePath?: string;
+    isrc?: string | null;
 }
 
 export interface TrackMatchResult {
@@ -258,7 +260,24 @@ function exactTrackMatch(
     return { trackId, matchType: "exact", matchConfidence };
 }
 
+/** A close title never makes up for a different artist. */
+function isPossibleArtist(
+    wanted: TrackMatchInput,
+    candidate: LocalTrackCandidate,
+): boolean {
+    return canBeSameArtist(
+        { ...wanted, titles: [wanted.title] },
+        {
+            artist: candidate.artistName,
+            titles: [candidate.title],
+            duration: candidate.duration,
+            isrc: candidate.isrc,
+        },
+    );
+}
+
 function matchTrackFuzzy(
+    input: TrackMatchInput,
     normalizedArtist: string,
     normalizedTitle: string,
     index: TrackMatchIndex,
@@ -282,7 +301,11 @@ function matchTrackFuzzy(
         );
         const score = titleScore * 0.6 + artistScore * 0.4;
 
-        if (score > bestScore && score >= 70) {
+        if (
+            score > bestScore &&
+            score >= 70 &&
+            isPossibleArtist(input, indexed.candidate)
+        ) {
             bestScore = score;
             bestMatch = indexed.candidate;
         }
@@ -322,7 +345,12 @@ export function matchTrackAgainstIndex(
     );
     if (exact) return exact;
 
-    return matchTrackFuzzy(normalizedArtist, fuzzyTitle(input.title), index);
+    return matchTrackFuzzy(
+        input,
+        normalizedArtist,
+        fuzzyTitle(input.title),
+        index,
+    );
 }
 
 /**
@@ -444,6 +472,7 @@ export function buildM3UMatchIndex(
 }
 
 function matchM3UEntryFuzzy(
+    input: TrackMatchInput,
     normalizedArtist: string,
     normalizedFuzzyTitle: string,
     index: M3UMatchIndex,
@@ -479,7 +508,11 @@ function matchM3UEntryFuzzy(
         // Title weighted 60%, artist 40%
         const score = titleScore * 0.6 + artistScore * 0.4;
 
-        if (score > bestScore && score >= 70) {
+        if (
+            score > bestScore &&
+            score >= 70 &&
+            isPossibleArtist(input, indexed.candidate)
+        ) {
             bestScore = score;
             bestMatch = indexed.candidate;
         }
@@ -559,6 +592,11 @@ export function matchM3UEntryAgainstLibrary(
         }
 
         return matchM3UEntryFuzzy(
+            {
+                artist: entry.artist,
+                title: entry.title,
+                duration: entry.durationSeconds ?? undefined,
+            },
             normalizedArtist,
             fuzzyTitle(entry.title),
             index,

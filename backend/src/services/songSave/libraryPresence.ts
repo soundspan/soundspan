@@ -1,9 +1,11 @@
 /** Look for a provider song among the local files of the library. */
 import type { Prisma } from "@prisma/client";
-import { normalizeArtistName } from "../../utils/artistNormalization";
-import { prisma } from "../../utils/db";
 import {
     artistNames,
+    normalizeArtistName,
+} from "../../utils/artistNormalization";
+import { prisma } from "../../utils/db";
+import {
     type LibrarySong,
     matchLibrarySongs,
     type SongIdentity,

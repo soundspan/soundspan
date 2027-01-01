@@ -935,6 +935,41 @@ describe("youtubeMusic service", () => {
         );
     });
 
+    it("does not take an equal song of another artist", async () => {
+        const song = (artist: string, artists = [artist]) => ({
+            videoId: "glass",
+            title: "Glass Tide",
+            artist,
+            artists,
+            album: "Shorelines",
+            duration_seconds: 200,
+            type: "song",
+        });
+        const find = (artist: string, ...results: object[]) => {
+            jest.spyOn(ytMusicService, "search").mockResolvedValue({
+                results,
+            } as never);
+            return ytMusicService.findMatchForTrack(
+                "u1",
+                artist,
+                "Glass Tide",
+                "Shorelines",
+                200,
+            );
+        };
+
+        await expect(
+            find("The Lanterns", song("The Harbors")),
+        ).resolves.toBeNull();
+        await expect(
+            find("The Lanterns", song("Lanterns")),
+        ).resolves.toMatchObject({ artist: "Lanterns" });
+        // The search text has no "&", so it cannot tell the two names apart.
+        await expect(
+            find("Mira & Dex Orlo", song("Juno", ["Juno", "Mira"])),
+        ).resolves.toMatchObject({ videoId: "glass" });
+    });
+
     it("rejects ambiguous best candidates when top score confidence spread is too small", () => {
         const scoreSpy = jest
             .spyOn(ytMusicService as any, "scoreCandidate")

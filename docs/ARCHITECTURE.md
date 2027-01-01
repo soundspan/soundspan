@@ -391,6 +391,36 @@ Mappings are populated lazily during gap-fill, playlist import, background
 reconciliation, or federation deduplication. A federated row can also point to
 its local winner through `Track.dedupOfTrackId`.
 
+#### Artist check for track mappings
+
+The matchers score the title, artist, album and length of a song. Before a
+candidate counts, [`canBeSameArtist`](../backend/src/utils/artistCredit.ts)
+decides whether both songs can be by the same artist. It is a veto and does not
+change the score. Library matching by names in playlist and M3U import,
+background reconciliation, and the TIDAL and YouTube Music searches use it. It
+ignores case, accents, punctuation and words such as "the", "and" and "band".
+
+| Artists | Result |
+| --- | --- |
+| Equal ISRC | accepted, because the code names one recording |
+| An unknown artist, Various Artists, a soundtrack or a cast | accepted |
+| The artist of one song is in the credit of the other | accepted |
+| One credit has all words of the other, and these are two or more | accepted |
+| One word of a longer name, two credits that share another artist, a close spelling, a Latin and a non-Latin name, or a work with a catalogue number or key | accepted only if the lengths differ by at most 5 seconds |
+| Anything else, also another name of the same artist | rejected |
+
+A longer name such as "… Tribute" is accepted, and the score decides. An M3U
+entry that matches by its path or filename is not checked.
+
+The `track-mapping-reconcile` job also checks the stored mappings with the
+source `gap-fill` or `import-match`. It runs shortly after the worker starts and
+every six hours. Each run checks at most `TRACK_RECONCILIATION_MAX_ROWS` rows,
+stops after `TRACK_RECONCILIATION_TIMEOUT_MS`, and continues later from a
+position in Redis. It removes the key of the song that does not fit. If another
+active mapping already has the remaining keys, it retires the wrong one.
+Mappings with another source do not change, and no row, playlist item, play or
+like is deleted.
+
 Web and Subsonic playback try at most one local twin and one mapping per
 provider before reporting the peer offline. Provider attempts follow the
 configured playback source order. Each attempt checks the administrator

@@ -38,6 +38,7 @@ import { readYouTubeStreamInfo } from "./remoteProviders/youtubeStreamInfo";
 import https from "node:https";
 import { config } from "../config";
 import { logger } from "../utils/logger";
+import { canBeSameArtist } from "../utils/artistCredit";
 import { asPlainObject } from "../utils/plainObject";
 import type { CanonicalMediaSearchResult } from "@soundspan/media-metadata-contract";
 import { cachedSingleflight } from "../utils/singleflight";
@@ -955,11 +956,42 @@ class YouTubeMusicService {
         return score;
     }
 
+    private isPossibleArtist(
+        track: YtMusicMatchInput,
+        candidate: any,
+    ): boolean {
+        return canBeSameArtist(
+            {
+                artist: track.artist,
+                titles: [track.title],
+                duration: this.normaliseDurationSeconds(track.duration),
+                isrc: track.isrc,
+            },
+            {
+                artist: this.extractCandidateArtists(candidate),
+                titles: [String(candidate?.title ?? "")],
+                duration: this.normaliseDurationSeconds(
+                    parseDuration(candidate),
+                ),
+                isrc: candidate?.isrc,
+            },
+        );
+    }
+
+    /**
+     * Choose the best result. `credited` is the track with its artist as
+     * written, because the search text drops the signs between names.
+     */
     private selectBestCandidate(
         track: YtMusicMatchInput,
         candidates: any[],
+        credited: YtMusicMatchInput = track,
     ): any | null {
-        const viable = candidates.filter((candidate) => !!candidate?.videoId);
+        const viable = candidates.filter(
+            (candidate) =>
+                !!candidate?.videoId &&
+                this.isPossibleArtist(credited, candidate),
+        );
         if (!viable.length) return null;
 
         const ranked = viable
@@ -1039,6 +1071,7 @@ class YouTubeMusicService {
                 const song = this.selectBestCandidate(
                     source,
                     result.results || [],
+                    track,
                 );
                 if (song) return this.toMatchResult(song, track.title);
             } catch (error) {

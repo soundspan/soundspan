@@ -326,6 +326,22 @@ export function extractPrimaryArtist(artistName: string): string {
     return artistName;
 }
 
+const ARTIST_SEPARATORS = [", ", " & ", " x ", " feat. ", " ft. ", " and "];
+const MAX_ARTIST_NAMES = 10;
+const MAX_ARTIST_CREDIT_LENGTH = 300;
+
+/** Every name under which the library can file the song's artist. */
+export function artistNames(artist: string): string[] {
+    const full = artist.slice(0, MAX_ARTIST_CREDIT_LENGTH);
+    const parts = ARTIST_SEPARATORS.flatMap((separator) =>
+        full.split(separator),
+    );
+    return [...new Set([full, extractPrimaryArtist(full), ...parts])]
+        .map((name) => name.trim())
+        .filter(Boolean)
+        .slice(0, MAX_ARTIST_NAMES);
+}
+
 /**
  * Parse artist name from folder path patterns
  * Common patterns:

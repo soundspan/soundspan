@@ -84,7 +84,6 @@ import {
     RECOVERY_JOB_NAME,
 } from "../services/genericImportJobRunner";
 import { importErrorSummary } from "../services/playlistImportErrors";
-import type { ReconciliationCursor } from "../services/trackReconciliation";
 import { processAudioHashBackfill } from "./processors/audioHashBackfillProcessor";
 import { processLoudnessBackfill } from "./processors/loudnessBackfillProcessor";
 import { processTrackRemovalPurge } from "./processors/trackRemovalPurgeProcessor";
@@ -142,15 +141,17 @@ import {
     type SchedulerTimeoutOperation,
 } from "../metrics/schedulerMetrics";
 import { runReconciliationCycle } from "./reconciliationCycle";
+import {
+    loadReconciliationCursor,
+    saveReconciliationCursor,
+} from "./reconciliationCursors";
+import { runTrackLinkRecheck } from "./trackLinkRecheckJob";
 
 const log = logger.child("WorkerScheduler");
 const queueProcessorLog = log.child("QueueProcessor");
 const startupLog = log.child("Startup");
 
 const WORKER_PROCESSOR_ID = randomUUID();
-const TRACK_RECONCILIATION_CURSOR_KEY =
-    "scheduler:cursor:track-mapping-reconcile";
-const MAX_RECONCILIATION_CURSOR_BYTES = 512;
 const OBSERVABILITY_LOG_EVERY = 25;
 const queueProcessorCounters = {
     active: 0,
@@ -272,77 +273,6 @@ function recordQueueProcessorEvent(
             `workerId=${WORKER_PROCESSOR_ID} event=${event} queue=${queueName} count=${queueProcessorCounters[event]} jobId=${jobId} jobName=${jobName}`,
         );
     }
-}
-
-function parseReconciliationCursor(value: string): ReconciliationCursor | null {
-    if (value.length > MAX_RECONCILIATION_CURSOR_BYTES) return null;
-
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(value);
-    } catch {
-        return null;
-    }
-    if (typeof parsed !== "object" || parsed === null) return null;
-
-    const candidate = parsed as Record<string, unknown>;
-    if (
-        typeof candidate.id !== "string" ||
-        candidate.id.length === 0 ||
-        candidate.id.length > 128 ||
-        typeof candidate.createdAt !== "string"
-    ) {
-        return null;
-    }
-
-    const createdAt = new Date(candidate.createdAt);
-    if (Number.isNaN(createdAt.getTime())) return null;
-    return { id: candidate.id, createdAt };
-}
-
-async function loadReconciliationCursor(): Promise<
-    ReconciliationCursor | undefined
-> {
-    const stored = await runSchedulerRedisCommand(
-        "track reconciliation cursor load",
-        "retry-safe",
-        (client) => client.get(TRACK_RECONCILIATION_CURSOR_KEY),
-    );
-    if (!stored) return undefined;
-
-    const cursor = parseReconciliationCursor(stored);
-    if (cursor) return cursor;
-
-    log.warn("Discarding invalid persisted track reconciliation cursor");
-    await runSchedulerRedisCommand(
-        "invalid track reconciliation cursor removal",
-        "once",
-        (client) => client.del(TRACK_RECONCILIATION_CURSOR_KEY),
-    );
-    return undefined;
-}
-
-async function saveReconciliationCursor(
-    cursor: ReconciliationCursor | null,
-): Promise<void> {
-    if (!cursor) {
-        await runSchedulerRedisCommand(
-            "track reconciliation cursor clear",
-            "once",
-            (client) => client.del(TRACK_RECONCILIATION_CURSOR_KEY),
-        );
-        return;
-    }
-
-    const stored = JSON.stringify({
-        id: cursor.id,
-        createdAt: cursor.createdAt.toISOString(),
-    });
-    await runSchedulerRedisCommand(
-        "track reconciliation cursor save",
-        "once",
-        (client) => client.set(TRACK_RECONCILIATION_CURSOR_KEY, stored),
-    );
 }
 
 async function processDataIntegrityJob(): Promise<boolean> {
@@ -684,6 +614,8 @@ async function processTrackMappingReconcileJob(): Promise<boolean> {
         ONE_HOUR_MS,
         "track mapping reconciliation",
         async () => {
+            // First, so that a released song can find its own library song.
+            await runTrackLinkRecheck();
             const { trackReconciliationService } =
                 await import("../services/trackReconciliation");
             const orphanResult =

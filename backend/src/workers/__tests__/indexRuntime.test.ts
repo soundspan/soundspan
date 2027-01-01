@@ -468,6 +468,8 @@ function mockReconciliation() {
     jest.doMock("../../services/trackReconciliation", () => ({
         trackReconciliationService,
     }));
+    const runTrackLinkRecheck = jest.fn(async () => undefined);
+    jest.doMock("../trackLinkRecheckJob", () => ({ runTrackLinkRecheck }));
 
     return {
         runDataIntegrityCheck,
@@ -476,6 +478,7 @@ function mockReconciliation() {
         queueCleaner,
         dataCacheService,
         trackReconciliationService,
+        runTrackLinkRecheck,
     };
 }
 
@@ -1900,6 +1903,13 @@ describe("scheduled worker operations", () => {
         expect(
             mocks.trackReconciliationService.reconcileOrphans,
         ).toHaveBeenCalledTimes(1);
+        // Released songs are matched again in the same run.
+        expect(
+            mocks.runTrackLinkRecheck.mock.invocationCallOrder[0],
+        ).toBeLessThan(
+            mocks.trackReconciliationService.reconcileOrphans.mock
+                .invocationCallOrder[0],
+        );
         expect(
             mocks.trackReconciliationService.reconcileWindow,
         ).toHaveBeenCalledTimes(1);
