@@ -146,7 +146,11 @@ async function seedLibrary(): Promise<void> {
     await seedLonelySeed();
     await prisma.track.createMany({ data: songRows("a", EARLY_SONGS, 10) });
     await prisma.track.createMany({ data: songRows("z", LATE_SONGS, 3) });
-    for (const name of ["disco", "techno", "jazz"]) await seedGenre(name, 60);
+    // Party and Focus read the first three. No mix reads the last one.
+    for (const name of ["disco", "techno", "ambient"]) {
+        await seedGenre(name, LATE_SONGS);
+    }
+    await seedGenre("shoegaze", 60);
 }
 
 const app = express();
@@ -216,10 +220,10 @@ const days = Array.from(
     (_unused, index) => `2026-12-${index + 10}`,
 );
 
-/** The songs of ten days. A missing mix fails the test. */
-async function songsOfTenDays(run: MixRun): Promise<string[]> {
+/** The songs of one mix for each day. A missing mix fails the test. */
+async function songsOf(run: MixRun, mixDays: string[]): Promise<string[]> {
     const songs: string[] = [];
-    for (const day of days) {
+    for (const day of mixDays) {
         const mix = await run(day);
         expect(mix).not.toBeNull();
         expect(new Set(mix!.trackIds).size).toBe(mix!.trackIds.length);
@@ -264,14 +268,14 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
 
         it.each([
             ["no filter", { size: "500" }, 500],
-            ["a genre", { size: "100", genre: "JAZZ" }, 100],
+            ["a genre", { size: "100", genre: "SHOEGAZE" }, 100],
             ["years", { size: "500", fromYear: "2015", toYear: "2025" }, 500],
             [
                 "a genre and years",
-                { size: "60", genre: "jazz", fromYear: "2015", toYear: "2025" },
+                { size: "60", genre: "shoegaze", fromYear: "2015", toYear: "2025" },
                 60,
             ],
-            ["too few matches", { size: "500", genre: "jazz" }, 120],
+            ["too few matches", { size: "500", genre: "shoegaze" }, 120],
         ])("fills the requested size with %s", async (_name, query, count) => {
             const songs = await randomSongs(query);
             expect(new Set(songs).size).toBe(count);
@@ -350,10 +354,15 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
             jest.restoreAllMocks();
         });
 
-        it.each([...DAILY_MIXES, ...UNSEEDED_MIXES])(
+        it.each([
+            ...DAILY_MIXES.map(([name, run]) => [name, run, days] as const),
+            ...UNSEEDED_MIXES.map(
+                ([name, run]) => [name, run, days.map(() => days[0])] as const,
+            ),
+        ])(
             "%s draws from the whole library",
-            async (_name, run) => {
-                const songs = await songsOfTenDays(run);
+            async (_name, run, mixDays) => {
+                const songs = await songsOf(run, mixDays);
                 expect(songs.some(isLate)).toBe(true);
                 expect(songs.every(isLate)).toBe(false);
                 // One pool is a narrow part of the key. Ten pools with the
