@@ -18,6 +18,7 @@ import {
     sendRouteError,
 } from "../utils/routeErrorResponse";
 import { config } from "../config";
+import { audiobookshelfProgressUserSchema } from "./systemSettingsAudiobookshelfSchema";
 import { federationInstanceNameSchema } from "./systemSettingsFederationSchema";
 import {
     savePlaysOwnerUpdate,
@@ -115,6 +116,7 @@ const systemSettingsSchema = z.object({
     audiobookshelfEnabled: z.boolean().optional(),
     audiobookshelfUrl: z.string().url().optional().or(z.literal("")),
     audiobookshelfApiKey: z.string().nullable().optional(),
+    audiobookshelfProgressUserId: audiobookshelfProgressUserSchema,
 
     // Soulseek (direct connection via slsk-client)
     soulseekUsername: z.string().nullable().optional(),
@@ -438,6 +440,7 @@ router.get("/", async (req, res) => {
  *             properties:
  *               lidarrWebhookSecret: { type: string, nullable: true, writeOnly: true, description: Secret that Lidarr sends as x-webhook-secret. A save with Lidarr enabled creates one when none is stored }
  *               federationInstanceName: { type: string, nullable: true, maxLength: 100, description: Empty or whitespace-only values clear the name }
+ *               audiobookshelfProgressUserId: { type: string, nullable: true, description: User who owns the Audiobookshelf API key. Only their audiobook progress is sent to Audiobookshelf. Null sends none. An unknown user is refused }
  *               tidalStreamingUseInstanceAccount: { type: boolean, description: Let all users stream with the TIDAL download account }
  *               saveTidalPlays: { type: boolean, description: Save finished TIDAL songs to the library }
  *               saveYoutubePlays: { type: boolean, description: Save finished YouTube Music songs to the library }
@@ -455,7 +458,7 @@ router.get("/", async (req, res) => {
 // POST /system-settings
 router.post("/", async (req, res) => {
     try {
-        const data = systemSettingsSchema.parse(req.body);
+        const data = await systemSettingsSchema.parseAsync(req.body);
 
         logger.debug("[SYSTEM SETTINGS] Saving settings...");
         logger.debug(

@@ -78,6 +78,7 @@ model User {
   suggestions               ListenerSuggestion[]
   listenerReleases          ListenerRelease[]
   stationSettings           PersonalStationSettings?
+  audiobookshelfProgressFor SystemSettings[]
 }
 
 model UserSettings {
@@ -401,6 +402,9 @@ model SystemSettings {
   audiobookshelfEnabled       Boolean  @default(false)
   audiobookshelfUrl           String?  @default("http://localhost:13378")
   audiobookshelfApiKey        String?
+  /// The user who owns the API key. Only their progress goes to Audiobookshelf; null sends none.
+  audiobookshelfProgressUserId String?
+  audiobookshelfProgressUser  User?    @relation(fields: [audiobookshelfProgressUserId], references: [id], onDelete: SetNull)
   soulseekUsername            String?
   soulseekPassword            String?
   spotifyClientId             String?

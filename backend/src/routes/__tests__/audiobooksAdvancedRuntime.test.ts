@@ -221,6 +221,7 @@ describe("audiobooks advanced runtime", () => {
             audiobookshelfEnabled: true,
             audiobookshelfUrl: "http://audiobookshelf.local/",
             audiobookshelfApiKey: "abs-token",
+            audiobookshelfProgressUserId: "u1",
         });
 
         prisma.audiobook.findMany.mockResolvedValue([]);
@@ -1261,6 +1262,7 @@ describe("audiobooks advanced runtime", () => {
             0,
             360,
             true,
+            expect.objectContaining({ audiobookshelfApiKey: "abs-token" }),
         );
         expect(successRes.statusCode).toBe(200);
         expect(successRes.body).toEqual({
@@ -1420,6 +1422,7 @@ describe("audiobooks advanced runtime", () => {
             0,
             0,
             false,
+            expect.objectContaining({ audiobookshelfApiKey: "abs-token" }),
         );
         expect(successRes.statusCode).toBe(200);
         expect(successRes.body).toEqual({

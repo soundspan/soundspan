@@ -15,7 +15,8 @@ export type AudiobookshelfCredentialsResult =
     | { ok: true; credentials: AudiobookshelfCredentials }
     | { ok: false; reason: string };
 
-type SystemSettings = Awaited<ReturnType<typeof getSystemSettings>>;
+/** The decrypted system settings. */
+export type SystemSettings = Awaited<ReturnType<typeof getSystemSettings>>;
 
 /**
  * Removes the characters that no HTTP header can carry, such as a line break
@@ -66,11 +67,16 @@ function resolveFromSettings(
  * sent to a server from another source. A complete pair in the system settings
  * wins. An incomplete pair falls back to the complete environment pair, except
  * under SECRETS_DB_ONLY. The saved URL alone proves nothing: its column has a
- * localhost default.
+ * localhost default. Pass settings that you already read to get the key that
+ * belongs to them.
  */
-export async function resolveAudiobookshelfCredentials(): Promise<AudiobookshelfCredentialsResult> {
+export async function resolveAudiobookshelfCredentials(
+    settings?: SystemSettings,
+): Promise<AudiobookshelfCredentialsResult> {
     try {
-        const saved = resolveFromSettings(await getSystemSettings());
+        const saved = resolveFromSettings(
+            settings ?? (await getSystemSettings()),
+        );
         if (saved) return saved;
     } catch {
         if (config.secretsDbOnly) {

@@ -98,11 +98,24 @@ Keep the key private. Omit it from screenshots and support reports.
 7. Set **Server URL** to the address reachable from the backend, such as `http://audiobookshelf:13378`.
 8. Paste the key into **API Key**.
 9. Select **Test Connection**.
-10. Save the settings after the test succeeds.
-11. After sync, verify that books from the intended libraries appear.
+10. To send audiobook progress to Audiobookshelf, select the owner of the key in **Send Progress For**. See [Progress](#audiobookshelf-progress).
+11. Save the settings after the test succeeds.
+12. After sync, verify that books from the intended libraries appear.
 
 Audiobook search queries the accessible book libraries' indexes directly.
 It does not send search terms to external metadata providers.
+
+### Audiobookshelf progress
+
+soundspan keeps a separate audiobook position for each user. The API key belongs to one Audiobookshelf user, so soundspan can send progress to that account only.
+
+- **Send Progress For** names the soundspan user who owns the key. When this user listens to an audiobook or resets it, soundspan also updates the position in Audiobookshelf.
+- The default is **Nobody**. Then all progress stays in soundspan.
+- The progress of all other users always stays in soundspan.
+- soundspan does not read positions from Audiobookshelf.
+- If you replace the key with the key of another person, select that person too.
+- If you delete the named user, the setting goes back to **Nobody**.
+- If you set up Audiobookshelf in the setup wizard, the setting is **Nobody**. Select the owner in the admin settings afterwards.
 
 ## Soulseek
 

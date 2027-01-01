@@ -341,6 +341,10 @@ the library. `upgradeYoutubeSongs` lets a lossless TIDAL download replace a song
 from YouTube Music. `savePlaysAdminId` names the admin who turned saving on and
 owns the downloads. If that admin is gone, the oldest admin owns them.
 
+`SystemSettings.audiobookshelfProgressUserId` names the user who owns the
+Audiobookshelf API key. Only this user's audiobook progress is sent to
+Audiobookshelf. Null, the default, sends none. Deleting the user sets it to null.
+
 `SystemSettings.federationInstanceId` and `SystemSettings.catalogEpoch` are
 nullable schema fields populated with UUIDs when federation identity is first
 needed. The instance ID remains stable. The epoch identifies the current host

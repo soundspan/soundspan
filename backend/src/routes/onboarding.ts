@@ -375,6 +375,8 @@ router.post("/audiobookshelf", requireAuth, requireAdmin, async (req, res) => {
                 audiobookshelfEnabled: config.enabled,
                 audiobookshelfUrl: config.url || null,
                 audiobookshelfApiKey: encryptField(config.apiKey),
+                // The new key can belong to another person.
+                audiobookshelfProgressUserId: null,
             },
         });
 

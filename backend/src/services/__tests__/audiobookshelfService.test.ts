@@ -37,6 +37,7 @@ jest.mock("axios", () => ({
 }));
 
 import { audiobookshelfService } from "../audiobookshelf";
+import { sendProgressToAudiobookshelf } from "../audiobookshelfProgress";
 
 function createClient() {
     return {
@@ -500,12 +501,20 @@ describe("audiobookshelf service behavior", () => {
         );
     });
 
-    it("fetches an audiobook and updates progress", async () => {
+    /** A client made from saved settings, as the progress write needs. */
+    function savedClient() {
         const client = createClient();
-        const svc = audiobookshelfService as any;
-        svc.client = client;
-        svc.baseUrl = "http://abs.local";
-        svc.initialized = true;
+        mockAxiosCreate.mockReturnValue(client);
+        mockGetSystemSettings.mockResolvedValue({
+            audiobookshelfEnabled: true,
+            audiobookshelfUrl: "http://abs.local",
+            audiobookshelfApiKey: "test-key",
+        });
+        return client;
+    }
+
+    it("fetches an audiobook and updates progress", async () => {
+        const client = savedClient();
 
         client.get.mockResolvedValueOnce({ data: { id: "book-1" } });
         client.patch.mockResolvedValueOnce({ data: { ok: true } });
@@ -526,13 +535,7 @@ describe("audiobookshelf service behavior", () => {
     });
 
     function searchClient(libraries = [{ id: "books", mediaType: "book" }]) {
-        const client = createClient();
-        mockAxiosCreate.mockReturnValue(client);
-        mockGetSystemSettings.mockResolvedValue({
-            audiobookshelfEnabled: true,
-            audiobookshelfUrl: "http://abs.local",
-            audiobookshelfApiKey: "test-key",
-        });
+        const client = savedClient();
         client.get.mockResolvedValueOnce({ data: { libraries } });
         return client;
     }
@@ -647,12 +650,33 @@ describe("audiobookshelf service behavior", () => {
         ).rejects.toThrow("Audiobookshelf search failed");
     });
 
+    it("sends progress with the key that was saved together with its owner", async () => {
+        const client = savedClient();
+        const saved = (owner: string, key: string) => ({
+            audiobookshelfEnabled: true,
+            audiobookshelfUrl: "http://abs.local",
+            audiobookshelfApiKey: key,
+            audiobookshelfProgressUserId: owner,
+        });
+        // An admin replaces the key and its owner right after the first read.
+        mockGetSystemSettings
+            .mockResolvedValueOnce(saved("first", "first-key"))
+            .mockResolvedValue(saved("second", "second-key"));
+
+        await sendProgressToAudiobookshelf("first", "book-1", {
+            currentTime: 1,
+            duration: 2,
+            isFinished: false,
+        });
+
+        expect(client.patch).toHaveBeenCalledTimes(1);
+        expect(mockAxiosCreate.mock.calls[0][0].headers).toEqual({
+            Authorization: "Bearer first-key",
+        });
+    });
+
     it("keeps an audiobook id inside one path segment", async () => {
-        const client = createClient();
-        const svc = audiobookshelfService as any;
-        svc.client = client;
-        svc.baseUrl = "http://abs.local";
-        svc.initialized = true;
+        const client = savedClient();
         client.get.mockResolvedValueOnce({ data: {} });
         client.patch.mockResolvedValueOnce({ data: {} });
 

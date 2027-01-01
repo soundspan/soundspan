@@ -6,6 +6,7 @@ import {
     SettingsInput,
     SettingsToggle,
 } from "../ui";
+import { AudiobookshelfProgressRow } from "./AudiobookshelfProgressRow";
 import { SystemSettings } from "../../types";
 import { InlineStatus } from "@/components/ui/InlineStatus";
 import { useConnectionTest } from "@/features/settings/hooks/useConnectionTest";
@@ -88,6 +89,13 @@ export function AudiobookshelfSection({
                             className="w-64"
                         />
                     </SettingsRow>
+
+                    <AudiobookshelfProgressRow
+                        userId={settings.audiobookshelfProgressUserId}
+                        onChange={(audiobookshelfProgressUserId) =>
+                            onUpdate({ audiobookshelfProgressUserId })
+                        }
+                    />
 
                     <div className="pt-2">
                         <div className="inline-flex items-center gap-3">

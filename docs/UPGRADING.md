@@ -175,6 +175,32 @@ A rollback to an earlier chart version removes the protection.
 
 ---
 
+## Unreleased: name the user who owns the Audiobookshelf API key
+
+**Who this affects:** servers that use Audiobookshelf and have more than one
+soundspan user.
+
+soundspan sent the audiobook progress of every user to the Audiobookshelf account
+that owns the API key. When two users listened to the same book, one overwrote the
+position of the other in Audiobookshelf. Now soundspan sends only the progress of
+one user that you name.
+
+**With several users, no progress goes to Audiobookshelf after the upgrade until you
+name this user.** Each user's position in soundspan stays as it is. To continue the
+sync:
+
+1. Open **Admin → Media Servers**.
+2. In **Send Progress For**, select the soundspan user who owns the API key.
+3. Save the settings.
+
+If your server has exactly one user and Audiobookshelf is turned on, the upgrade
+selects this user for you. If you add more users later, the selection stays.
+
+soundspan cannot restore positions in Audiobookshelf that were overwritten before.
+See [Audiobookshelf progress](INTEGRATIONS.md#audiobookshelf-progress).
+
+---
+
 ## 2.11.0: ARM images, and settings that start to work
 
 This release has no database migrations. Existing analysis stays valid.
