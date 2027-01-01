@@ -3,6 +3,8 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ include "soundspan.fullname" . }}-music
+  annotations:
+    helm.sh/resource-policy: keep
   labels:
     {{- include "soundspan.labels" . | nindent 4 }}
 spec:

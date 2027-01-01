@@ -147,6 +147,34 @@ Anything not listed: drop-in.
 
 ---
 
+## Unreleased: the Helm chart keeps your data on uninstall
+
+**Who this affects:** Helm users whose claims or Secret were created by the chart.
+
+With earlier chart versions, `helm uninstall` deleted the database, the music volume
+and the Secret with the encryption key, although the chart README said that the
+volumes stay. A change of `deploymentMode` deleted the database volume of the old mode.
+
+The chart keeps these objects, and a reinstall with the same release name and
+namespace uses them again. The chart README lists
+[what stays and how to delete it](../charts/soundspan/README.md#uninstalling).
+
+**Your release has this protection only after you upgrade it to this chart version.**
+
+1. Upgrade with your current values. Do not change `deploymentMode`, turn off
+   persistence, or set an `existingClaim` or `existingSecret` in the same step. Helm
+   still deletes the old objects in that case.
+2. List the protected objects:
+   `helm get manifest <release> | grep -B 4 'helm.sh/resource-policy: keep'`.
+   Make sure that the list has each database claim, music claim and Secret that the
+   chart created.
+3. Make the other changes, or uninstall.
+
+A `kubectl annotate` on the old release does not protect it from `helm uninstall`.
+A rollback to an earlier chart version removes the protection.
+
+---
+
 ## 2.11.0: ARM images, and settings that start to work
 
 This release has no database migrations. Existing analysis stays valid.

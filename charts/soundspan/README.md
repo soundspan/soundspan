@@ -775,8 +775,115 @@ helm upgrade soundspan ./charts/soundspan -f my-values.yaml
 
 ## Uninstalling
 
+> **Warning:** Your data stays only if the installed revision of the release comes from
+> a chart that sets `helm.sh/resource-policy: keep` on it. A rollback to a revision
+> without it removes the protection.
+
+1. List the protected objects of the installed revision:
+
+   ```bash
+   helm get manifest soundspan | grep -B 4 'helm.sh/resource-policy: keep'
+   ```
+
+   Make sure that the list has each database claim, music claim and Secret that the
+   chart created. If one is missing, [upgrade](#upgrading) first and do not change other
+   values in the same step.
+
+2. Uninstall the release:
+
+   ```bash
+   helm uninstall soundspan
+   ```
+
+The uninstall keeps the objects that hold your data. Their names start with
+`<fullname>`: the release name when it contains `soundspan`, otherwise
+`<release>-soundspan`. `fullnameOverride` and `nameOverride` change it.
+
+| Object that the chart created | After an uninstall | Contents |
+| --- | --- | --- |
+| claim `<fullname>-data` | stays | AIO mode: database, Redis, caches |
+| claim `<fullname>-postgresql` | stays | individual mode: database |
+| claim `<fullname>-music` | stays | music files, and in individual mode transcodes and covers |
+| Secret `<fullname>` | stays | encryption key, session secret, database password, API keys from `config` |
+| claims `<fullname>-backend-cache`, `<fullname>-backend-logs` | deleted | cache, logs |
+| claim `<fullname>-tidal-data` | deleted | TIDAL response cache |
+| claim `<fullname>-ytmusic-data` | deleted | copies of the YouTube Music sign-ins, which the backend restores from the database |
+| everything else | deleted | Deployments, Services and other objects without data |
+
+The sidecars save downloads on the music volume by default. Do not set their `MUSIC_PATH`
+or `YT_DOWNLOAD_DIR` to a folder below `/data`. Those downloads would be on a claim that
+an uninstall deletes.
+
+The chart never deletes a claim or Secret that you set with `existingClaim` or
+`existingSecret`. Deleting the namespace deletes all claims and Secrets in it.
+
+The same rule applies to an upgrade that stops using one of these objects. For
+example, a change of `deploymentMode` keeps the database of the other mode. It does
+not move your data. Each mode uses its own database: an empty one at first, and the
+kept one when you change back. To move the database, use the [backup and restore guide](https://github.com/soundspan/soundspan/blob/main/docs/BACKUP_AND_RESTORE.md).
+
+### Reinstall with the kept data
+
+Use the same release name, namespace, `deploymentMode` and values:
+
 ```bash
-helm uninstall soundspan
+helm upgrade --install soundspan ./charts/soundspan -f my-values.yaml
 ```
 
-> **Note:** PersistentVolumeClaims are not deleted automatically. Remove them manually if you want to delete all data.
+Helm takes over the kept claims and the kept Secret. The generated secret values stay
+the same, so your accounts, API keys and saved credentials keep working.
+
+A release with another name cannot take over the kept objects. Point it to them
+instead. This example is for AIO mode. In individual mode, set
+`postgresql.persistence.existingClaim` to the `<fullname>-postgresql` claim in place
+of the `aio` setting.
+
+```yaml
+secrets:
+  existingSecret: soundspan
+  apiKeysInExistingSecret: true # the kept Secret also holds the API keys from config
+music:
+  persistence:
+    existingClaim: soundspan-music
+aio:
+  persistence:
+    data:
+      existingClaim: soundspan-data
+```
+
+### Delete the data
+
+> **Warning:** This deletes the accounts, the play history and the music files on the
+> chart-created volume. You cannot undo it. If you can need them again, first save a
+> [backup](https://github.com/soundspan/soundspan/blob/main/docs/BACKUP_AND_RESTORE.md)
+> of the database, and copy the music files separately. The backup does not contain them.
+
+> **Warning:** Delete the Secret only when you keep no database that uses it. Check for
+> both the `<fullname>-data` and the `<fullname>-postgresql` claim, because a change of
+> `deploymentMode` leaves one of each, and for an external PostgreSQL server. Without
+> the encryption key, soundspan cannot read the saved credentials in the database.
+
+1. Uninstall the release.
+2. List the claims and Secrets of the chart that stayed:
+
+   ```bash
+   kubectl get pvc,secret -l app.kubernetes.io/instance=soundspan,app.kubernetes.io/managed-by=Helm
+   ```
+
+   Delete only objects from this list. The chart did not create the others.
+
+3. Delete each claim that you do not need:
+
+   ```bash
+   kubectl delete pvc <claim>
+   ```
+
+4. If no database is left, delete the Secret:
+
+   ```bash
+   kubectl delete secret <secret>
+   ```
+
+If the storage class has the reclaim policy `Retain`, the volume and its files stay
+after you delete the claim. Delete the PersistentVolume, and then delete the files on
+the storage system.
