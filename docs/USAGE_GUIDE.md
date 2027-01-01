@@ -362,6 +362,18 @@ Automatic matching stays off in these cases:
 - `My station` is on. The station adds its own songs.
 - A podcast or an audiobook is playing.
 
+### Lyrics
+
+Open **Lyrics** in the full player. soundspan looks for the lyrics of a library song in this order:
+
+1. the lyrics that it already has for the song
+2. the lyrics tags in your music file, synced or plain
+3. [LRCLIB](https://lrclib.net), a free online lyrics database
+
+soundspan keeps the lyrics that it finds. If LRCLIB does not have the song, soundspan asks it again after 30 days at the earliest. It still looks in your file each time, so lyrics that you add to a file without lyrics appear when you open the song again. If LRCLIB does not answer, you see no lyrics for now. soundspan waits a short time before it asks LRCLIB again, usually 30 seconds to 2 minutes.
+
+Songs from a linked server or a streaming service have no file here, so their lyrics come from LRCLIB only.
+
 ### Volume Leveling
 
 Volume leveling evens out loudness differences between songs so you do not reach for the volume knob between a quiet 90s master and a modern loud one. It is on by default in `Automatic` mode: albums played front-to-back keep their intended dynamics, while shuffle, radio, and mixed queues are leveled per song. Set it to `By track`, `By album`, or `Off` under `Settings -> Playback -> Volume leveling`. Leveling only turns loud songs down and gives quiet songs a small, clip-safe boost; songs the analyzer has not measured yet play unchanged until the background measurement catches up.
