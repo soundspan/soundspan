@@ -2,12 +2,22 @@
  * Fuzzy matching utilities for album and artist names
  * Part of Phase 3 fix for #31 - Active downloads not resolving
  */
+import {
+    hasLettersOrNumbers,
+    normalizeNameText,
+    toComparableText,
+} from "./nameText";
 
 /**
  * Normalize a string for fuzzy matching
- * Removes common variations that prevent exact matching
+ * Removes common variations that prevent exact matching. A name that is only
+ * such a variation, such as "[Untitled]", stays as it is.
  */
 export function normalizeForMatching(str: string): string {
+    return toComparableText(normalizeNameText(stripAlbumExtras(str) || str));
+}
+
+function stripAlbumExtras(str: string): string {
     return (
         str
             .toLowerCase()
@@ -22,10 +32,6 @@ export function normalizeForMatching(str: string): string {
                 /\s*[-–—]\s*(deluxe|remaster|bonus|special|anniversary|expanded|limited|collector|edition).*$/i,
                 "",
             )
-            // Remove punctuation except spaces
-            .replace(/[^\w\s]/g, "")
-            // Normalize whitespace
-            .replace(/\s+/g, " ")
             .trim()
     );
 }
@@ -41,13 +47,21 @@ export function calculateSimilarity(str1: string, str2: string): number {
     const normalized1 = normalizeForMatching(str1);
     const normalized2 = normalizeForMatching(str2);
 
+    // A blank name is unknown, so it is not the same as another blank name.
+    if (!normalized1 || !normalized2) {
+        return 0;
+    }
+
     // Exact match = 1.0
     if (normalized1 === normalized2) {
         return 1.0;
     }
 
-    // Empty strings
-    if (!normalized1 || !normalized2) {
+    // Part of a symbol-only name says nothing: "!!!" is not "!!!!".
+    if (
+        !hasLettersOrNumbers(normalized1) ||
+        !hasLettersOrNumbers(normalized2)
+    ) {
         return 0;
     }
 

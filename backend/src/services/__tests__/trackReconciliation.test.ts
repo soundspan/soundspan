@@ -196,6 +196,46 @@ describe("TrackReconciliationService", () => {
             });
         });
 
+        it("links a non-Latin song only to the same song", async () => {
+            const unlinked = (id: string, artist: string, title: string) => ({
+                id,
+                trackId: null,
+                trackTidal: {
+                    title,
+                    artist,
+                    album: "",
+                    duration: 200,
+                    isrc: null,
+                },
+                trackYtMusic: null,
+            });
+            mockPrisma.trackMapping.findMany.mockResolvedValue([
+                unlinked("other", "東京事変", "群青日和"),
+                unlinked("same", "Кино", "Группа крови"),
+            ]);
+            mockPrisma.track.findMany.mockResolvedValue([
+                {
+                    id: "t1",
+                    title: "Группа крови",
+                    duration: 200,
+                    filePath: "/music/song.flac",
+                    album: { title: "Альбом", artist: { name: "Кино" } },
+                },
+            ]);
+
+            const result = await trackReconciliationService.reconcile();
+
+            expect(result).toEqual({ processed: 2, linked: 1, skipped: 1 });
+            expect(mockPrisma.trackMapping.update.mock.calls).toEqual([
+                [
+                    {
+                        where: { id: "same" },
+                        data: { trackId: "t1", confidence: 0.85 },
+                    },
+                ],
+            ]);
+        });
+
         it("links mapping via metadata match when no ISRC", async () => {
             mockPrisma.trackMapping.findMany.mockResolvedValue([
                 {

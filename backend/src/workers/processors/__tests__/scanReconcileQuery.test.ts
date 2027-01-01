@@ -142,6 +142,32 @@ describe("scan reconciliation query construction", () => {
         ).toBe(true);
     });
 
+    it("completes a non-Latin album only for the same album", () => {
+        const job = {
+            id: "job-1",
+            discoveryBatchId: null,
+            artistName: "椎名林檎",
+            albumTitle: "無罪モラトリアム (Deluxe Edition)",
+            expectedTracks: null,
+        };
+        const album = {
+            id: "album-1",
+            title: "無罪モラトリアム",
+            artistName: "椎名林檎",
+            trackCount: 1,
+        };
+
+        expect(candidateMatchesJob(job, [album])).toBe(true);
+        expect(
+            candidateMatchesJob(job, [{ ...album, title: "勝訴ストリップ" }]),
+        ).toBe(false);
+        expect(
+            candidateMatchesJob(job, [
+                { ...album, title: "Группа крови", artistName: "Кино" },
+            ]),
+        ).toBe(false);
+    });
+
     it("rejects empty and oversized pattern chunks", () => {
         expect(() => buildScanReconcileCandidateQuery([])).toThrow(RangeError);
         expect(() =>

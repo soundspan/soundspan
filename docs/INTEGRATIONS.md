@@ -264,6 +264,8 @@ API clients can read one catalog at a time with `GET /api/search/catalog/{provid
 
 Playlist matching and Soulseek downloads use a fixed number of workers and keep results in input order. A batch can contain up to 100,000 entries. Provider limits, upload limits and request size limits still apply.
 
+Matching with your library compares artist and title by their letters and numbers in every script. Case, punctuation and Latin, Greek and Cyrillic accents do not count, nor do labels in square brackets and release labels such as `(2011 Remaster)`. A name of symbols only, such as `!!!` or `÷`, matches only the same symbols. soundspan does not translate or transliterate, so `東京事変` does not match `Tokyo Jihen`.
+
 soundspan also exposes provider mapping and playlist import routes for cross-provider workflows:
 
 | Endpoint                                 | Purpose                                                              |

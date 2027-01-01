@@ -1,4 +1,5 @@
 import * as fuzz from "fuzzball";
+import { stripDiacritics } from "./nameText";
 
 /**
  * Utility functions for normalizing artist and album names
@@ -47,14 +48,6 @@ export function isVariousArtistsById(
     }
     // Add other platform IDs as needed
     return false;
-}
-
-/**
- * Strip diacritics/accents from a string
- * e.g., "Ólafur" → "Olafur", "Björk" → "Bjork"
- */
-function stripDiacritics(str: string): string {
-    return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
 function removePunctuation(str: string): string {

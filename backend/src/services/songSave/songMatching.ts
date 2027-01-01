@@ -9,7 +9,6 @@ import {
     buildTrackMatchIndex,
     type LocalTrackCandidate,
     matchTrackAgainstIndex,
-    normalizeString,
     stripTrackSuffix,
 } from "../../utils/trackMatching";
 import { isSameName } from "../songDownload/songNames";
@@ -73,25 +72,17 @@ export function titleNames(title: string): string[] {
         .filter(Boolean);
 }
 
-/** The shared matcher drops non-Latin letters, so it needs Latin on both sides. */
-function hasLatinNames(artist: string, title: string): boolean {
-    return normalizeString(artist) !== "" && normalizeString(title) !== "";
-}
-
 function matchByIndex(
     song: SongIdentity,
     library: readonly LibrarySong[],
 ): string | null {
     const index = buildTrackMatchIndex(
-        library
-            .flatMap((track) =>
-                titleNames(track.title).map((title) => ({ ...track, title })),
-            )
-            .filter((track) => hasLatinNames(track.artistName, track.title)),
+        library.flatMap((track) =>
+            titleNames(track.title).map((title) => ({ ...track, title })),
+        ),
     );
     for (const artist of artistNames(song.artist)) {
         for (const title of titleNames(song.title)) {
-            if (!hasLatinNames(artist, title)) continue;
             const match = matchTrackAgainstIndex(
                 { artist, title, album: song.album ?? undefined },
                 index,

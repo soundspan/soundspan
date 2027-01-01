@@ -120,7 +120,7 @@ describe("lyrics service", () => {
             synced: false,
         });
         expect(mockRedisClient.get).toHaveBeenCalledWith(
-            "lyrics:external:artist name:song live:album 1:123",
+            "lyrics:external:v2:artist! name:song (live):album #1:123",
         );
         expect(mockPrisma.trackLyrics.upsert).not.toHaveBeenCalled();
         expect(mockRedisClient.setEx).not.toHaveBeenCalled();
@@ -349,6 +349,43 @@ describe("lyrics service", () => {
         ).toBe(false);
     });
 
+    it("gives each song its own external cache entry in every script", async () => {
+        const songs = [
+            ["東京事変", "群青日和"],
+            ["東京事変", "入水願い"],
+            ["Кино", "Группа крови"],
+            ["Кино", "Кукушка"],
+            ["!!!", "÷"],
+            ["!!!", "×"],
+            ["ABBA", "A/B"],
+            ["ABBA", "AB"],
+            [":", "::"],
+            ["::", ":"],
+        ];
+        const keys: string[] = [];
+        mockPrisma.track.findUnique.mockResolvedValue(null);
+        mockRedisClient.get.mockImplementation(async (key: string) => {
+            keys.push(key);
+            return JSON.stringify({
+                syncedLyrics: null,
+                plainLyrics: "cached",
+                source: "lrclib",
+                synced: false,
+            });
+        });
+
+        for (const [artistName, trackName] of songs) {
+            await getLyrics("track-external", {
+                artistName,
+                trackName,
+                duration: 200,
+            });
+        }
+
+        expect(new Set(keys).size).toBe(songs.length);
+        expect(keys).not.toContain("lyrics:external::::200");
+    });
+
     it("caches external misses for missing tracks and serves them from Redis", async () => {
         const lookupContext = {
             artistName: "Missing Artist",
@@ -357,7 +394,7 @@ describe("lyrics service", () => {
             duration: 200.4,
         };
         const missCacheKey =
-            "lyrics:external:missing artist:missing track:missing album:200";
+            "lyrics:external:v2:missing artist:missing track:missing album:200";
         const missPayload = JSON.stringify({
             syncedLyrics: null,
             plainLyrics: null,
