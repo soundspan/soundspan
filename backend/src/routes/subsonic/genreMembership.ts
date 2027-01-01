@@ -224,10 +224,9 @@ async function loadSongsByOwnGenre(key: string): Promise<GenreSong[]> {
 
 /** Loads every visible song of a genre key once, in no particular order. */
 export async function loadGenreSongs(key: string): Promise<GenreSong[]> {
-    const [byArtist, byOwn] = await Promise.all([
-        loadSongsByArtistGenre(key),
-        loadSongsByOwnGenre(key),
-    ]);
+    // One after the other: after a failure, no read goes on without its caller.
+    const byArtist = await loadSongsByArtistGenre(key);
+    const byOwn = await loadSongsByOwnGenre(key);
     const songs = [...byArtist, ...byOwn];
     return Array.from(new Map(songs.map((song) => [song.id, song])).values());
 }

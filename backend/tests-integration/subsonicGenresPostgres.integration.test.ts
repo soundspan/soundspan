@@ -454,6 +454,23 @@ describeWithPostgres.each(["en_US.utf8", "C"])(
             reads.mockRestore();
         });
 
+        it("starts no further read after a failed one, and then recovers", async () => {
+            expireGenreCaches();
+            const tagSearch = jest.spyOn(prisma, "$queryRaw");
+            jest.spyOn(prisma.artist, "findMany").mockRejectedValueOnce(
+                new Error("read failed"),
+            );
+            const response = await request(app)
+                .get("/rest/getSongsByGenre")
+                .query({ f: "json", genre: "Hip-Hop" });
+
+            expect(response.body["subsonic-response"].status).toBe("failed");
+            expect(tagSearch).not.toHaveBeenCalled();
+            expect(await songPage("Hip-Hop", 50, 0)).toHaveLength(14);
+            expect(tagSearch).toHaveBeenCalledTimes(1);
+            tagSearch.mockRestore();
+        });
+
         it("hides a song that was removed after the order was computed", async () => {
             const songs = await songPage("Trip Hip-Hop", 5, 0);
             const albums = await albumPage("Trip Hip-Hop", 5, 0);
