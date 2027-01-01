@@ -97,9 +97,6 @@
         }
     },
     "Computed ranking": {
-        "backend/src/routes/subsonic/genreSongPaging.ts": {
-            "loadSongsByGenrePageIds": 1
-        },
         "backend/src/services/hybridSimilarity.ts": {
             "findSimilarFeaturesOnly": 1
         }

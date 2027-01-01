@@ -154,6 +154,9 @@ function sendResponse(
     res.send(`<?xml version="1.0" encoding="UTF-8"?>\n${xmlBody}`);
 }
 
+/** Elements whose `value` is the text of the element in XML. */
+const TEXT_ELEMENTS = new Set(["genre"]);
+
 function objectToXml(value: unknown, rootName?: string): string {
     if (value === null || value === undefined) {
         return "";
@@ -187,7 +190,13 @@ function objectToXml(value: unknown, rootName?: string): string {
             continue;
         }
 
-        attributes.push(`${key}="${escapeXml(toStringValue(entry))}"`);
+        const text = escapeXml(toStringValue(entry));
+        if (key === "value" && rootName && TEXT_ELEMENTS.has(rootName)) {
+            children.push(text);
+            continue;
+        }
+
+        attributes.push(`${key}="${text}"`);
     }
 
     if (!rootName) {

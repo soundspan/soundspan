@@ -1,90 +1,85 @@
-import { Prisma, type Prisma as PrismaTypes } from "@prisma/client";
-import { prisma } from "../../utils/db";
-import { LIBRARY_TRACK_WHERE, SUBSONIC_ALBUM_LOCATION_WHERE } from "./shared";
+import { createHash } from "node:crypto";
+import { IdListCache } from "../../utils/idListCache";
+import { cachedSingleflight } from "../../utils/singleflight";
+import { listGenreCounts, loadGenreSongs, toGenreKey } from "./genreMembership";
 
-/** Builds the Prisma membership predicate mirrored by SQL genre paging. */
-export function buildSongsByGenreWhere(
-    genre: string,
-): PrismaTypes.TrackWhereInput {
-    return {
-        ...LIBRARY_TRACK_WHERE,
-        album: { location: SUBSONIC_ALBUM_LOCATION_WHERE },
-        trackGenres: {
-            some: {
-                genre: {
-                    name: { equals: genre, mode: "insensitive" },
-                },
-            },
-        },
-    };
+/**
+ * Long enough for a client to read the pages of a genre one after the other,
+ * short enough that a library change shows up soon.
+ */
+const GENRE_CACHE_MS = 2 * 60 * 1000;
+
+/**
+ * Sorted song and album ids. The id limit keeps it at some 30 MB. A computation
+ * can read the tags of the whole library, so only two run at the same time.
+ */
+const sortedIds = new IdListCache({
+    ttlMs: GENRE_CACHE_MS,
+    maxEntries: 200,
+    maxIds: 500_000,
+    maxRunning: 2,
+});
+
+/** Returns the result of `getGenres`, computed at most once per lifetime. */
+export const loadGenreCounts = cachedSingleflight(
+    listGenreCounts,
+    GENRE_CACHE_MS,
+);
+
+/** Sorts by key. The id breaks a tie, so that pages never overlap. */
+function sortIds(entries: Iterable<[id: string, key: string]>): string[] {
+    const { compare } = new Intl.Collator("en");
+    return Array.from(entries)
+        .sort(
+            ([leftId, leftKey], [rightId, rightKey]) =>
+                compare(leftKey, rightKey) || compare(leftId, rightId),
+        )
+        .map(([id]) => id);
 }
 
-function validatePageArguments(
-    genre: string,
-    dayKey: string,
-    count: number,
-    offset: number,
-): void {
-    if (genre.trim().length === 0) throw new TypeError("Genre is required");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) {
-        throw new TypeError("Genre page day key must use YYYY-MM-DD");
-    }
-    if (!Number.isSafeInteger(count) || count < 0 || count > 500) {
-        throw new RangeError("Genre page count must be from 0 through 500");
-    }
-    if (Number.isFinite(offset) && (!Number.isInteger(offset) || offset < 0)) {
-        throw new RangeError(
-            "Genre page offset must be a non-negative integer",
-        );
-    }
+async function sortSongIds(key: string, dayKey: string): Promise<string[]> {
+    const songs = await loadGenreSongs(key);
+    const dailyKey = (id: string) =>
+        createHash("sha256").update(`${dayKey}:${id}`).digest("hex");
+    return sortIds(songs.map(({ id }): [string, string] => [id, dailyKey(id)]));
 }
 
-/** Returns one stable, parameter-bound SQL page of matching track IDs. */
+async function sortAlbumIds(key: string): Promise<string[]> {
+    const songs = await loadGenreSongs(key);
+    return sortIds(
+        new Map(songs.map(({ albumId, album }) => [albumId, album.title])),
+    );
+}
+
+/**
+ * Returns one page of the songs of a genre, in an order that lasts a day. The
+ * ids can be some minutes old, so load them with the visibility rule.
+ */
 export async function loadSongsByGenrePageIds(
     genre: string,
     dayKey: string,
     count: number,
     offset: number,
 ): Promise<string[]> {
-    validatePageArguments(genre, dayKey, count, offset);
-    if (!Number.isSafeInteger(offset)) return [];
-    const rows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-        SELECT track.id
-        FROM "Track" AS track
-        INNER JOIN "Album" AS album ON album.id = track."albumId"
-        WHERE track."removedAt" IS NULL
-          AND album.location IN ('LIBRARY', 'FEDERATED')
-          AND (
-              track.origin = 'LOCAL'
-              OR (
-                  track.origin = 'FEDERATED'
-                  AND (
-                      track."dedupOfTrackId" IS NULL
-                      OR EXISTS (
-                          SELECT 1
-                          FROM "FederationPeer" AS peer
-                          WHERE peer.id = track."peerId"
-                            AND peer."showDedupedCopies" = true
-                      )
-                      OR EXISTS (
-                          SELECT 1
-                          FROM "Track" AS dedup
-                          WHERE dedup.id = track."dedupOfTrackId"
-                            AND dedup."removedAt" IS NOT NULL
-                      )
-                  )
-              )
-          )
-          AND EXISTS (
-              SELECT 1
-              FROM "TrackGenre" AS track_genre
-              INNER JOIN "Genre" AS genre_row
-                  ON genre_row.id = track_genre."genreId"
-              WHERE track_genre."trackId" = track.id
-                AND LOWER(genre_row.name) = LOWER(${genre})
-          )
-        ORDER BY hashtext(track.id || ${dayKey}), track.id
-        LIMIT ${count} OFFSET ${offset}
-    `);
-    return rows.map((row) => row.id);
+    const key = toGenreKey(genre);
+    if (key === null) return [];
+    const ids = await sortedIds.read(`songs:${dayKey}:${key}`, () =>
+        sortSongIds(key, dayKey),
+    );
+    return ids.slice(offset, offset + count);
+}
+
+/**
+ * Returns one page of the albums with a song of a genre, by title. The ids can
+ * be some minutes old, so load them with the visibility rule.
+ */
+export async function loadAlbumsByGenrePageIds(
+    genre: string,
+    size: number,
+    offset: number,
+): Promise<string[]> {
+    const key = toGenreKey(genre);
+    if (key === null) return [];
+    const ids = await sortedIds.read(`albums:${key}`, () => sortAlbumIds(key));
+    return ids.slice(offset, offset + size);
 }

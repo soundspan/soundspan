@@ -262,6 +262,7 @@ Promote a deferred gap to in-scope when at least one of these is true:
 
 ## Implementation Gaps Inside Already-Implemented Endpoints
 
+- `getGenres`, `getSongsByGenre` and `type=byGenre` in `getAlbumList` and `getAlbumList2` use the genres of the `Listening preferences` picker: the tags and analyzer genres of a song, and the stored and edited genres of its artist. An artist genre applies to all songs of the artist. Spellings that differ only by case are one genre, and `getGenres` returns one of them, usually the most used one. Every `value` of `getGenres` works as the `genre` parameter, in any case, and matches the whole name only. `songCount` and `albumCount` count the songs and albums that these lists return. The server keeps the counts and the order of each list for two minutes, so after a library change they can differ for that time, and a page can be shorter because removed songs are left out at once. `getGenres` leaves out tags that are the name of an artist in the library. `type=byGenre` sorts by album title. In XML, the genre name is the text of the `genre` element. In JSON, it is `value`.
 - `star` / `unstar` support `albumId` and `artistId` via track-like projection (all matching library tracks are starred/unstarred), not separate album/artist favorite tables.
 - `getStarred`/`getStarred2` `artist` and `album` arrays are derived from liked-track projection state.
 - `getAlbumList` / `getAlbumList2` with `type=starred` return the same albums as `getStarred2`, the most recent star first, and honor `size` and `offset`.
