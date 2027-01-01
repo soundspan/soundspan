@@ -65,9 +65,12 @@ const defaultSystemSettings: SystemSettings = {
  * Groups of settings that a save sends only after this admin edited one of
  * them. An older form must not turn sharing on again after another admin turned
  * it off. It must not pair an old Audiobookshelf key with a new user either.
+ * The Audiobookshelf switch is its own group: turning it off deletes audiobook
+ * progress, and a switch must not bring back an old server, key or user.
  */
 const SENT_WHEN_EDITED = {
     tidalSharing: ["tidalStreamingUseInstanceAccount"],
+    audiobookshelfSwitch: ["audiobookshelfEnabled"],
     audiobookshelfAccount: [
         "audiobookshelfUrl",
         "audiobookshelfApiKey",
@@ -75,19 +78,34 @@ const SENT_WHEN_EDITED = {
     ],
 } as const satisfies Record<string, readonly (keyof SystemSettings)[]>;
 type GuardedGroup = keyof typeof SENT_WHEN_EDITED;
+type EditedSettings = ReadonlySet<keyof SystemSettings>;
 const GUARDED_GROUPS = Object.keys(SENT_WHEN_EDITED) as GuardedGroup[];
 
-const editsGroup = (updates: Partial<SystemSettings>, group: GuardedGroup) =>
-    SENT_WHEN_EDITED[group].some((key) => updates[key] !== undefined);
+/**
+ * An edit sends its whole group. Without a key in the form there is no account
+ * to keep together: the server and key can come from the environment, and the
+ * unedited fields would replace them in a synchronized .env file.
+ */
+function sendsWholeGroup(
+    group: GuardedGroup,
+    settings: SystemSettings,
+    edited: EditedSettings,
+): boolean {
+    if (group === "audiobookshelfAccount" && !settings.audiobookshelfApiKey)
+        return false;
+    return SENT_WHEN_EDITED[group].some((key) => edited.has(key));
+}
 
 function withoutUnedited(
     settings: SystemSettings,
-    edited: ReadonlySet<GuardedGroup>,
+    edited: EditedSettings,
 ): Partial<SystemSettings> {
     const sent: Partial<SystemSettings> = { ...settings };
-    for (const group of GUARDED_GROUPS)
-        if (!edited.has(group))
-            for (const key of SENT_WHEN_EDITED[group]) delete sent[key];
+    for (const group of GUARDED_GROUPS) {
+        if (sendsWholeGroup(group, settings, edited)) continue;
+        for (const key of SENT_WHEN_EDITED[group])
+            if (!edited.has(key)) delete sent[key];
+    }
     return sent;
 }
 
@@ -112,8 +130,8 @@ export function useSystemSettings() {
         useState<SystemSettings | null>(null);
     const [loadError, setLoadError] = useState(false);
     const lastLoadAttemptAtRef = useRef(0);
-    // Edits of guarded groups that no save has sent successfully yet.
-    const unsentEditsRef = useRef(new Set<GuardedGroup>());
+    // Edited settings that no save has sent successfully yet.
+    const unsentEditsRef = useRef(new Set<keyof SystemSettings>());
 
     const isAdmin = user?.role === "admin";
 
@@ -228,14 +246,16 @@ export function useSystemSettings() {
             // Save system settings
             const edited = unsentEditsRef.current;
             unsentEditsRef.current = new Set();
-            const sharingEdited = edited.has("tidalSharing");
+            const sharingEdited = edited.has(
+                "tidalStreamingUseInstanceAccount",
+            );
             try {
                 await api.updateSystemSettings(
                     withoutUnedited(settingsToSave, edited),
                 );
             } catch (error) {
                 // The request can still have changed them. Send them again.
-                for (const group of edited) unsentEditsRef.current.add(group);
+                for (const key of edited) unsentEditsRef.current.add(key);
                 throw error;
             }
             // The next request can fail. This change is already in effect.
@@ -305,8 +325,8 @@ export function useSystemSettings() {
     };
 
     const updateSystemSettings = (updates: Partial<SystemSettings>) => {
-        for (const group of GUARDED_GROUPS)
-            if (editsGroup(updates, group)) unsentEditsRef.current.add(group);
+        for (const key of Object.keys(updates) as (keyof SystemSettings)[])
+            if (updates[key] !== undefined) unsentEditsRef.current.add(key);
         setSystemSettings((prev) => (prev ? { ...prev, ...updates } : null));
     };
 

@@ -16,9 +16,11 @@ const forgetCatalogs = mock.fn();
 const sent: object[] = [];
 let saveSystem: () => Promise<unknown>;
 let saveCache: () => Promise<unknown>;
+let loaded: Partial<Record<keyof SystemSettings, unknown>>;
 const saved = {
     tidalEnabled: true,
     tidalStreamingUseInstanceAccount: false,
+    audiobookshelfEnabled: false,
     audiobookshelfUrl: "http://abs",
     audiobookshelfApiKey: "first-key",
     audiobookshelfProgressUserId: "first",
@@ -42,7 +44,7 @@ mock.module("@/hooks/useProviderStatus", {
 mock.module("@/lib/api", {
     exports: {
         api: {
-            getSystemSettings: async () => saved,
+            getSystemSettings: async () => ({ ...saved, ...loaded }),
             getSettings: async () => ({ maxCacheSizeMb: 1 }),
             updateSystemSettings: (settings: object) => {
                 sent.push(settings);
@@ -90,6 +92,7 @@ const sharing = "tidalStreamingUseInstanceAccount";
 const lastSent = () => Reflect.get(sent[sent.length - 1], sharing);
 beforeEach(() => {
     sent.length = 0;
+    loaded = {};
     refresh.mock.resetCalls();
     refreshYouTube.mock.resetCalls();
     forgetCatalogs.mock.resetCalls();
@@ -148,6 +151,63 @@ test("a save leaves the Audiobookshelf user out unless this admin edited it", as
 
     assert.equal(await save(), true);
     assert.equal(progressUser in sent[3], false);
+});
+
+const sentAudiobookshelf = () =>
+    Object.fromEntries(
+        Object.entries(sent[sent.length - 1]).filter(([name]) =>
+            name.startsWith("audiobookshelf"),
+        ),
+    );
+
+test("a save leaves the Audiobookshelf switch out unless this admin edited it", async (t) => {
+    const { edit, save } = await mount(t);
+    await edit({ showVersion: true });
+    assert.equal(await save(), true);
+    assert.deepEqual(sentAudiobookshelf(), {});
+
+    await edit({ audiobookshelfApiKey: "second-key" });
+    assert.equal(await save(), true);
+    assert.equal("audiobookshelfEnabled" in sentAudiobookshelf(), false);
+});
+
+test("a switched Audiobookshelf is sent without the server, key and user", async (t) => {
+    loaded = { audiobookshelfEnabled: true };
+    const { edit, save } = await mount(t);
+    saveSystem = async () => {
+        throw new Error("timeout");
+    };
+    await edit({ audiobookshelfEnabled: false });
+    assert.equal(await save(), false);
+    saveSystem = async () => ({});
+    assert.equal(await save(), true);
+    assert.deepEqual(sentAudiobookshelf(), { audiobookshelfEnabled: false });
+
+    assert.equal(await save(), true);
+    assert.deepEqual(sentAudiobookshelf(), {});
+});
+
+test("without a stored Audiobookshelf key, a save sends only what this admin edited", async (t) => {
+    loaded = { audiobookshelfApiKey: null };
+    const { edit, save } = await mount(t);
+    await edit({ audiobookshelfProgressUserId: "second" });
+    assert.equal(await save(), true);
+    assert.deepEqual(sentAudiobookshelf(), {
+        audiobookshelfProgressUserId: "second",
+    });
+
+    await edit({ audiobookshelfUrl: "http://other" });
+    assert.equal(await save(), true);
+    assert.deepEqual(sentAudiobookshelf(), {
+        audiobookshelfUrl: "http://other",
+    });
+});
+
+test("an Audiobookshelf key that this admin emptied is sent", async (t) => {
+    const { edit, save } = await mount(t);
+    await edit({ audiobookshelfApiKey: "" });
+    assert.equal(await save(), true);
+    assert.deepEqual(sentAudiobookshelf(), { audiobookshelfApiKey: "" });
 });
 
 test("another TIDAL country drops what the browser knows about TIDAL", async (t) => {

@@ -105,6 +105,12 @@ Keep the key private. Omit it from screenshots and support reports.
 Audiobook search queries the accessible book libraries' indexes directly.
 It does not send search terms to external metadata providers.
 
+### Turn Audiobookshelf off
+
+**Warning: when you turn off Enable Audiobookshelf and save, soundspan deletes the audiobook progress of every user in the audiobooks of your own server.** Progress in audiobooks of linked servers stays. Turning it on again does not bring the progress back.
+
+An admin page that was open before another administrator changed Audiobookshelf does not undo that change when it saves other settings. The page sends the switch only after you change it. It sends the server, key and progress user only after you change one of them.
+
 ### Audiobookshelf progress
 
 soundspan keeps a separate audiobook position for each user. The API key belongs to one Audiobookshelf user, so soundspan can send progress to that account only.

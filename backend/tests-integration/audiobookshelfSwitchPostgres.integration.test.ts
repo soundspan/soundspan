@@ -1,3 +1,6 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import express from "express";
 import type { Client } from "pg";
 import request from "supertest";
@@ -19,10 +22,6 @@ jest.mock("../src/middleware/auth", () => {
     };
     return { requireAuth: signedIn, requireAdmin: signedIn };
 });
-jest.mock("../src/utils/envWriter", () => ({
-    ...jest.requireActual("../src/utils/envWriter"),
-    writeEnvFile: jest.fn(),
-}));
 jest.mock("../src/workers/queues", () => ({}));
 
 import systemSettingsRoutes from "../src/routes/systemSettings";
@@ -31,12 +30,27 @@ const url = process.env.INTEGRATION_DATABASE_URL;
 const database = process.env.VIBE_INTEGRATION_DATABASE;
 const suite = url && database ? describe : describe.skip;
 
-async function save(audiobookshelfEnabled: boolean) {
+const envFolder = fs.mkdtempSync(path.join(os.tmpdir(), "soundspan-env-"));
+const envFile = path.join(envFolder, ".env");
+const savedEnvironment = { ...process.env };
+
+/** The Audiobookshelf lines of the synchronized .env file. */
+function environmentAccount() {
+    return fs
+        .readFileSync(envFile, "utf8")
+        .split("\n")
+        .filter((line) => line.startsWith("AUDIOBOOKSHELF_"));
+}
+
+async function post(settings: object) {
     const app = express();
     app.use(express.json());
     app.use("/", systemSettingsRoutes);
-    await request(app).post("/").send({ audiobookshelfEnabled }).expect(200);
+    await request(app).post("/").send(settings).expect(200);
 }
+
+const save = (audiobookshelfEnabled: boolean) =>
+    post({ audiobookshelfEnabled });
 
 async function booksWithProgress() {
     const rows = await prisma.audiobookProgress.findMany({
@@ -50,6 +64,8 @@ suite("Audiobookshelf switch and audiobook progress", () => {
     let admin: Client;
 
     beforeAll(async () => {
+        process.env.ENV_FILE_PATH = envFile;
+        process.env.ENABLE_ENV_FILE_SYNC = "true";
         admin = await createScaleDatabase(url!, database!);
         await applyScaleMigrations(process.env.DATABASE_URL!);
         await prisma.user.create({
@@ -79,6 +95,7 @@ suite("Audiobookshelf switch and audiobook progress", () => {
     });
 
     beforeEach(async () => {
+        fs.writeFileSync(envFile, "");
         await prisma.audiobookProgress.deleteMany();
         await prisma.audiobookProgress.createMany({
             data: ["local", "linked"].map((audiobookshelfId) => ({
@@ -91,6 +108,10 @@ suite("Audiobookshelf switch and audiobook progress", () => {
     });
 
     afterAll(async () => {
+        for (const name of ["ENV_FILE_PATH", "ENABLE_ENV_FILE_SYNC"])
+            if (savedEnvironment[name] === undefined) delete process.env[name];
+            else process.env[name] = savedEnvironment[name];
+        fs.rmSync(envFolder, { recursive: true, force: true });
         await prisma.$disconnect();
         if (admin) await dropScaleDatabase(admin, database!);
     });
@@ -111,5 +132,54 @@ suite("Audiobookshelf switch and audiobook progress", () => {
         await save(false);
 
         await expect(booksWithProgress()).resolves.toEqual(["linked"]);
+    });
+
+    it("keeps the switch, server, key and progress when a save leaves them out", async () => {
+        await post({
+            audiobookshelfEnabled: true,
+            audiobookshelfUrl: "http://abs:13378",
+            audiobookshelfApiKey: "abs-key",
+        });
+        const account = [
+            "AUDIOBOOKSHELF_URL=http://abs:13378",
+            "AUDIOBOOKSHELF_API_KEY=abs-key",
+        ];
+        expect(environmentAccount()).toEqual(account);
+        const before = await prisma.systemSettings.findUniqueOrThrow({
+            where: { id: "default" },
+        });
+
+        await post({ showVersion: true });
+
+        await expect(
+            prisma.systemSettings.findUniqueOrThrow({
+                where: { id: "default" },
+            }),
+        ).resolves.toEqual({
+            ...before,
+            showVersion: true,
+            updatedAt: expect.any(Date),
+        });
+        expect(before.audiobookshelfEnabled).toBe(true);
+        expect(environmentAccount()).toEqual(account);
+        await expect(booksWithProgress()).resolves.toEqual(["linked", "local"]);
+    });
+
+    it("removes the key from the .env file only when a save names it", async () => {
+        await prisma.systemSettings.deleteMany();
+        const account = [
+            "AUDIOBOOKSHELF_URL=http://env-abs:13378",
+            "AUDIOBOOKSHELF_API_KEY=env-key",
+        ];
+        fs.writeFileSync(envFile, account.join("\n"));
+
+        await post({
+            audiobookshelfEnabled: true,
+            audiobookshelfProgressUserId: "admin",
+        });
+        expect(environmentAccount()).toEqual(account);
+
+        await post({ audiobookshelfApiKey: "" });
+        expect(environmentAccount()).toEqual(account.slice(0, 1));
     });
 });
