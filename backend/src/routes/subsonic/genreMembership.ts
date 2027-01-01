@@ -42,11 +42,11 @@ export function toGenreKey(tag: unknown): string | null {
     if (typeof tag !== "string") return null;
     const label = tag.trim();
     if (label === "" || label.startsWith("_")) return null;
-    if (Array.from(label).length > MAX_GENRE_LENGTH) return null;
-    return label
+    const key = label
         .toLowerCase()
         .replace(/i\u0307/g, "i")
         .replace(/ς/g, "σ");
+    return Array.from(key).length > MAX_GENRE_LENGTH ? null : key;
 }
 
 /**

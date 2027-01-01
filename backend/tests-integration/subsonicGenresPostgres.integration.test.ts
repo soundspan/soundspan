@@ -44,6 +44,8 @@ app.use("/rest", subsonicRoutes);
 
 /** More songs than one read of the library returns. */
 const BULK_SONGS = 5_100;
+/** The longest name that the catalog accepts. Lowercase makes it longer. */
+const LONGEST_GENRE = `İ${"x".repeat(99)}`;
 
 interface AlbumSeed {
     id: string;
@@ -81,7 +83,13 @@ const ARTISTS: Record<string, ArtistSeed> = {
         albums: [{ id: "gamma-1", songs: 2 }],
     },
     Near: {
-        found: ["Trip Hip-Hop", "Lo-Fi", "100x Electronica", "İndie"],
+        found: [
+            "Trip Hip-Hop",
+            "Lo-Fi",
+            "100x Electronica",
+            "İndie",
+            LONGEST_GENRE,
+        ],
         albums: [{ id: "near-1", songs: 1 }],
     },
     Hidden: {
@@ -124,6 +132,7 @@ const EXPECTED_GENRES = [
     { value: "Hip-Hop", songCount: 14, albumCount: 5 },
     { value: "Indie", songCount: 3, albumCount: 2 },
     { value: "\u212a-Pop", songCount: 1, albumCount: 1 },
+    { value: LONGEST_GENRE, songCount: 1, albumCount: 1 },
     { value: "Lo_Fi", songCount: 2, albumCount: 1 },
     { value: "Lo-Fi", songCount: 1, albumCount: 1 },
     { value: "Peer Genre", songCount: 3, albumCount: 1 },
@@ -338,6 +347,13 @@ describeWithPostgres.each(["en_US.utf8", "C"])(
             expect(await songPage("İndie".toLowerCase(), 50, 0)).toHaveLength(
                 3,
             );
+        });
+
+        it("finds the longest name in lower case", async () => {
+            const genre = LONGEST_GENRE.toLowerCase();
+
+            expect(await songPage(genre, 50, 0)).toEqual(["tr-near-1-1"]);
+            expect(await songPage(`${genre}x`, 50, 0)).toEqual([]);
         });
 
         it("finds song tags with capital letters outside ASCII", async () => {
