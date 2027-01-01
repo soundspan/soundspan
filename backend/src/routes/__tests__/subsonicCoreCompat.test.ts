@@ -452,7 +452,9 @@ describe("subsonic core compatibility handlers", () => {
                 },
             };
         });
-        mockTrackFindMany.mockResolvedValue(candidateSongs);
+        mockTrackFindMany
+            .mockResolvedValueOnce(candidateSongs)
+            .mockResolvedValueOnce([]);
         const randomSpy = jest.spyOn(Math, "random").mockReturnValue(0.6);
 
         await handleGetRandomSongs(
@@ -512,26 +514,28 @@ describe("subsonic core compatibility handlers", () => {
             userGenres: null,
             artist: { id: "artist-1", name: "Artist" },
         };
-        mockTrackFindMany.mockResolvedValue([
-            {
-                ...songBase,
-                id: "federated-track",
-                album: {
-                    ...albumBase,
-                    id: "federated-album",
-                    location: "FEDERATED",
+        mockTrackFindMany
+            .mockResolvedValueOnce([
+                {
+                    ...songBase,
+                    id: "federated-track",
+                    album: {
+                        ...albumBase,
+                        id: "federated-album",
+                        location: "FEDERATED",
+                    },
                 },
-            },
-            {
-                ...songBase,
-                id: "local-track",
-                album: {
-                    ...albumBase,
-                    id: "local-album",
-                    location: "LIBRARY",
+                {
+                    ...songBase,
+                    id: "local-track",
+                    album: {
+                        ...albumBase,
+                        id: "local-album",
+                        location: "LIBRARY",
+                    },
                 },
-            },
-        ]);
+            ])
+            .mockResolvedValueOnce([]);
         const randomSpy = jest.spyOn(Math, "random").mockReturnValue(0.5);
 
         await handleGetRandomSongs(buildReq({ size: "2" }), buildRes());
@@ -582,7 +586,9 @@ describe("subsonic core compatibility handlers", () => {
                 },
             },
         }));
-        mockTrackFindMany.mockResolvedValue(candidateSongs);
+        mockTrackFindMany
+            .mockResolvedValueOnce(candidateSongs)
+            .mockResolvedValueOnce([]);
         const randomSpy = jest.spyOn(Math, "random").mockReturnValue(0.5);
 
         await handleGetRandomSongs(buildReq({ size: "10" }), buildRes());
@@ -624,7 +630,9 @@ describe("subsonic core compatibility handlers", () => {
         const tail = ["artist-b", "artist-c", "artist-d", "artist-e"].flatMap(
             (artistId) => [makeSong(artistId, 1), makeSong(artistId, 2)],
         );
-        mockTrackFindMany.mockResolvedValue([...dominant, ...tail]);
+        mockTrackFindMany
+            .mockResolvedValueOnce([...dominant, ...tail])
+            .mockResolvedValueOnce([]);
         const randomSpy = jest.spyOn(Math, "random").mockReturnValue(0.999);
 
         await handleGetRandomSongs(buildReq({ size: "10" }), buildRes());

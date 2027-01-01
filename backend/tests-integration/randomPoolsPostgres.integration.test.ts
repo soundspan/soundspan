@@ -302,7 +302,9 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
         expect(new Set(first).size).toBe(50);
         expect(first).not.toContain("lonely");
         expect(first.some(isLate)).toBe(true);
-        expect((await radio()).sort()).not.toEqual(first.sort());
+        // Two starts can hit the same songs, with a chance of 1 in 3,000.
+        const more = [...(await radio()), ...(await radio())];
+        expect(new Set([...first, ...more]).size).toBeGreaterThan(50);
     });
 
     describe.each(["standard", "enhanced"])("mixes, %s analysis", (mode) => {
