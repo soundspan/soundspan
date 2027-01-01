@@ -182,6 +182,35 @@ assert_template_rejected() {
   fi
 }
 
+# List every claim and Secret in the render with its fate on uninstall, and
+# compare the full list. A new claim fails here until someone decides its fate.
+# Usage: assert_uninstall_policy <render name> <expected lines> [helm args...]
+assert_uninstall_policy() {
+  local render_name="$1"
+  local expected="$2"
+  shift 2
+  local actual
+
+  if ! actual="$(helm template "$RELEASE_NAME" "$CHART_PATH" "$@" | perl -0777 -ne '
+      for my $doc (split /^---$/m, $_) {
+          next unless $doc =~ /^kind: (PersistentVolumeClaim|Secret)$/m;
+          my $kind = $1;
+          my ($metadata) = $doc =~ /^metadata:\n((?:  .*\n)+)/m;
+          my ($name) = $metadata =~ /^  name: (\S+)$/m;
+          my ($annotations) = $metadata =~ /^  annotations:\n((?:    .*\n)+)/m;
+          my $keep = ($annotations // "") =~ /^    helm\.sh\/resource-policy: keep$/m;
+          print "$kind/$name ", ($keep ? "keep" : "delete"), "\n";
+      }' | LC_ALL=C sort)"; then
+    echo "[ERROR] could not list the claims and Secrets (${render_name})" >&2
+    exit 1
+  fi
+  if [[ "$actual" != "$expected" ]]; then
+    echo "[ERROR] unexpected uninstall policy (${render_name})" >&2
+    printf 'expected:\n%s\nactual:\n%s\n' "$expected" "$actual" >&2
+    exit 1
+  fi
+}
+
 assert_oidc_env() {
   local deployment_name="$1"
   local manifest_file="$2"
@@ -1003,6 +1032,40 @@ for deployment in "${RELEASE_NAME}-backend" "${RELEASE_NAME}-backend-worker"; do
       exit 1
     fi
   done
+done
+
+echo "[CHECK] keep user data and the encryption key on uninstall"
+assert_uninstall_policy "AIO with HTTP sidecars" \
+  "PersistentVolumeClaim/${RELEASE_NAME}-data keep
+PersistentVolumeClaim/${RELEASE_NAME}-music keep
+PersistentVolumeClaim/${RELEASE_NAME}-tidal-data delete
+PersistentVolumeClaim/${RELEASE_NAME}-ytmusic-data delete
+Secret/${RELEASE_NAME} keep" \
+  --set tidalSidecar.enabled=true \
+  --set ytmusicStreamer.enabled=true
+assert_uninstall_policy "individual with every workload" \
+  "PersistentVolumeClaim/${RELEASE_NAME}-backend-cache delete
+PersistentVolumeClaim/${RELEASE_NAME}-backend-logs delete
+PersistentVolumeClaim/${RELEASE_NAME}-music keep
+PersistentVolumeClaim/${RELEASE_NAME}-postgresql keep
+PersistentVolumeClaim/${RELEASE_NAME}-tidal-data delete
+PersistentVolumeClaim/${RELEASE_NAME}-ytmusic-data delete
+Secret/${RELEASE_NAME} keep" \
+  --set deploymentMode=individual \
+  --set backendWorker.enabled=true \
+  --set audioAnalyzer.enabled=true \
+  --set vibeProviderDclap.enabled=true \
+  --set tidalSidecar.enabled=true \
+  --set ytmusicStreamer.enabled=true
+for mode in aio individual; do
+  assert_uninstall_policy "${mode} with existing claims and Secret" "" \
+    --set deploymentMode="$mode" \
+    --set secrets.existingSecret=external-secret \
+    --set music.persistence.existingClaim=external-music \
+    --set aio.persistence.data.existingClaim=external-data \
+    --set postgresql.persistence.existingClaim=external-postgresql \
+    --set backend.persistence.cache.existingClaim=external-cache \
+    --set backend.persistence.logs.existingClaim=external-logs
 done
 
 echo "[CHECK] render individual-mode frontend inherits global UID 1000 pod security context"

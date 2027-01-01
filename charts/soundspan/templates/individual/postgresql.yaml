@@ -170,6 +170,8 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ include "soundspan.fullname" . }}-postgresql
+  annotations:
+    helm.sh/resource-policy: keep
   labels:
     {{- include "soundspan.componentLabels" (dict "context" . "component" "postgresql") | nindent 4 }}
 spec:
