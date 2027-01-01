@@ -198,10 +198,12 @@ assert_uninstall_policy() {
           my ($metadata) = $doc =~ /^metadata:\n((?:  .*\n)+)/m;
           my ($name) = $metadata =~ /^  name: (\S+)$/m;
           my ($annotations) = $metadata =~ /^  annotations:\n((?:    .*\n)+)/m;
-          # The last of two annotation blocks wins, so the first one proves nothing.
+          # Fail closed: YAML lets a later key or block replace an earlier one.
+          my $mentions = () = $doc =~ /resource-policy/g;
           my $blocks = () = $metadata =~ /^  annotations:/mg;
-          my $policy = $blocks < 2 && ($annotations // "") =~ /^    (["\x27]?)helm\.sh\/resource-policy\1:\s+(["\x27]?)keep\2$/m ? "keep"
-              : $doc =~ /resource-policy/ ? "unclear" : "delete";
+          my $strict = ($annotations // "") =~ /^    (["\x27]?)helm\.sh\/resource-policy\1:\s+(["\x27]?)keep\2$/m;
+          my $policy = !$mentions ? "delete"
+              : $strict && $mentions == 1 && $blocks == 1 ? "keep" : "unclear";
           print "$kind/$name $policy\n";
       }' | LC_ALL=C sort)"; then
     echo "[ERROR] could not list the claims and Secrets (${render_name})" >&2
