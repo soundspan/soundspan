@@ -272,7 +272,12 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
             ["years", { size: "500", fromYear: "2015", toYear: "2025" }, 500],
             [
                 "a genre and years",
-                { size: "60", genre: "shoegaze", fromYear: "2015", toYear: "2025" },
+                {
+                    size: "60",
+                    genre: "shoegaze",
+                    fromYear: "2015",
+                    toYear: "2025",
+                },
                 60,
             ],
             ["too few matches", { size: "500", genre: "shoegaze" }, 120],
@@ -294,6 +299,12 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
             const pool = await loadScalarRadioCandidatePool();
             expect(pool).toHaveLength(4_000);
             expect(pool.some(({ id }) => isLate(id))).toBe(true);
+            const more = [
+                ...(await loadScalarRadioCandidatePool()),
+                ...(await loadScalarRadioCandidatePool()),
+            ];
+            const reached = new Set([...pool, ...more].map(({ id }) => id));
+            expect(reached.size).toBeGreaterThan(4_000);
 
             const seeds = ["a-00000"];
             const { trackIds } = await buildMultiTrackRadio(
@@ -355,19 +366,22 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
         });
 
         it.each([
-            ...DAILY_MIXES.map(([name, run]) => [name, run, days] as const),
+            ...DAILY_MIXES.map(([name, run]) => [name, run, days, 3] as const),
             ...UNSEEDED_MIXES.map(
-                ([name, run]) => [name, run, days.map(() => days[0])] as const,
+                ([name, run]) =>
+                    [name, run, days.map(() => days[0]), 2] as const,
             ),
         ])(
             "%s draws from the whole library",
-            async (_name, run, mixDays) => {
+            async (_name, run, mixDays, tenthsOfOnePool) => {
                 const songs = await songsOf(run, mixDays);
                 expect(songs.some(isLate)).toBe(true);
                 expect(songs.every(isLate)).toBe(false);
-                // One pool is a narrow part of the key. Ten pools with the
-                // same start would stay within two tenths.
-                expect(await tenthsOfSampleKey(songs)).toBeGreaterThan(2);
+                // Ten pools with the same start would stay in one narrow
+                // part of the key. Rediscover has the widest pool.
+                expect(await tenthsOfSampleKey(songs)).toBeGreaterThan(
+                    tenthsOfOnePool,
+                );
             },
         );
 

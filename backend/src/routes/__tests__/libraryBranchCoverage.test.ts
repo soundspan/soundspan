@@ -759,6 +759,7 @@ describe("library branch coverage focus", () => {
         mockTrackFindMany
             .mockResolvedValueOnce(seedTracks)
             .mockResolvedValueOnce(candidateRows)
+            .mockResolvedValueOnce([]) // The other half of the sampled pool
             .mockResolvedValueOnce([{ id: "artist-fallback-1" }])
             .mockResolvedValueOnce([{ id: "random-fill-1" }])
             .mockResolvedValueOnce([

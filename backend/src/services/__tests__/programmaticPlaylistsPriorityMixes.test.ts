@@ -510,12 +510,14 @@ describe("ProgrammaticPlaylistService priority diversity generators", () => {
 
         (mockPrisma.genre.findMany as jest.Mock).mockResolvedValue([
             { id: "genre-1" },
+            { id: "genre-2" }, // With the same songs
         ]);
         (mockPrisma.track.findMany as jest.Mock).mockResolvedValue(partyTracks);
 
         const mix = await service.generatePartyMix("user-1", "2026-02-13");
         expect(mix).not.toBeNull();
         expect(mix!.trackIds).toHaveLength(20);
+        expect(new Set(mix!.trackIds).size).toBe(20);
 
         const tracksById = new Map(
             partyTracks.map((track) => [track.id, track]),
