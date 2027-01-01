@@ -117,12 +117,27 @@ function buildRes(): Response {
     return {} as Response;
 }
 
+/** A song as the genre lookup reads it. */
+function buildGenreSong(
+    id: string,
+    albumId: string,
+    title: string,
+    lastfmTags: string[],
+) {
+    return {
+        id,
+        albumId,
+        lastfmTags,
+        essentiaGenres: [],
+        album: { title, artistId: `artist-of-${albumId}` },
+    };
+}
+
 describe("subsonic browse compatibility handlers", () => {
     const mockAlbumFindMany = prisma.album.findMany as jest.Mock;
     const mockAlbumFindFirst = prisma.album.findFirst as jest.Mock;
     const mockArtistFindMany = prisma.artist.findMany as jest.Mock;
     const mockArtistFindFirst = prisma.artist.findFirst as jest.Mock;
-    const mockGenreFindMany = prisma.genre.findMany as jest.Mock;
     const mockPlayGroupBy = prisma.play.groupBy as jest.Mock;
     const mockTrackFindMany = prisma.track.findMany as jest.Mock;
     const mockTrackFindFirst = prisma.track.findFirst as jest.Mock;
@@ -310,6 +325,12 @@ describe("subsonic browse compatibility handlers", () => {
     });
 
     it("filters albumList2 by genre with normalized query and pagination", async () => {
+        mockArtistFindMany.mockResolvedValue([]);
+        mockQueryRaw.mockResolvedValue([{ id: "b-1" }, { id: "c-1" }]);
+        mockTrackFindMany.mockResolvedValue([
+            buildGenreSong("c-1", "album-3", "C Album", ["Rock"]),
+            buildGenreSong("b-1", "album-2", "B Album", ["Rock"]),
+        ]);
         mockAlbumFindMany.mockResolvedValue([
             {
                 id: "album-2",
@@ -345,25 +366,8 @@ describe("subsonic browse compatibility handlers", () => {
             expect.objectContaining({
                 where: expect.objectContaining({
                     location: { in: ["LIBRARY", "FEDERATED"] },
-                    tracks: {
-                        some: expect.objectContaining({
-                            removedAt: null,
-                            AND: expect.any(Array),
-                            trackGenres: {
-                                some: {
-                                    genre: {
-                                        name: {
-                                            equals: "rock",
-                                            mode: "insensitive",
-                                        },
-                                    },
-                                },
-                            },
-                        }),
-                    },
+                    id: { in: ["album-2"] },
                 }),
-                take: 1,
-                skip: 0,
             }),
         );
 
@@ -590,15 +594,17 @@ describe("subsonic browse compatibility handlers", () => {
     });
 
     it("returns genre list with song and album counts", async () => {
-        mockGenreFindMany.mockResolvedValue([
-            {
-                name: "rock",
-                trackGenres: [
-                    { track: { albumId: "album-1" } },
-                    { track: { albumId: "album-2" } },
-                    { track: { albumId: "album-1" } },
-                ],
-            },
+        mockQueryRaw.mockResolvedValue([
+            { genre: "rock", label: "rock", local: true, weight: 3 },
+            { genre: "gone", label: "Gone", local: true, weight: 1 },
+        ]);
+        mockArtistFindMany.mockResolvedValue([
+            { id: "artist-of-album-1", genres: ["ROCK"], userGenres: null },
+        ]);
+        mockTrackFindMany.mockResolvedValue([
+            buildGenreSong("1", "album-1", "A", ["Rock", "rock "]),
+            buildGenreSong("2", "album-2", "B", ["ROCK"]),
+            buildGenreSong("3", "album-1", "A", ["_not_found"]),
         ]);
 
         await handleGetGenres(buildReq({}), buildRes());
@@ -607,13 +613,7 @@ describe("subsonic browse compatibility handlers", () => {
             expect.anything(),
             expect.objectContaining({
                 genres: expect.objectContaining({
-                    genre: expect.arrayContaining([
-                        expect.objectContaining({
-                            value: "rock",
-                            songCount: 3,
-                            albumCount: 2,
-                        }),
-                    ]),
+                    genre: [{ value: "rock", songCount: 3, albumCount: 2 }],
                 }),
             }),
             "json",
@@ -622,7 +622,15 @@ describe("subsonic browse compatibility handlers", () => {
     });
 
     it("returns songs for a requested genre", async () => {
-        mockQueryRaw.mockResolvedValue([{ id: "federated-track-1" }]);
+        mockQueryRaw.mockResolvedValue([
+            { id: "federated-track-1" },
+            { id: "punk-rock-track" },
+        ]);
+        mockArtistFindMany.mockResolvedValue([]);
+        mockTrackFindMany.mockResolvedValueOnce([
+            buildGenreSong("federated-track-1", "album-1", "A", ["rock"]),
+            buildGenreSong("punk-rock-track", "album-1", "A", ["punk rock"]),
+        ]);
         mockTrackFindMany.mockResolvedValue([
             {
                 id: "federated-track-1",
@@ -658,8 +666,7 @@ describe("subsonic browse compatibility handlers", () => {
             buildRes(),
         );
 
-        expect(mockQueryRaw).toHaveBeenCalledTimes(1);
-        expect(mockTrackFindMany).toHaveBeenCalledWith(
+        expect(mockTrackFindMany).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 where: {
                     removedAt: null,

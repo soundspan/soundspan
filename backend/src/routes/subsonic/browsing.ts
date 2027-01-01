@@ -32,6 +32,7 @@ import {
     SUBSONIC_ALBUM_LOCATION_WHERE,
     SUBSONIC_MUSIC_FOLDER_ID,
 } from "./shared";
+import { listGenreCounts } from "./genreMembership";
 
 /**
  * Executes handleGetMusicFolders.
@@ -1060,59 +1061,9 @@ export async function handleGetGenres(
     const { format, callback } = getRequestContext(req);
 
     try {
-        const genres = await prisma.genre.findMany({
-            where: {
-                trackGenres: {
-                    some: {
-                        track: {
-                            ...LIBRARY_TRACK_WHERE,
-                            album: {
-                                location: SUBSONIC_ALBUM_LOCATION_WHERE,
-                            },
-                        },
-                    },
-                },
-            },
-            select: {
-                name: true,
-                trackGenres: {
-                    where: {
-                        track: {
-                            ...LIBRARY_TRACK_WHERE,
-                            album: {
-                                location: SUBSONIC_ALBUM_LOCATION_WHERE,
-                            },
-                        },
-                    },
-                    select: {
-                        track: {
-                            select: {
-                                albumId: true,
-                            },
-                        },
-                    },
-                },
-            },
-            orderBy: {
-                name: "asc",
-            },
-        });
-
         sendSubsonicSuccess(
             res,
-            {
-                genres: {
-                    genre: genres.map((genre) => ({
-                        value: genre.name,
-                        songCount: genre.trackGenres.length,
-                        albumCount: new Set(
-                            genre.trackGenres.map(
-                                (entry) => entry.track.albumId,
-                            ),
-                        ).size,
-                    })),
-                },
-            },
+            { genres: { genre: await listGenreCounts() } },
             format,
             callback,
         );

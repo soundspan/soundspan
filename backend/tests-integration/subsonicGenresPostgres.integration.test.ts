@@ -1,0 +1,322 @@
+import express from "express";
+import type { AlbumLocation } from "@prisma/client";
+import type { Client } from "pg";
+import request from "supertest";
+import subsonicRoutes from "../src/routes/subsonic";
+import { lastFmService } from "../src/services/lastfm";
+import { applyArtistEnrichmentFields } from "../src/services/metadata/artistEnrichmentFields";
+import { applyMetadataOverrides } from "../src/services/metadataOverrideActions";
+import { prisma } from "../src/utils/db";
+import { enrichTrackMoodTags } from "../src/workers/trackMoodTags";
+import {
+    applyScaleMigrations,
+    createScaleDatabase,
+    dropScaleDatabase,
+} from "./scaleTestDatabase";
+
+jest.mock("../src/middleware/subsonicAuth", () => ({
+    requireSubsonicAuth: (
+        req: express.Request,
+        _res: express.Response,
+        next: express.NextFunction,
+    ) => {
+        req.user = { id: "listener", username: "listener", role: "user" };
+        next();
+    },
+    subsonicRateLimiter: (
+        _req: express.Request,
+        _res: express.Response,
+        next: express.NextFunction,
+    ) => next(),
+}));
+jest.mock("../src/workers/queues", () => ({}));
+jest.mock("../src/utils/redis", () => ({
+    redisClient: { del: async () => 1 },
+}));
+jest.mock("../src/services/audioStreaming", () => ({}));
+
+const integrationUrl = process.env.INTEGRATION_DATABASE_URL;
+const databaseName = process.env.VIBE_INTEGRATION_DATABASE;
+const describeWithPostgres =
+    integrationUrl && databaseName ? describe : describe.skip;
+const app = express();
+app.use("/rest", subsonicRoutes);
+
+/** More songs than one read of the library returns. */
+const BULK_SONGS = 5_100;
+
+interface AlbumSeed {
+    id: string;
+    songs: number;
+    location?: AlbumLocation;
+    removed?: boolean;
+    /** Library song that the songs of this peer album repeat. */
+    copyOf?: string;
+    isPeer?: boolean;
+}
+
+interface ArtistSeed {
+    /** Genres as the metadata services return them. */
+    found?: string[];
+    /** Genres as an administrator edits them. */
+    edited?: string[];
+    albums: AlbumSeed[];
+}
+
+const ARTISTS: Record<string, ArtistSeed> = {
+    Alpha: {
+        found: ["Hip-Hop", "100% Electronica"],
+        albums: [
+            { id: "alpha-1", songs: 3 },
+            { id: "alpha-2", songs: 2 },
+        ],
+    },
+    Beta: {
+        found: ["Hip-Hop", "日本のロック", "Русский рок"],
+        albums: [{ id: "beta-1", songs: 4 }],
+    },
+    Gamma: {
+        found: ["Lo_Fi"],
+        edited: ["hip-hop ", "ΡΟΚΣ", "Alpha"],
+        albums: [{ id: "gamma-1", songs: 2 }],
+    },
+    Near: {
+        found: ["Trip Hip-Hop", "Lo-Fi", "100x Electronica"],
+        albums: [{ id: "near-1", songs: 1 }],
+    },
+    Hidden: {
+        found: ["Hip-Hop", "Hidden Genre"],
+        albums: [
+            { id: "hidden-discover", songs: 2, location: "DISCOVER" },
+            { id: "hidden-removed", songs: 2, removed: true },
+        ],
+    },
+    Peer: {
+        found: ["Hip-Hop", "Peer Genre"],
+        albums: [
+            {
+                id: "peer-own",
+                songs: 1,
+                location: "FEDERATED",
+                isPeer: true,
+            },
+            {
+                id: "peer-copy",
+                songs: 1,
+                location: "FEDERATED",
+                isPeer: true,
+                copyOf: "alpha-1-1",
+            },
+        ],
+    },
+    Many: {
+        found: ["Bulk"],
+        albums: [{ id: "bulk-1", songs: BULK_SONGS }],
+    },
+};
+
+const EXPECTED_GENRES = [
+    { value: "100% Electronica", songCount: 5, albumCount: 2 },
+    { value: "100x Electronica", songCount: 1, albumCount: 1 },
+    { value: "ambient", songCount: 2, albumCount: 2 },
+    { value: "Bulk", songCount: BULK_SONGS, albumCount: 1 },
+    { value: "Hip-Hop", songCount: 12, albumCount: 5 },
+    { value: "Lo_Fi", songCount: 2, albumCount: 1 },
+    { value: "Lo-Fi", songCount: 1, albumCount: 1 },
+    { value: "Peer Genre", songCount: 1, albumCount: 1 },
+    { value: "Trip Hip-Hop", songCount: 1, albumCount: 1 },
+    { value: "ΡΟΚΣ", songCount: 2, albumCount: 1 },
+    { value: "Русский рок", songCount: 4, albumCount: 1 },
+    { value: "日本のロック", songCount: 4, albumCount: 1 },
+];
+
+async function seedAlbum(artistId: string, album: AlbumSeed): Promise<void> {
+    await prisma.album.create({
+        data: {
+            id: album.id,
+            rgMbid: `${album.id}-mbid`,
+            artistId,
+            title: album.id,
+            primaryType: "Album",
+            location: album.location ?? "LIBRARY",
+        },
+    });
+    await prisma.track.createMany({
+        data: Array.from({ length: album.songs }, (_, index) => ({
+            id: `${album.id}-${index + 1}`,
+            albumId: album.id,
+            title: `${album.id}-${index + 1}`,
+            trackNo: index + 1,
+            duration: 100,
+            fileModified: new Date(0),
+            fileSize: 1_000,
+            removedAt: album.removed ? new Date(0) : null,
+            dedupOfTrackId: album.copyOf,
+            ...(album.isPeer && {
+                origin: "FEDERATED" as const,
+                peerId: "peer",
+                remoteId: `${album.id}-${index + 1}`,
+            }),
+        })),
+    });
+}
+
+async function seedArtist(name: string, seed: ArtistSeed): Promise<void> {
+    await prisma.artist.create({
+        data: {
+            id: name,
+            mbid: `${name}-mbid`,
+            name,
+            normalizedName: name.toLowerCase(),
+        },
+    });
+    for (const album of seed.albums) await seedAlbum(name, album);
+    await applyArtistEnrichmentFields(name, {
+        confidence: 1,
+        genres: seed.found,
+    });
+    if (!seed.edited) return;
+    await applyMetadataOverrides(
+        { type: "artist", id: name },
+        { genres: seed.edited },
+        { genres: { target: "userGenres" } },
+    );
+}
+
+/** Store the tags of one song the way the enrichment worker does. */
+async function tagSong(id: string, tags: string[]): Promise<void> {
+    jest.spyOn(lastFmService, "getTrackInfo").mockResolvedValueOnce({
+        toptags: { tag: tags.map((name) => ({ name })) },
+    });
+    const track = await prisma.track.findUniqueOrThrow({
+        where: { id },
+        include: {
+            album: { include: { artist: { select: { name: true } } } },
+        },
+    });
+    await enrichTrackMoodTags(track);
+}
+
+async function seedLibrary(): Promise<void> {
+    await prisma.user.create({
+        data: { id: "listener", username: "listener" },
+    });
+    await prisma.federationPeer.create({
+        data: {
+            id: "peer",
+            name: "Peer",
+            direction: "CONSUMER",
+            createdById: "listener",
+        },
+    });
+    for (const [name, seed] of Object.entries(ARTISTS)) {
+        await seedArtist(name, seed);
+    }
+    await tagSong("alpha-1-1", ["Ambient"]);
+    await tagSong("near-1-1", ["Ambient"]);
+    await tagSong("alpha-1-2", ["no mood at all"]);
+}
+
+async function callRest(method: string, query: Record<string, unknown> = {}) {
+    const response = await request(app)
+        .get(`/rest/${method}`)
+        .query({ f: "json", ...query })
+        .expect(200);
+    const body = response.body["subsonic-response"];
+    expect(body.status).toBe("ok");
+    return body;
+}
+
+async function songPage(genre: string, count: number, offset: number) {
+    const body = await callRest("getSongsByGenre", { genre, count, offset });
+    return body.songsByGenre.song.map((song: { id: string }) => song.id);
+}
+
+async function albumPage(genre: string, size: number, offset: number) {
+    const query = { type: "byGenre", genre, size, offset };
+    const { albumList2 } = await callRest("getAlbumList2", query);
+    return albumList2.album.map((album: { id: string }) => album.id);
+}
+
+/** Follow the pages to the first empty one. */
+async function readAll(
+    page: (size: number, offset: number) => Promise<string[]>,
+    size: number,
+): Promise<string[]> {
+    const found: string[] = [];
+    for (;;) {
+        const ids = await page(size, found.length);
+        if (ids.length === 0) return found;
+        found.push(...ids);
+    }
+}
+
+describeWithPostgres("Subsonic genres", () => {
+    let admin: Client | undefined;
+    beforeAll(async () => {
+        const url = process.env.DATABASE_URL;
+        if (!integrationUrl || !databaseName || !url)
+            throw new Error("Missing PostgreSQL integration environment");
+        admin = await createScaleDatabase(integrationUrl, databaseName);
+        await applyScaleMigrations(url);
+        await seedLibrary();
+    });
+    afterAll(async () => {
+        await prisma.$disconnect();
+        if (admin && databaseName) await dropScaleDatabase(admin, databaseName);
+    });
+
+    it("lists the stored genres of visible songs with their counts", async () => {
+        const { genres } = await callRest("getGenres");
+
+        expect(genres.genre).toHaveLength(EXPECTED_GENRES.length);
+        expect(genres.genre).toEqual(expect.arrayContaining(EXPECTED_GENRES));
+    });
+
+    it.each(EXPECTED_GENRES)(
+        "pages through the songs and albums of $value once each",
+        async ({ value, songCount, albumCount }) => {
+            const songs = await readAll(
+                (size, offset) => songPage(value, size, offset),
+                songCount > 100 ? 500 : 2,
+            );
+            const albums = await readAll(
+                (size, offset) => albumPage(value, size, offset),
+                2,
+            );
+
+            expect(songs).toHaveLength(songCount);
+            expect(new Set(songs).size).toBe(songCount);
+            expect(albums).toHaveLength(albumCount);
+            expect(new Set(albums).size).toBe(albumCount);
+        },
+    );
+
+    it("finds a genre in any case and with spaces around it", async () => {
+        const songs = await songPage("Hip-Hop", 50, 0);
+
+        expect(await songPage(" hIP-hop ", 50, 0)).toEqual(songs);
+        expect(await albumPage("HIP-HOP", 50, 0)).toEqual([
+            "al-alpha-1",
+            "al-alpha-2",
+            "al-beta-1",
+            "al-gamma-1",
+            "al-peer-own",
+        ]);
+        expect(await albumPage("РУССКИЙ РОК", 50, 0)).toEqual(["al-beta-1"]);
+    });
+
+    it.each(["100_ Electronica", "%", "Lo%Fi", "Hip", "_no_mood_tags", "\\"])(
+        "does not read %s as a pattern, a part or a mark",
+        async (genre) => {
+            expect(await songPage(genre, 50, 0)).toEqual([]);
+            expect(await albumPage(genre, 50, 0)).toEqual([]);
+        },
+    );
+
+    it("leaves out hidden songs and copies", async () => {
+        expect(await songPage("Hidden Genre", 50, 0)).toEqual([]);
+        expect(await albumPage("Hidden Genre", 50, 0)).toEqual([]);
+        expect(await songPage("Peer Genre", 50, 0)).toEqual(["tr-peer-own-1"]);
+    });
+});

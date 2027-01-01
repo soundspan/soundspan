@@ -31,7 +31,10 @@ import {
     type AlbumListRecord,
     type SongEnrichment,
 } from "./shared";
-import { loadSongsByGenrePageIds } from "./genreSongPaging";
+import {
+    loadAlbumsByGenrePageIds,
+    loadSongsByGenrePageIds,
+} from "./genreSongPaging";
 
 /** Loads the visible albums of one page and keeps the order of the IDs. */
 async function loadAlbumListPage(
@@ -170,6 +173,24 @@ async function handleGetAlbumListLike(
                     offset + size,
                 ),
             );
+        } else if (type === "byGenre") {
+            const genre =
+                typeof req.query.genre === "string"
+                    ? req.query.genre.trim()
+                    : "";
+            if (!genre) {
+                sendSubsonicError(
+                    res,
+                    SubsonicErrorCode.MISSING_PARAMETER,
+                    "Required parameter 'genre' is missing",
+                    format,
+                    callback,
+                );
+                return;
+            }
+            albums = await loadAlbumListPage(
+                await loadAlbumsByGenrePageIds(genre, size, offset),
+            );
         } else {
             const where: Prisma.AlbumWhereInput = {
                 ...LIBRARY_ALBUM_WHERE,
@@ -214,37 +235,6 @@ async function handleGetAlbumListLike(
                     { title: "asc" },
                     { id: "asc" },
                 ];
-            } else if (type === "byGenre") {
-                const genre =
-                    typeof req.query.genre === "string"
-                        ? req.query.genre.trim()
-                        : "";
-                if (!genre) {
-                    sendSubsonicError(
-                        res,
-                        SubsonicErrorCode.MISSING_PARAMETER,
-                        "Required parameter 'genre' is missing",
-                        format,
-                        callback,
-                    );
-                    return;
-                }
-
-                where.tracks = {
-                    some: {
-                        ...LIBRARY_TRACK_WHERE,
-                        trackGenres: {
-                            some: {
-                                genre: {
-                                    name: {
-                                        equals: genre,
-                                        mode: "insensitive",
-                                    },
-                                },
-                            },
-                        },
-                    },
-                };
             }
 
             albums = await prisma.album.findMany({

@@ -3,10 +3,6 @@ import { updateMultipleArtistCounts } from "../src/services/artistCountsService"
 import { prisma } from "../src/utils/db";
 import { LIBRARY_ALBUM_WHERE } from "../src/routes/subsonic/shared";
 import {
-    buildSongsByGenreWhere,
-    loadSongsByGenrePageIds,
-} from "../src/routes/subsonic/genreSongPaging";
-import {
     applyScaleMigrations,
     createScaleDatabase,
     dropScaleDatabase,
@@ -101,26 +97,6 @@ async function seedFixtureTracks(): Promise<void> {
     ]);
 }
 
-async function seedFixtureGenres(): Promise<void> {
-    const [rock, jazz, wildcard] = await Promise.all([
-        prisma.genre.create({ data: { name: "Rock" } }),
-        prisma.genre.create({ data: { name: "Jazz" } }),
-        prisma.genre.create({ data: { name: "100% Electronica" } }),
-    ]);
-    await prisma.trackGenre.createMany({
-        data: [
-            ...ROCK_TRACK_IDS.map((trackId) => ({
-                trackId,
-                genreId: rock.id,
-            })),
-            { trackId: "subsonic-removed-track", genreId: rock.id },
-            { trackId: "subsonic-discover-rock", genreId: rock.id },
-            { trackId: "subsonic-jazz-track", genreId: jazz.id },
-            { trackId: "subsonic-jazz-track", genreId: wildcard.id },
-        ],
-    });
-}
-
 async function seedFixture(): Promise<void> {
     await Promise.all(ARTIST_IDS.map(seedArtist));
     await Promise.all([
@@ -129,7 +105,6 @@ async function seedFixture(): Promise<void> {
         seedDiscoverAlbum(),
     ]);
     await seedFixtureTracks();
-    await seedFixtureGenres();
 }
 
 describeWithPostgres("Subsonic browse PostgreSQL behavior", () => {
@@ -166,50 +141,5 @@ describeWithPostgres("Subsonic browse PostgreSQL behavior", () => {
 
         expect(countsDerived).toEqual(predicateDerived);
         expect(countsDerived).toEqual([{ id: ARTIST_IDS[0] }]);
-    });
-
-    it("partitions SQL pages into the same exhaustive membership as Prisma", async () => {
-        const prismaIds = (
-            await prisma.track.findMany({
-                where: buildSongsByGenreWhere("rOcK"),
-                select: { id: true },
-            })
-        ).map(({ id }) => id);
-        const dayKey = "2026-08-25";
-        const pages = await Promise.all(
-            [0, 3, 6].map((offset) =>
-                loadSongsByGenrePageIds("rOcK", dayKey, 3, offset),
-            ),
-        );
-        const repeated = await loadSongsByGenrePageIds("rOcK", dayKey, 9, 0);
-        const flattened = pages.flat();
-
-        expect(new Set(flattened).size).toBe(flattened.length);
-        expect([...flattened].sort()).toEqual([...prismaIds].sort());
-        expect(repeated).toEqual(flattened);
-    });
-
-    it("treats SQL-wildcard characters in genre names as literals", async () => {
-        const dayKey = "2026-08-25";
-        const literal = await loadSongsByGenrePageIds(
-            "100% electronica",
-            dayKey,
-            10,
-            0,
-        );
-        const prismaIds = (
-            await prisma.track.findMany({
-                where: buildSongsByGenreWhere("100% electronica"),
-                select: { id: true },
-            })
-        ).map(({ id }) => id);
-
-        expect([...literal].sort()).toEqual([...prismaIds].sort());
-        expect(literal).toEqual(["subsonic-jazz-track"]);
-        // Underscore is the single-character SQL wildcard: "100_ Electronica"
-        // must NOT match "100% Electronica".
-        expect(
-            await loadSongsByGenrePageIds("100_ Electronica", dayKey, 10, 0),
-        ).toEqual([]);
     });
 });
