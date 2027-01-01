@@ -985,6 +985,31 @@ test("a failed poll retries and restores the listener’s next valid server queu
         );
 });
 
+test("a poll that turns shuffle on drops the order from before shuffle was off", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    await player.open("one");
+    // Edits with shuffle off do not keep the old order up to date.
+    await act(async () => {
+        const { state } = player.read();
+        state.setQueue([older, track]);
+        state.setShuffleIndices([1, 0]);
+    });
+    api.getPlaybackState.mock.mockImplementation(async () => ({
+        ...server,
+        isShuffle: true,
+        updatedAt: "2099-01-01T00:00:00Z",
+    }));
+    await act(async () => {
+        t.mock.timers.tick(8000);
+        t.mock.timers.tick(30000);
+    });
+
+    const { state } = player.read();
+    assert.equal(state.currentTrack?.id, track.id);
+    assert.equal(state.isShuffle, true);
+    assert.deepEqual(state.shuffleIndices, []);
+});
+
 test("a slow startup cannot restart the listener's newer paused selection", async () => {
     const response = Promise.withResolvers<
         typeof server & { isPlaying: boolean }
