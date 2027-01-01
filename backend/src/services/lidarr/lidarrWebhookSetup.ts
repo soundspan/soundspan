@@ -248,7 +248,7 @@ async function sendWebhook(target: WebhookTarget): Promise<void> {
     log.debug(existing ? "Webhook updated" : "Webhook created");
     if (target.secret && dropsHeaders(saved)) {
         log.warn(
-            "This Lidarr version cannot send the webhook secret, so its calls are rejected. Update Lidarr to 2.9.4 or later, then save the Lidarr settings again.",
+            "This Lidarr version cannot send the webhook secret, so its calls are rejected. Update Lidarr to 2.9.4 or later, then save the admin settings without other changes.",
         );
     }
 }
@@ -283,7 +283,7 @@ let lastSetup: Promise<void> = Promise.resolve();
 export async function setUpLidarrWebhook(): Promise<void> {
     lastSetup = lastSetup.then(syncWebhook).catch((error: unknown) => {
         log.error(
-            "Webhook setup failed. Check that Lidarr is 2.9.4 or later and can reach SOUNDSPAN_CALLBACK_URL, then save the Lidarr settings again.",
+            "Webhook setup failed. Check that Lidarr is 2.9.4 or later and can reach SOUNDSPAN_CALLBACK_URL, then save the admin settings without other changes.",
             failureDetails(error),
         );
     });

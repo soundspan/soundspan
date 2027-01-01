@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useAuth } from "@/lib/auth-context";
 import { createFrontendLogger } from "@/lib/logger";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { RestartModal } from "@/components/ui/RestartModal";
 import { useSystemSettings } from "@/features/settings/hooks/useSystemSettings";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
@@ -168,6 +169,7 @@ export default function AdminPage() {
     const router = useRouter();
     const [isSaving, setIsSaving] = useState(false);
     const [showRestartModal, setShowRestartModal] = useState(false);
+    const [confirmsSwitchOff, setConfirmsSwitchOff] = useState(false);
     const [testingServices, setTestingServices] = useState<
         Record<string, boolean>
     >({});
@@ -191,6 +193,7 @@ export default function AdminPage() {
         changedServices,
         updateSystemSettings,
         saveSystemSettings,
+        turnsAudiobookshelfOff,
         testService,
         loadError: systemSettingsLoadError,
         loadSystemSettings,
@@ -228,8 +231,7 @@ export default function AdminPage() {
         saveStatus.setLoading();
 
         try {
-            const changedSystemServices =
-                (await saveSystemSettings(systemSettings)) || [];
+            const changedSystemServices = await saveSystemSettings();
             setIsSaving(false);
             saveStatus.setSuccess("Saved");
             if (changedSystemServices.length > 0) {
@@ -243,6 +245,11 @@ export default function AdminPage() {
             saveStatus.setError("Failed to save");
         }
     }, [systemSettings, saveSystemSettings, saveStatus]);
+
+    const handleSaveClick = () => {
+        if (turnsAudiobookshelfOff()) setConfirmsSwitchOff(true);
+        else void handleSaveAll();
+    };
 
     const handleTestService = useCallback(
         async (service: string) => {
@@ -377,7 +384,7 @@ export default function AdminPage() {
                 <div className="sticky bottom-0 pt-8 pb-8">
                     <div className="relative">
                         <button
-                            onClick={handleSaveAll}
+                            onClick={handleSaveClick}
                             disabled={isSaving}
                             className="w-full bg-white text-black font-semibold py-3 px-4 rounded-full
                                 hover:scale-[1.02] active:scale-[0.98] transition-transform
@@ -391,6 +398,15 @@ export default function AdminPage() {
                     </div>
                 </div>
             </SettingsLayout>
+
+            <ConfirmDialog
+                isOpen={confirmsSwitchOff}
+                onClose={() => setConfirmsSwitchOff(false)}
+                onConfirm={() => void handleSaveAll()}
+                title="Turn Audiobookshelf off?"
+                message="This save deletes the audiobook progress of every user in the audiobooks of this server. Turning Audiobookshelf on again does not bring it back. Progress in audiobooks of linked servers stays."
+                confirmText="Turn off and delete"
+            />
 
             <RestartModal
                 isOpen={showRestartModal}

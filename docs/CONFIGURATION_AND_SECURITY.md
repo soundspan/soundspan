@@ -286,6 +286,19 @@ treat a linked peer as trusted and limit admin access accordingly.
     - The page at `/api/docs` loads the description from `/api/docs.json` with the token of the web app in the same browser. Sign in to the web app first. Then open the page at the address of the web app, including the port. The frontend forwards `/api` to the backend, so this also works when the API has its own address. Without a sign-in, the page opens but shows only a request to sign in.
     - At the separate address of an API or at the port of the backend, the page cannot use the sign-in of the web app. Use the address of the web app, or request `/api/docs.json` with an API key.
 
+## Saving the admin settings
+
+`Save` on the Admin page sends only the settings that you changed on that page. All other settings keep their stored value, also when another administrator changed them after you opened the page.
+
+- Settings that only work together are sent together: server and key for Lidarr; server, key and progress user for Audiobookshelf; name and password for Soulseek; client ID and secret for YouTube Music; download source and fallback.
+- While the page shows no key or password, only the field that you changed is sent. The server and key can then come from environment variables and stay in use.
+- When your change leaves exactly one download service that is set up, this service becomes the download source in the same save.
+- A setting that you change and change back counts as unchanged. The exception is a setting of a failed save that the server can have stored. The next save sends it again.
+- If you and another administrator change the same setting, the later save wins.
+- A save without any change changes no setting of the page. It sets up the [Lidarr webhook](INTEGRATIONS.md#the-webhook) again if Lidarr is enabled and its server and API key are stored on the page. A key that comes only from the environment is not enough.
+
+With [`.env` synchronization](ENVIRONMENT_VARIABLES.md), a save changes only the entries of the settings that it contains. It also removes obsolete Soulseek and Mullvad entries, and with `SECRETS_DB_ONLY=true` the integration keys.
+
 ## Optional VPN Notes
 
 soundspan has no VPN client. To send Soulseek traffic through a VPN, route the

@@ -177,8 +177,8 @@ type SystemSettingsSecret =
 type EffectiveSecret = (field: SystemSettingsSecret) => string | null;
 
 // Encrypt sensitive fields. Secret semantics: non-empty string → encrypt and
-// store; empty string → no change (the settings form round-trips every field,
-// so "" must never overwrite a stored secret); null → explicit clear. Driven by
+// store; empty string → no change (a client can send back every field it got, so
+// "" must never overwrite a stored secret); null → explicit clear. Driven by
 // the canonical encrypted-columns list so new secrets can't miss the guard.
 function encryptSecrets(data: SystemSettingsUpdate) {
     const encryptedData: any = { ...data };
@@ -215,8 +215,8 @@ async function retryLastFmKey(apiKey: string) {
 }
 
 /**
- * Whether a save turns Audiobookshelf off. The settings page sends every
- * setting on each save, so an unchanged "off" must not count.
+ * Whether a save turns Audiobookshelf off. A client can send settings that it
+ * did not change, so an unchanged "off" must not count.
  */
 async function turnsAudiobookshelfOff(
     data: SystemSettingsUpdate,
@@ -284,7 +284,7 @@ function passwordChanged({ soulseekPassword }: SystemSettingsUpdate) {
     return soulseekPassword !== undefined && soulseekPassword !== "";
 }
 
-// An API client can send one Lidarr field alone. "" means no change. The setup
+// A save can contain one Lidarr field alone. "" means no change. The setup
 // itself skips a Lidarr that is off or not complete.
 function affectsLidarrWebhook(data: SystemSettingsUpdate): boolean {
     return [
@@ -386,7 +386,7 @@ router.get("/", async (req, res) => {
         // Use safeDecrypt to handle corrupted encrypted values gracefully.
         // TIDAL tokens are never sent to the client — only a connection
         // flag; the tokens live solely server-side (see /tidal-auth flow).
-        // The webhook secret stays out too: the form sends back what it got,
+        // The webhook secret stays out too: a client can send back what it got,
         // and an old null would clear a secret that a later save created.
         const {
             tidalAccessToken: storedTidalAccessToken,
@@ -434,11 +434,14 @@ router.get("/", async (req, res) => {
  *             type: object
  *             description: >
  *               Partial settings update, including the federation display
- *               name. Non-empty secrets replace stored values, empty secrets
- *               remain unchanged, and null clears them. TIDAL credentials are
+ *               name. A missing setting keeps its value. An empty object
+ *               only sets up the Lidarr webhook again when Lidarr is
+ *               enabled. Non-empty secrets replace stored values, empty
+ *               secrets remain unchanged, and null clears them. TIDAL
+ *               credentials are
  *               managed only through the TIDAL authentication endpoints.
  *             properties:
- *               lidarrWebhookSecret: { type: string, nullable: true, writeOnly: true, description: Secret that Lidarr sends as x-webhook-secret. A save with Lidarr enabled creates one when none is stored }
+ *               lidarrWebhookSecret: { type: string, nullable: true, writeOnly: true, description: Secret that Lidarr sends as x-webhook-secret. With Lidarr enabled, a save of a Lidarr setting or an empty save creates one when none is stored }
  *               federationInstanceName: { type: string, nullable: true, maxLength: 100, description: Empty or whitespace-only values clear the name }
  *               audiobookshelfProgressUserId: { type: string, nullable: true, description: User who owns the Audiobookshelf API key. Only their audiobook progress is sent to Audiobookshelf. Null sends none. An unknown user is refused }
  *               tidalStreamingUseInstanceAccount: { type: boolean, description: Let all users stream with the TIDAL download account }
@@ -518,7 +521,10 @@ router.post("/", async (req, res) => {
 
         await syncEnvironmentFile(data, effectiveSecret);
 
-        if (affectsLidarrWebhook(data)) await setUpLidarrWebhook();
+        // A save without any setting is how an admin repairs the webhook.
+        const isEmptySave = Object.keys(req.body).length === 0;
+        if (isEmptySave || affectsLidarrWebhook(data))
+            await setUpLidarrWebhook();
 
         res.json({
             success: true,

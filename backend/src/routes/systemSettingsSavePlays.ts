@@ -15,7 +15,7 @@ type SavePlaysUpdate = {
 
 /**
  * Name the acting admin as the owner of automatic song downloads when this
- * save turns a provider on. The settings form sends every field on each save,
+ * save turns a provider on. A client can send settings that it did not change,
  * so an already enabled provider keeps its owner.
  */
 export async function savePlaysOwnerUpdate(

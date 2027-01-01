@@ -112,6 +112,20 @@ test("getSourceOptions falls back to soulseek when nothing is configured", () =>
     ]);
 });
 
+test("getSourceOptions shows a stored source that is not set up", () => {
+    const configured = { ...none, lidarr: true };
+    assert.deepEqual(getSourceOptions(configured, "soulseek"), [
+        { value: "soulseek", label: "Soulseek (Per-track) (not set up)" },
+        { value: "lidarr", label: "Lidarr (Full albums)" },
+    ]);
+    assert.deepEqual(getSourceOptions(none, "lidarr"), [
+        { value: "lidarr", label: "Lidarr (Full albums)" },
+    ]);
+    assert.deepEqual(getSourceOptions(configured, "lidarr"), [
+        { value: "lidarr", label: "Lidarr (Full albums)" },
+    ]);
+});
+
 test("getFallbackOptions always starts with Skip", () => {
     assert.deepEqual(getFallbackOptions(none, "soulseek"), [
         { value: "none", label: "Skip" },

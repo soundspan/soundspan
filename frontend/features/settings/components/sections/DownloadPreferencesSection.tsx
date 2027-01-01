@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
 import { SettingsSection, SettingsRow, SettingsSelect } from "../ui";
 import { DownloadFallback, DownloadSource, SystemSettings } from "../../types";
 import {
@@ -8,7 +7,6 @@ import {
     getConfiguredSources,
     getFallbackOptions,
     getSourceOptions,
-    pickAutoSource,
 } from "./downloadSourceConfig";
 
 interface DownloadPreferencesSectionProps {
@@ -26,14 +24,6 @@ export function DownloadPreferencesSection({
     const configured = getConfiguredSources(settings);
     const configuredCount = countConfiguredSources(configured);
     const isDisabled = configuredCount === 0;
-    const autoSource = pickAutoSource(configured);
-
-    // Auto-select the only configured service as the download source
-    useEffect(() => {
-        if (autoSource !== null && settings.downloadSource !== autoSource) {
-            onUpdate({ downloadSource: autoSource });
-        }
-    }, [autoSource, settings.downloadSource, onUpdate]);
 
     return (
         <SettingsSection
@@ -57,7 +47,10 @@ export function DownloadPreferencesSection({
                             primaryFailureFallback: "none",
                         })
                     }
-                    options={getSourceOptions(configured)}
+                    options={getSourceOptions(
+                        configured,
+                        settings.downloadSource,
+                    )}
                     disabled={isDisabled}
                 />
             </SettingsRow>

@@ -83,18 +83,31 @@ export function pickAutoSource(
 
 /**
  * Builds the primary-source dropdown options from configured services.
- * Falls back to a lone Soulseek entry when nothing is configured so the
- * disabled select still renders a stable value.
+ * Falls back to the stored source, or Soulseek, when nothing is configured so
+ * the disabled select still renders a stable value. A stored source that is not
+ * configured stays visible, because downloads still try to use it.
  */
 export function getSourceOptions(
     configured: ConfiguredSources,
+    current?: DownloadSource,
 ): SourceOption[] {
     const options = SOURCE_LABELS.filter((s) => configured[s.value]).map(
         ({ value, label }) => ({ value, label }),
     );
     if (options.length === 0) {
-        return [{ value: "soulseek", label: "Soulseek (Per-track)" }];
+        const { value, label } =
+            SOURCE_LABELS.find((source) => source.value === current) ??
+            SOURCE_LABELS[0];
+        return [{ value, label }];
     }
+    const unusable = SOURCE_LABELS.find(
+        ({ value }) => value === current && !configured[value],
+    );
+    if (unusable)
+        return [
+            { value: unusable.value, label: `${unusable.label} (not set up)` },
+            ...options,
+        ];
     return options;
 }
 

@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { api } from "@/lib/api";
+import { hasApiErrorStatus } from "@/lib/api/core";
 import {
     useForgetCatalogResults,
     useRefreshProviderStatus,
@@ -8,6 +9,14 @@ import { useRefreshTidalStatus } from "@/hooks/useTidalStatus";
 import { useAuth } from "@/lib/auth-context";
 import { createFrontendLogger } from "@/lib/logger";
 import { SystemSettings } from "../types";
+import {
+    buildForm,
+    differs,
+    editsAfterSave,
+    settingsToSend,
+    storedBySignIn,
+    type SettingKey,
+} from "./settingsChanges";
 import { shouldRetryFailedSettingsLoad } from "./settingsHydration";
 
 const logger = createFrontendLogger("Settings.useSystemSettings");
@@ -61,52 +70,40 @@ const defaultSystemSettings: SystemSettings = {
     showVersion: false,
 };
 
-/**
- * Groups of settings that a save sends only after this admin edited one of
- * them. An older form must not turn sharing on again after another admin turned
- * it off. It must not pair an old Audiobookshelf key with a new user either.
- * The Audiobookshelf switch is its own group: turning it off deletes audiobook
- * progress, and a switch must not bring back an old server, key or user.
- */
-const SENT_WHEN_EDITED = {
-    tidalSharing: ["tidalStreamingUseInstanceAccount"],
-    audiobookshelfSwitch: ["audiobookshelfEnabled"],
-    audiobookshelfAccount: [
-        "audiobookshelfUrl",
-        "audiobookshelfApiKey",
-        "audiobookshelfProgressUserId",
+/** Services that the restart notice names after a change of these settings. */
+const RESTARTED_SERVICES: readonly [string, readonly SettingKey[]][] = [
+    ["Lidarr", ["lidarrEnabled", "lidarrUrl", "lidarrApiKey"]],
+    ["Soulseek", ["soulseekUsername", "soulseekPassword"]],
+    [
+        "Audiobookshelf",
+        ["audiobookshelfEnabled", "audiobookshelfUrl", "audiobookshelfApiKey"],
     ],
-} as const satisfies Record<string, readonly (keyof SystemSettings)[]>;
-type GuardedGroup = keyof typeof SENT_WHEN_EDITED;
-type EditedSettings = ReadonlySet<keyof SystemSettings>;
-const GUARDED_GROUPS = Object.keys(SENT_WHEN_EDITED) as GuardedGroup[];
+    ["TIDAL", ["tidalEnabled"]],
+];
 
-/**
- * An edit sends its whole group. Without a key in the form there is no account
- * to keep together: the server and key can come from the environment, and the
- * unedited fields would replace them in a synchronized .env file.
- */
-function sendsWholeGroup(
-    group: GuardedGroup,
-    settings: SystemSettings,
-    edited: EditedSettings,
-): boolean {
-    if (group === "audiobookshelfAccount" && !settings.audiobookshelfApiKey)
-        return false;
-    return SENT_WHEN_EDITED[group].some((key) => edited.has(key));
+/** Turn null into an empty string for the text fields of the page. */
+function sanitizeSettings(settings: Record<string, unknown>): SystemSettings {
+    const sanitized = Object.entries(settings).map(([key, value]) => {
+        const isText =
+            typeof defaultSystemSettings[key as SettingKey] === "string";
+        return [key, value === null && isText ? "" : value];
+    });
+    return Object.fromEntries(sanitized) as SystemSettings;
 }
 
-function withoutUnedited(
-    settings: SystemSettings,
-    edited: EditedSettings,
-): Partial<SystemSettings> {
-    const sent: Partial<SystemSettings> = { ...settings };
-    for (const group of GUARDED_GROUPS) {
-        if (sendsWholeGroup(group, settings, edited)) continue;
-        for (const key of SENT_WHEN_EDITED[group])
-            if (!edited.has(key)) delete sent[key];
-    }
-    return sent;
+/** Read the stored settings, and the cache size of this user. */
+async function fetchSettings(): Promise<SystemSettings> {
+    const [system, { maxCacheSizeMb }] = await Promise.all([
+        api.getSystemSettings(),
+        api.getSettings(),
+    ]);
+    return { ...sanitizeSettings(system), maxCacheSizeMb };
+}
+
+/** The stored settings that the page knows, and the edits of this admin. */
+interface SettingsDraft {
+    saved: SystemSettings;
+    edits: Partial<SystemSettings>;
 }
 
 /**
@@ -120,18 +117,18 @@ export function useSystemSettings() {
     // Initialize as null — settings are only valid once loaded from the DB.
     // This prevents stale frontend defaults from being saved over real values
     // if the API call fails.
-    const [systemSettings, setSystemSettings] = useState<SystemSettings | null>(
-        null,
+    const [draft, setDraft] = useState<SettingsDraft | null>(null);
+    const systemSettings = useMemo(
+        () => draft && buildForm(draft.saved, draft.edits),
+        [draft],
     );
     const [isLoading, setIsLoading] = useState(true);
     const [isSaving, setIsSaving] = useState(false);
     const [changedServices, setChangedServices] = useState<string[]>([]);
-    const [originalSettings, setOriginalSettings] =
-        useState<SystemSettings | null>(null);
     const [loadError, setLoadError] = useState(false);
     const lastLoadAttemptAtRef = useRef(0);
-    // Edited settings that no save has sent successfully yet.
-    const unsentEditsRef = useRef(new Set<keyof SystemSettings>());
+    // Settings that a failed request can have stored.
+    const unclearRef = useRef(new Set<SettingKey>());
 
     const isAdmin = user?.role === "admin";
 
@@ -143,40 +140,9 @@ export function useSystemSettings() {
                 if (!isBackground) {
                     setIsLoading(true);
                 }
-                const [sysData, userData] = await Promise.all([
-                    api.getSystemSettings(),
-                    api.getSettings(),
-                ]);
-
-                // Sanitize null values to empty strings for controlled inputs
-                const sanitizeSettings = (
-                    settings: Record<string, unknown>,
-                ): SystemSettings => {
-                    const sanitized: Record<string, unknown> = {};
-                    for (const key in settings) {
-                        const value = settings[key];
-                        // Convert null to empty string for string fields
-                        if (
-                            value === null &&
-                            typeof defaultSystemSettings[
-                                key as keyof SystemSettings
-                            ] === "string"
-                        ) {
-                            sanitized[key] = "";
-                        } else {
-                            sanitized[key] = value;
-                        }
-                    }
-                    return sanitized as unknown as SystemSettings;
-                };
-
-                const combinedSettings = {
-                    ...sanitizeSettings(sysData),
-                    maxCacheSizeMb: userData.maxCacheSizeMb,
-                };
-
-                setSystemSettings(combinedSettings);
-                setOriginalSettings(combinedSettings);
+                const saved = await fetchSettings();
+                setDraft({ saved, edits: {} });
+                unclearRef.current.clear();
                 setLoadError(false);
             } catch (error) {
                 logger.error("Failed to load system settings", { error });
@@ -228,13 +194,92 @@ export function useSystemSettings() {
         };
     }, [isAuthenticated, isAdmin, loadError, loadSystemSettings]);
 
-    const saveSystemSettings = async (
-        settingsToSave: SystemSettings,
-        _showToast = false,
+    /** Drop what the browser knows about a provider that this save changed. */
+    const refreshChangedProviders = (changes: Partial<SystemSettings>) => {
+        if (
+            "tidalStreamingUseInstanceAccount" in changes ||
+            "tidalEnabled" in changes ||
+            // Another country has another catalog.
+            "tidalCountryCode" in changes
+        )
+            refreshTidalStatus();
+        if ("ytMusicEnabled" in changes) refreshYouTubeStatus();
+        if ("lastfmApiKey" in changes) forgetCatalogResults();
+    };
+
+    const storeSaved = (saved: Partial<SystemSettings>) =>
+        setDraft(
+            (current) =>
+                current && {
+                    ...current,
+                    saved: { ...current.saved, ...saved },
+                },
+        );
+
+    /** Note what a failed request can have stored. A refused one (400) stored nothing. */
+    const noteFailure = (
+        error: unknown,
+        saved: SystemSettings,
+        sent: Partial<SystemSettings>,
     ) => {
+        if (hasApiErrorStatus(error, 400)) return;
+        for (const key of Object.keys(sent) as SettingKey[])
+            if (sent[key] !== saved[key]) unclearRef.current.add(key);
+    };
+
+    /**
+     * Send the changes. The cache size belongs to this user and has its own
+     * route. It goes first, so that its failure leaves the server settings
+     * untouched. A save without any change still reaches the server, because
+     * it repairs the Lidarr webhook.
+     */
+    const sendChanges = async (
+        saved: SystemSettings,
+        { maxCacheSizeMb, ...system }: Partial<SystemSettings>,
+    ) => {
+        const hasCacheSize = maxCacheSizeMb !== undefined;
+        if (hasCacheSize) {
+            await api.updateSettings({ maxCacheSizeMb }).catch((error) => {
+                noteFailure(error, saved, { maxCacheSizeMb });
+                throw error;
+            });
+            unclearRef.current.delete("maxCacheSizeMb");
+            storeSaved({ maxCacheSizeMb });
+        }
+        if (hasCacheSize && Object.keys(system).length === 0) return;
+        await api.updateSystemSettings(system).catch((error) => {
+            noteFailure(error, saved, system);
+            throw error;
+        });
+    };
+
+    const saveDraft = async ({ saved, edits }: SettingsDraft) => {
+        const form = buildForm(saved, edits);
+        const changes = settingsToSend(saved, form, unclearRef.current);
+        await sendChanges(saved, changes);
+
+        unclearRef.current.clear();
+        refreshChangedProviders(changes);
+        setDraft(
+            (current) =>
+                current && {
+                    saved: {
+                        ...current.saved,
+                        tidalConnected: form.tidalConnected,
+                        ...changes,
+                    },
+                    edits: editsAfterSave(current.edits, edits),
+                },
+        );
+        return RESTARTED_SERVICES.filter(([, keys]) =>
+            differs(keys, saved, form),
+        ).map(([service]) => service);
+    };
+
+    const saveSystemSettings = async () => {
         // Guard: never save if settings were never loaded from the DB.
         // This prevents frontend defaults from overwriting real values.
-        if (!originalSettings) {
+        if (!draft) {
             throw new Error(
                 "Cannot save — settings have not been loaded from the server yet.",
             );
@@ -242,79 +287,8 @@ export function useSystemSettings() {
 
         try {
             setIsSaving(true);
-
-            // Save system settings
-            const edited = unsentEditsRef.current;
-            unsentEditsRef.current = new Set();
-            const sharingEdited = edited.has(
-                "tidalStreamingUseInstanceAccount",
-            );
-            try {
-                await api.updateSystemSettings(
-                    withoutUnedited(settingsToSave, edited),
-                );
-            } catch (error) {
-                // The request can still have changed them. Send them again.
-                for (const key of edited) unsentEditsRef.current.add(key);
-                throw error;
-            }
-            // The next request can fail. This change is already in effect.
-            if (
-                sharingEdited ||
-                originalSettings.tidalEnabled !== settingsToSave.tidalEnabled ||
-                // Another country has another catalog.
-                originalSettings.tidalCountryCode !==
-                    settingsToSave.tidalCountryCode
-            )
-                refreshTidalStatus();
-            if (
-                originalSettings.ytMusicEnabled !==
-                settingsToSave.ytMusicEnabled
-            )
-                refreshYouTubeStatus();
-            if (originalSettings.lastfmApiKey !== settingsToSave.lastfmApiKey)
-                forgetCatalogResults();
-
-            // Also save user cache setting
-            await api.updateSettings({
-                maxCacheSizeMb: settingsToSave.maxCacheSizeMb,
-            });
-
-            // Determine which services changed
-            const changed: string[] = [];
-            if (
-                originalSettings.lidarrEnabled !==
-                    settingsToSave.lidarrEnabled ||
-                originalSettings.lidarrUrl !== settingsToSave.lidarrUrl ||
-                originalSettings.lidarrApiKey !== settingsToSave.lidarrApiKey
-            ) {
-                changed.push("Lidarr");
-            }
-            if (
-                originalSettings.soulseekUsername !==
-                    settingsToSave.soulseekUsername ||
-                originalSettings.soulseekPassword !==
-                    settingsToSave.soulseekPassword
-            ) {
-                changed.push("Soulseek");
-            }
-            if (
-                originalSettings.audiobookshelfEnabled !==
-                    settingsToSave.audiobookshelfEnabled ||
-                originalSettings.audiobookshelfUrl !==
-                    settingsToSave.audiobookshelfUrl ||
-                originalSettings.audiobookshelfApiKey !==
-                    settingsToSave.audiobookshelfApiKey
-            ) {
-                changed.push("Audiobookshelf");
-            }
-            if (originalSettings.tidalEnabled !== settingsToSave.tidalEnabled) {
-                changed.push("TIDAL");
-            }
-
+            const changed = await saveDraft(draft);
             setChangedServices(changed);
-            setOriginalSettings(settingsToSave);
-
             return changed; // Return changed services
         } catch (error) {
             logger.error("Failed to save system settings", { error });
@@ -324,10 +298,26 @@ export function useSystemSettings() {
         }
     };
 
+    /** Check whether the next save can turn Audiobookshelf off. */
+    const turnsAudiobookshelfOff = () =>
+        draft !== null &&
+        settingsToSend(
+            draft.saved,
+            buildForm(draft.saved, draft.edits),
+            unclearRef.current,
+        ).audiobookshelfEnabled === false;
+
     const updateSystemSettings = (updates: Partial<SystemSettings>) => {
-        for (const key of Object.keys(updates) as (keyof SystemSettings)[])
-            if (updates[key] !== undefined) unsentEditsRef.current.add(key);
-        setSystemSettings((prev) => (prev ? { ...prev, ...updates } : null));
+        const known = Object.fromEntries(
+            Object.entries(updates).filter(([, value]) => value !== undefined),
+        );
+        setDraft(
+            (current) =>
+                current && {
+                    saved: { ...current.saved, ...storedBySignIn(known) },
+                    edits: { ...current.edits, ...known },
+                },
+        );
     };
 
     /**
@@ -411,9 +401,9 @@ export function useSystemSettings() {
         isLoading,
         isSaving,
         changedServices,
-        setSystemSettings,
         updateSystemSettings,
         saveSystemSettings,
+        turnsAudiobookshelfOff,
         testService,
         loadSystemSettings,
         loadError,

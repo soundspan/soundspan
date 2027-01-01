@@ -37,14 +37,14 @@ Use Lidarr 2.9.4 or later. The first stable version that works is 2.9.6.
 
 ### The webhook
 
-When you save the settings with Lidarr enabled, soundspan creates or updates a webhook with its own name in Lidarr. The setup wizard does the same if its connection test succeeds. Lidarr uses the webhook to report downloads that started, finished or failed. You do not need to add anything in Lidarr.
+When you save a change of the Lidarr settings while Lidarr is enabled, soundspan creates or updates a webhook with its own name in Lidarr. To set the webhook up again, select `Save` on the Admin page without any change. Both need the server and API key in the Admin settings. A key that comes only from the environment is not enough. The setup wizard does the same if its connection test succeeds. Lidarr uses the webhook to report downloads that started, finished or failed. You do not need to add anything in Lidarr.
 
 - soundspan creates a random secret and stores it encrypted. Lidarr sends it with each call in the `x-webhook-secret` header. soundspan rejects calls without the correct secret.
 - soundspan never shows or logs the secret. Lidarr shows it to its own admins in the settings of the webhook.
-- Each save sends the stored secret to Lidarr again. Other headers that you add to the webhook in Lidarr stay.
-- Lidarr versions before 2.9.4 cannot send the header, so soundspan rejects their calls. Update Lidarr, then save the settings again.
+- Each setup sends the stored secret to Lidarr again. Other headers that you add to the webhook in Lidarr stay.
+- Lidarr versions before 2.9.4 cannot send the header, so soundspan rejects their calls. Update Lidarr, then save the settings without any change.
 
-If the setup fails, soundspan still saves your settings and logs `Webhook setup failed`. Make sure that Lidarr can reach the [callback URL](#networking-note), then save again.
+If the setup fails, soundspan still saves your settings and logs `Webhook setup failed`. Make sure that Lidarr can reach the [callback URL](#networking-note), then save without any change.
 
 To set your own secret, send `lidarrWebhookSecret` to `POST /api/system-settings`. Use up to 1024 ASCII characters. Send `null` to replace it with a random one. WARNING: while `LIDARR_WEBHOOK_ALLOW_UNAUTHENTICATED=true` is set, `null` only removes the secret, and soundspan then accepts calls from anyone.
 
@@ -109,7 +109,9 @@ It does not send search terms to external metadata providers.
 
 **Warning: when you turn off Enable Audiobookshelf and save, soundspan deletes the audiobook progress of every user in the audiobooks of your own server.** Progress in audiobooks of linked servers stays. Turning it on again does not bring the progress back.
 
-An admin page that was open before another administrator changed Audiobookshelf does not undo that change when it saves other settings. The page sends the switch only after you change it. It sends the server, key and progress user only after you change one of them.
+The Admin page asks for a confirmation before it saves this change. `Cancel` saves nothing and keeps your changes on the page.
+
+An admin page that was open before another administrator changed settings does not undo that change when it saves other settings. See [saving the admin settings](CONFIGURATION_AND_SECURITY.md#saving-the-admin-settings).
 
 ### Audiobookshelf progress
 
