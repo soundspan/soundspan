@@ -228,6 +228,15 @@ async function songsOfTenDays(run: MixRun): Promise<string[]> {
     return songs;
 }
 
+/** How many tenths of the stored random key these songs come from. */
+async function tenthsOfSampleKey(ids: string[]): Promise<number> {
+    const songs = await prisma.track.findMany({
+        where: { id: { in: ids } },
+        select: { random: true },
+    });
+    return new Set(songs.map(({ random }) => Math.floor(random * 10))).size;
+}
+
 describeWithPostgres("random pools in a library larger than the pool", () => {
     let admin: Client | undefined;
 
@@ -347,6 +356,9 @@ describeWithPostgres("random pools in a library larger than the pool", () => {
                 const songs = await songsOfTenDays(run);
                 expect(songs.some(isLate)).toBe(true);
                 expect(songs.every(isLate)).toBe(false);
+                // One pool is a narrow part of the key. Ten pools with the
+                // same start would stay within two tenths.
+                expect(await tenthsOfSampleKey(songs)).toBeGreaterThan(2);
             },
         );
 
