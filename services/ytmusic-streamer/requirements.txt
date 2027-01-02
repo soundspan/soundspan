@@ -1,4 +1,4 @@
-fastapi>=0.168.4
+fastapi>=0.170.5
 uvicorn>=0.58.0
 ytmusicapi>=1.12.5
 yt-dlp[default]>=2026.12.12
