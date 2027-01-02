@@ -42,8 +42,8 @@
         "generate:vocabulary": "tsx scripts/generateVibeVocabulary.ts"
     },
     "dependencies": {
-        "@bull-board/api": "^9.15.1",
-        "@bull-board/express": "^9.15.1",
+        "@bull-board/api": "^9.15.2",
+        "@bull-board/express": "^9.15.2",
         "@prisma/adapter-pg": "^7.10.0",
         "@prisma/client": "^7.10.0",
         "@socket.io/redis-adapter": "^8.3.0",
@@ -63,7 +63,7 @@
         "helmet": "^9.0.0",
         "jsonwebtoken": "^9.0.2",
         "multer": "^2.5.0",
-        "music-metadata": "^13.7.0",
+        "music-metadata": "^13.11.0",
         "openid-client": "^6.9.1",
         "otplib": "^13.6.0",
         "p-limit": "^7.3.3",
@@ -102,8 +102,8 @@
         "prettier": "3.10.3",
         "prisma": "^7.9.1",
         "supertest": "^7.3.2",
-        "ts-jest": "^29.4.14",
-        "tsx": "^4.23.16",
+        "ts-jest": "^29.4.16",
+        "tsx": "^4.23.18",
         "typescript": "^6.0.3"
     },
     "overrides": {
